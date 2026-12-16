@@ -1,0 +1,364 @@
+/* HRTA Futuristic Landing Page Styles System */
+
+/* Global Anti-Media Dragging & Extraction Controls */
+img, video, canvas, svg {
+  -webkit-user-drag: none !important;
+  -khtml-user-drag: none !important;
+  -moz-user-drag: none !important;
+  -o-user-drag: none !important;
+  user-drag: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.8; transform: scale(1.05); }
+}
+
+@keyframes floatPedestal {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes scanline {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(100%); }
+}
+
+@keyframes rotateRing {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes radarSweep {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Metallic 3D HRTA Logo Styling */
+.hrta-metallic-title {
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 40%, #64748b 70%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+  letter-spacing: -0.03em;
+}
+
+.hrta-cyan-accent {
+  background: linear-gradient(135deg, #22d3ee 0%, #2563eb 50%, #10b981 100%);
+  box-shadow: 0 0 25px rgba(34, 211, 238, 0.55);
+}
+
+/* Glass HUD Panels */
+.glass-hud-panel {
+  background: rgba(14, 19, 29, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(34, 211, 238, 0.16);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.1);
+}
+
+.glass-hud-panel-active {
+  border-color: rgba(34, 211, 238, 0.4);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 20px rgba(6, 182, 212, 0.24);
+}
+
+/* Pedestal 3D Base */
+.pedestal-glow-base {
+  background: radial-gradient(ellipse at center, rgba(6, 182, 212, 0.32) 0%, rgba(37, 99, 235, 0.18) 45%, rgba(16, 185, 129, 0.12) 68%, transparent 82%);
+  transform: rotateX(70deg);
+}
+
+/* Custom Scrollbar for Landing Page */
+.landing-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.landing-scroll::-webkit-scrollbar-track {
+  background: #080A0F;
+}
+.landing-scroll::-webkit-scrollbar-thumb {
+  background: #27272a;
+  border-radius: 4px;
+}
+.landing-scroll::-webkit-scrollbar-thumb:hover {
+  background: #06b6d4;
+}
+
+/* Scanline Effect Overlay */
+.scanline-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(255,255,255,0),
+    rgba(255,255,255,0) 50%,
+    rgba(0, 0, 0, 0.3) 50%,
+    rgba(0, 0, 0, 0.3)
+  );
+  background-size: 100% 4px;
+}
+
+/* Atmospheric Cosmic Storm Fog & Cloud Mist Animations */
+@keyframes cosmicCloudDrift {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.75; }
+  50% { transform: translate3d(-18px, -10px, 0) scale(1.12); opacity: 0.95; }
+  100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.75; }
+}
+
+@keyframes stormAuroraGlow {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.45; }
+}
+
+.cosmic-cloud-mist {
+  animation: cosmicCloudDrift 14s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.storm-aurora-glow {
+  animation: stormAuroraGlow 7s ease-in-out infinite;
+}
+
+.stage-deep-vignette {
+  box-shadow: inset 0 0 45px 15px #0C0D10, inset 0 -35px 50px 10px #0C0D10;
+}
+
+/* =========================================================================
+   HRTA AEGIS AURORA BORDER ENGINE
+   ========================================================================= */
+
+@property --aurora-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes rotateAurora {
+  0% { --aurora-angle: 0deg; }
+  100% { --aurora-angle: 360deg; }
+}
+
+@keyframes aegisCardCoordWave {
+  0%   { background-position: 88% 85%, 12% 18%, center center; }
+  25%  { background-position: 14% 72%, 86% 24%, center center; }
+  50%  { background-position: 22% 14%, 76% 84%, center center; }
+  75%  { background-position: 86% 26%, 16% 74%, center center; }
+  100% { background-position: 88% 85%, 12% 18%, center center; }
+}
+
+@keyframes aegisAmbientFloat {
+  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); opacity: 0.85; }
+  50% { transform: translate3d(1.5%, 1.2%, 0) scale(1.04); opacity: 1; }
+  100% { transform: translate3d(-1.5%, -1%, 0) scale(1); opacity: 0.85; }
+}
+
+/* Universal Aurora Border Card Host for 3D Sine-Cosine Wave Engine */
+.aurora-border-card {
+  position: relative;
+  isolation: isolate;
+  background-color: #07090F;
+  border-radius: 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.35s ease, box-shadow 0.35s ease;
+  overflow: hidden;
+}
+
+.aurora-border-card::after,
+.aurora-border-card-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 88% 84% at 50% 50%, rgba(7, 9, 15, 0) 42%, rgba(7, 9, 15, 0.56) 82%, rgba(7, 9, 15, 0.94) 100%);
+  box-shadow: inset 0 0 32px 8px rgba(6, 8, 13, 0.85);
+}
+
+.aurora-border-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--aurora-angle, 0deg),
+    transparent 15%,
+    #2563eb 34%,
+    #06b6d4 52%,
+    #10b981 70%,
+    #a7f3d0 82%,
+    transparent 92%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.24;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+  animation: rotateAurora 6s linear infinite;
+  z-index: 10;
+}
+
+.aurora-border-card:hover::before,
+.aurora-border-card.aurora-active::before {
+  opacity: 1;
+}
+
+.aurora-border-card:hover {
+  transform: translateY(-2px);
+  border-color: transparent;
+  box-shadow: 0 22px 44px -16px rgba(0, 0, 0, 0.9), 0 0 36px -6px rgba(34, 211, 238, 0.22);
+}
+
+/* Permanently Active Aurora Rim (for highlighted features/pricing tiers) */
+.aurora-border-card-active {
+  position: relative;
+  isolation: isolate;
+  background-color: #07090F;
+  border-radius: 1.5rem;
+  border: 1px solid transparent;
+  box-shadow: 0 22px 52px -12px rgba(0, 0, 0, 0.9), 0 0 38px -6px rgba(34, 211, 238, 0.25);
+  overflow: hidden;
+}
+
+.aurora-border-card-active::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--aurora-angle, 0deg),
+    #2563eb,
+    #22d3ee,
+    #10b981,
+    #6366f1,
+    #2563eb
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.9;
+  animation: rotateAurora 4.5s linear infinite;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* Machined 3D Tactile Floating Pill Buttons */
+.apple-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: linear-gradient(180deg, #ffffff 0%, #e5ecf4 100%);
+  color: #05070b;
+  font-weight: 700;
+  font-size: 0.875rem;
+  padding: 0.625rem 1.375rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+  box-shadow:
+    0 4px 0 #94a3b8,
+    0 12px 28px rgba(34, 211, 238, 0.2),
+    inset 0 1px 0 #ffffff;
+  transform: translateY(-1px);
+}
+.apple-pill-btn:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 5px 0 #94a3b8,
+    0 16px 34px rgba(34, 211, 238, 0.28),
+    inset 0 1px 0 #ffffff;
+}
+.apple-pill-btn:active {
+  transform: translateY(2px) scale(0.98);
+  box-shadow:
+    0 1px 0 #94a3b8,
+    0 4px 12px rgba(255, 255, 255, 0.14),
+    inset 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+
+.apple-pill-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.03) 100%);
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 0.875rem;
+  padding: 0.625rem 1.375rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  backdrop-filter: blur(14px);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, background 180ms ease;
+  box-shadow:
+    0 4px 0 rgba(2, 6, 23, 0.88),
+    0 10px 24px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  transform: translateY(-1px);
+}
+.apple-pill-btn-outline:hover {
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.16) 0%, rgba(37, 99, 235, 0.08) 100%);
+  border-color: rgba(34, 211, 238, 0.48);
+  transform: translateY(-2.5px);
+  box-shadow:
+    0 5px 0 rgba(2, 6, 23, 0.92),
+    0 14px 30px rgba(6, 182, 212, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.apple-pill-btn-outline:active {
+  transform: translateY(2px) scale(0.98);
+  box-shadow:
+    0 1px 0 rgba(2, 6, 23, 0.88),
+    inset 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+/* Universal Spinning Halo Ring for Preloader */
+@keyframes spinHaloRing {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.aurora-halo-spinner {
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  padding: 3px;
+  background: conic-gradient(
+    from 0deg,
+    #2563eb,
+    #06b6d4,
+    #10b981,
+    #ffffff,
+    #2563eb
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #fff calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #fff calc(100% - 2px));
+  animation: spinHaloRing 1.25s linear infinite;
+  filter: drop-shadow(0 0 12px rgba(6, 182, 212, 0.6)) drop-shadow(0 0 16px rgba(16, 185, 129, 0.45));
+}
+
+/* Cursor Snapshot Trail Entrance Physics */
+@keyframes aegisTrailPop {
+  0% { opacity: 0; filter: blur(4px); }
+  100% { opacity: 0.98; filter: blur(0); }
+}
+
+.aegis-trail-card {
+  animation: aegisTrailPop 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* Respect Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

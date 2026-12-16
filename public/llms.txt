@@ -1,0 +1,25 @@
+# HRTA AEGIS — Institutional Examination & Learning Platform
+> Open-source digital assessment, candidate workspace, and verifiable scorecard platform.
+
+## Overview
+HRTA AEGIS provides standardized computer-based examination delivery, server-authoritative grading, human-reviewed proctoring signals, and verifiable digital scorecards.
+
+## Core Capabilities
+- **Assessment Engine**: Standardized MCQ, numerical range, and subjective evaluation workflows with continuous auto-save and server-side scoring.
+- **Account & Session Integrity**: Role-scoped access, server-enforced exam timing windows, and verifiable audit records.
+- **Human-in-the-Loop Review**: Client telemetry signals are treated strictly as reviewable risk indicators—never automatic disqualification.
+- **AI Doubt Solver**: Subject-scoped academic study workspace with interactive physics and concept diagrams.
+
+## Public Pages
+- Home: `/`
+- Platform Features: `/features`
+- How It Works: `/how-it-works`
+- Trust & Security: `/security`
+- Pricing & Grants: `/pricing`
+- Candidate Application: `/apply`
+- Free Study Timer: `/timer`
+- Public Scorecard Verification: `/verify-scorecard`
+- Live System Status: `/system-status`
+- Contact Support: `/contact`
+- Privacy Policy: `/privacy`
+- Terms of Use: `/terms`

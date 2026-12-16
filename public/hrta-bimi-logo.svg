@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     version="1.2" baseProfile="tiny-ps" viewBox="0 0 1000 1000">
+  <title>HRTA AEGIS — Official Institutional Examination Portal</title>
+  <desc>HRTA AEGIS institutional academic examination platform logo.</desc>
+
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#06234a"/>
+      <stop offset="70%" stop-color="#031328"/>
+      <stop offset="100%" stop-color="#010711"/>
+    </radialGradient>
+    <linearGradient id="cyanBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#11e7f4"/>
+      <stop offset="45%" stop-color="#06b9ee"/>
+      <stop offset="100%" stop-color="#1267f5"/>
+    </linearGradient>
+    <linearGradient id="whiteBlue" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="78%" stop-color="#f5f8ff"/>
+      <stop offset="100%" stop-color="#9fdcff"/>
+    </linearGradient>
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+  </defs>
+
+  <!-- Dark circular badge -->
+  <circle cx="500" cy="500" r="475" fill="url(#bg)"/>
+  <circle cx="500" cy="500" r="465" fill="none" stroke="#18d8ee" stroke-width="5"/>
+  <circle cx="500" cy="500" r="448" fill="none" stroke="#0878e8" stroke-width="3"/>
+
+  <!-- Subtle central glow -->
+  <circle cx="500" cy="390" r="145" fill="#087ff0" opacity=".18" filter="url(#softGlow)"/>
+
+  <!-- Stylized H -->
+  <path d="M330 270 H440 V355 H560 V270 H670 V590 H560 V470 H440 V590 H330 Z"
+        fill="url(#whiteBlue)"/>
+
+  <!-- Orbital swoosh -->
+  <path d="M285 275
+           C390 125 635 135 730 245
+           C770 292 775 350 745 405
+           C720 450 677 480 626 510
+           C700 470 755 420 765 350
+           C778 260 700 188 590 170
+           C468 150 352 195 305 290
+           C266 368 303 447 395 500
+           C492 556 635 570 720 525
+           C658 604 515 625 400 584
+           C275 540 226 408 285 275 Z"
+        fill="url(#cyanBlue)"/>
+
+  <!-- White highlight on upper orbit -->
+  <path d="M285 275
+           C390 125 635 135 730 245
+           C700 205 640 178 570 170
+           C450 157 348 202 305 290
+           C293 315 287 340 289 365
+           C281 333 278 304 285 275 Z"
+        fill="#ffffff" opacity=".92"/>
+
+  <!-- Orb -->
+  <circle cx="674" cy="235" r="43" fill="url(#cyanBlue)" stroke="#7df7ff" stroke-width="4"/>
+  <circle cx="660" cy="220" r="10" fill="#ffffff" opacity=".75"/>
+
+  <!-- HRTA AEGIS wordmark -->
+  <text x="500" y="700" text-anchor="middle"
+        font-family="Arial, Helvetica, sans-serif"
+        font-size="128" font-weight="700" letter-spacing="8"
+        fill="url(#whiteBlue)">AEGIS</text>
+
+  <!-- Subtitle -->
+  <line x1="205" y1="755" x2="270" y2="755" stroke="#0ee6f2" stroke-width="6"/>
+  <line x1="730" y1="755" x2="795" y2="755" stroke="#0ee6f2" stroke-width="6"/>
+  <text x="500" y="770" text-anchor="middle"
+        font-family="Arial, Helvetica, sans-serif"
+        font-size="42" font-weight="700" letter-spacing="7"
+        fill="#16dceb">HRTA PORTAL</text>
+
+  <!-- Platform -->
+  <text x="500" y="825" text-anchor="middle"
+        font-family="Arial, Helvetica, sans-serif"
+        font-size="38" font-weight="600" letter-spacing="6"
+        fill="#ffffff">TESTING PLATFORM</text>
+
+  <!-- Education accent -->
+  <line x1="315" y1="875" x2="450" y2="875" stroke="#13dfe9" stroke-width="4"/>
+  <line x1="550" y1="875" x2="685" y2="875" stroke="#13dfe9" stroke-width="4"/>
+  <path d="M500 845 L548 866 L500 888 L452 866 Z" fill="#13dfe9"/>
+  <path d="M470 872 L470 900 Q500 920 530 900 L530 872 L500 886 Z" fill="#13dfe9"/>
+  <circle cx="500" cy="901" r="5" fill="#13dfe9"/>
+</svg>

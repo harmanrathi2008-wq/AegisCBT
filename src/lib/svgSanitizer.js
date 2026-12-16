@@ -1,0 +1,33 @@
+import DOMPurify from 'dompurify';
+
+/**
+ * Sanitizes SVG markup using DOMPurify with strict SVG-safe profile.
+ * Strips script tags, malicious foreignObject injection, and javascript: handlers.
+ */
+export function sanitizeSvgContent(rawSvg) {
+  if (!rawSvg || typeof rawSvg !== 'string') return '';
+
+  if (typeof DOMPurify?.sanitize === 'function') {
+    return DOMPurify.sanitize(rawSvg, {
+      USE_PROFILES: { svg: true, svgFilters: true },
+      FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'button'],
+      FORBID_ATTR: [
+        'onload', 'onerror', 'onclick', 'onmouseover', 'onfocus', 'onblur',
+        'onmouseenter', 'onmouseleave', 'onkeydown', 'onkeyup', 'onkeypress'
+      ],
+      ALLOW_UNKNOWN_PROTOCOLS: false,
+      ALLOWED_URI_REGEXP: /^(?:https?:\/\/|#|\/)/i,
+      ALLOW_DATA_ATTR: false
+    });
+  }
+
+  // Defensive sanitizer fallback for Node.js test / SSR environments where window is not present
+  return rawSvg
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<foreignObject\b[^<]*(?:(?!<\/foreignObject>)<[^<]*)*<\/foreignObject>/gi, '')
+    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
+    .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
+    .replace(/\son\w+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
+    .replace(/\s(?:xlink:)?href\s*=\s*(?:'\s*(?:javascript|vbscript|data):[^']*'|"\\?\s*(?:javascript|vbscript|data):[^"]*"|(?:javascript|vbscript|data):[^\s>]+)/gi, '');
+}

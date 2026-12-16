@@ -1,0 +1,56 @@
+/**
+ * HRTA AEGIS — Server-Side Origin & Direct Access Validation Middleware
+ * Validates request Origin and Referer headers against env-configured frontend domains
+ * (PRIMARY_DOMAIN, FRONTEND_URL, API_DOMAIN, ALLOWED_ORIGINS).
+ */
+
+import { isTrustedCorsOrigin } from '../services/securityUtils.js';
+
+export function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  return isTrustedCorsOrigin(origin, {
+    env: process.env,
+    isDevEnv: process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'
+  });
+}
+
+export function serverSideOriginValidation(req, res, next) {
+  if (req.method === 'OPTIONS') {
+    return next();
+  }
+
+  const reqPath = String(req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+  const isSafeDocumentOrAssetNav =
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    !reqPath.startsWith('/api/') &&
+    reqPath !== '/api' &&
+    !reqPath.startsWith('/internal/');
+
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({
+      error: 'Forbidden Origin',
+      message: 'Cross-origin request blocked by Origin Shield. Add your frontend URL to ALLOWED_ORIGINS / FRONTEND_URL in .env.'
+    });
+  }
+
+  const referer = req.headers.referer;
+  if (referer) {
+    try {
+      const parsed = new URL(referer);
+      if (!isSafeDocumentOrAssetNav && !isAllowedOrigin(parsed.origin)) {
+        return res.status(403).json({
+          error: 'Forbidden Referer',
+          message: 'Cross-origin request blocked by Origin Shield. Add your frontend URL to ALLOWED_ORIGINS / FRONTEND_URL in .env.'
+        });
+      }
+    } catch (_) {
+      return res.status(403).json({
+        error: 'Forbidden Referer',
+        message: 'Malformed Referer header blocked by Origin Shield.'
+      });
+    }
+  }
+
+  return next();
+}

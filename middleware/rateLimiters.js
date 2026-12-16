@@ -1,0 +1,269 @@
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { createExpressRateLimitRedisStore } from '../services/distributedStore.js';
+import { extractRealClientIp } from './blockManager.js';
+import { buildIdentityWeightedRateLimitKey, extractCandidateIdentityKey } from '../services/natAwareRateLimit.js';
+
+/**
+ * Normalizes client IP address using verified edge/socket extraction to prevent
+ * header-spoofing and IPv6 /64 rotation bypasses.
+ */
+export function getClientIp(req) {
+  const raw = (req?.realIp || extractRealClientIp(req) || '127.0.0.1').trim();
+  try {
+    return ipKeyGenerator(raw);
+  } catch (_) {
+    return raw;
+  }
+}
+
+/**
+ * Determines whether a route is an exam, proctoring, telemetry, or internal health route
+ * that must never be blocked by the global apiLimiter bucket.
+ */
+export function isExamOrTelemetryRoute(req) {
+  if (req && typeof req === 'object' && (req.method === 'OPTIONS' || req.method === 'HEAD')) return true;
+  const rawUrl = typeof req === 'string' ? req : (req?.originalUrl || req?.path || '');
+  const url = String(rawUrl).split('?')[0].toLowerCase();
+
+  // Public web pages, assets, and manifests: crawlers & search engines scan freely with zero rate limits
+  if (
+    url === '/' ||
+    url === '/about' ||
+    url === '/pricing' ||
+    url === '/features' ||
+    url === '/security' ||
+    url === '/how-it-works' ||
+    url === '/contact' ||
+    url === '/info' ||
+    url === '/verify-scorecard' ||
+    url === '/scorecard/verify' ||
+    url === '/privacy' ||
+    url === '/terms' ||
+    url === '/sitemap.xml' ||
+    url === '/robots.txt' ||
+    url === '/llms.txt' ||
+    url === '/structured-data.json' ||
+    url.startsWith('/assets/') ||
+    url.endsWith('.svg') ||
+    url.endsWith('.png') ||
+    url.endsWith('.ico') ||
+    url.endsWith('.jpg') ||
+    url.endsWith('.css') ||
+    url.endsWith('.js')
+  ) {
+    return true;
+  }
+
+  // Public static pages/assets above are already exempted by path; never exempt API routes by spoofable User-Agent.
+
+  return (
+    url.startsWith('/api/telemetry') ||
+    url.startsWith('/api/admin/') ||
+    url.startsWith('/api/student/exams/') ||
+    url === '/api/student/dashboard-data' ||
+    url.startsWith('/api/student/batches/') ||
+    url.startsWith('/api/exams/') ||
+    url.startsWith('/api/exam-session/') ||
+    url === '/api/session-heartbeat' ||
+    url === '/api/exam-heartbeat' ||
+    url.startsWith('/api/webrtc') ||
+    url.startsWith('/api/webrtc-signal') ||
+    url === '/api/audit-log/batch' ||
+    url === '/api/submit-exam' ||
+    url.startsWith('/api/subjective-paper/') ||
+    url.startsWith('/api/proctoring/') ||
+    url === '/api/health' ||
+    url === '/api/system-status' ||
+    url === '/api/wakeup' ||
+    url === '/api/keepalive' ||
+    url === '/internal/system/ping'
+  );
+}
+
+// General rate limiter for standard API routes.
+// NAT-safe: weights authenticated user/session identity above IP, with a generous fallback ceiling
+// so shared school / exam-hall NAT routers (100-500 candidates on one public IP) are never blocked.
+export const apiLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: (req) => {
+    const hasIdentity = Boolean(extractCandidateIdentityKey(req));
+    return hasIdentity
+      ? (Number(process.env.API_IDENTITY_MAX_PER_MIN) || 120)
+      : (Number(process.env.API_NAT_IP_MAX_PER_MIN) || 2000);
+  },
+  store: createExpressRateLimitRedisStore({ prefix: 'api', windowMs: 60 * 1000 }),
+  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'api'),
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too many requests for this session/network, please try again after 1 minute.' },
+  standardHeaders: true, // Return standard rate limit info headers
+  legacyHeaders: false, // Disable X-RateLimit-* headers
+  skip: isExamOrTelemetryRoute,
+});
+
+// ─── Auth / Onboarding Route Rate Limiter (Exam-Hall NAT-Safe) ────────────────
+// Applies to: /api/student/login, /api/admin/login, /api/send-*-otp,
+//             /api/verify-otp, /api/verify-mfa, /api/setup-mfa,
+//             /api/logout, /api/verify-turnstile, /api/verify-recaptcha
+// Tightly limits per Application ID / Email / Session (15/min) while granting generous
+// shared-NAT IP headroom (3000/min default) so an entire exam lab logging in simultaneously succeeds.
+export const authLimiter = rateLimit({
+  windowMs: 60 * 1000, // 60-second rolling window
+  max: (req) => {
+    const hasIdentity = Boolean(extractCandidateIdentityKey(req));
+    return hasIdentity
+      ? (Number(process.env.AUTH_IDENTITY_MAX_PER_MIN) || 15)
+      : (Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 3000);
+  },
+  store: createExpressRateLimitRedisStore({ prefix: 'auth', windowMs: 60 * 1000 }),
+  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
+  validate: { default: true, xForwardedForHeader: false },
+  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'auth'),
+  statusCode: 429,
+  message: (req, res) => ({
+    error: 'Too Many Requests',
+    code: 'AUTH_RATE_LIMIT_EXCEEDED',
+    message: 'Too many authentication attempts for this candidate account. Please wait 60 seconds before retrying.',
+    retryAfter: Math.ceil(res.getHeader('RateLimit-Reset') || 60),
+  }),
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+});
+
+// Dedicated strict rate limiter for admin and superadmin auth/OTP operations
+export const adminAuthLimiter = rateLimit({
+  windowMs: 60 * 1000, // 60-second rolling window
+  max: 12,             // Maximum 12 requests per 60-second window (Strict Brute-Force Shield)
+  store: createExpressRateLimitRedisStore({ prefix: 'admin_auth', windowMs: 60 * 1000 }),
+  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
+  validate: { default: true, xForwardedForHeader: false },
+  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'admin_auth'),
+  statusCode: 429,
+  message: (req, res) => ({
+    error: 'Too Many Requests',
+    code: 'ADMIN_AUTH_RATE_LIMIT_EXCEEDED',
+    message: 'Too many administrative login attempts. Please wait 60 seconds before retrying.',
+    retryAfter: Math.ceil(res.getHeader('RateLimit-Reset') || 60),
+  }),
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+});
+
+// Limiter for expensive database queries or file upload requests (identity-weighted for shared NATs)
+export const heavyRequestLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: (req) => {
+    if (req.path && req.path.startsWith('/api/admin/')) return 300;
+    return extractCandidateIdentityKey(req) ? 40 : 250;
+  },
+  store: createExpressRateLimitRedisStore({ prefix: 'heavy', windowMs: 60 * 1000 }),
+  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'heavy'),
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Rate limit exceeded for heavy operations. Please slow down.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+});
+
+// Submission retry protection (NAT-safe): keyed by candidate identity so 300 candidates
+// submitting at the exact same second behind one school NAT IP never collide.
+export const submitExamLimiter = rateLimit({
+  windowMs: 30 * 1000,
+  max: (req) => (extractCandidateIdentityKey(req) ? 20 : 500),
+  store: createExpressRateLimitRedisStore({ prefix: 'submit_exam', windowMs: 30 * 1000 }),
+  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'submit'),
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too many exam submission requests. Please retry shortly.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+});
+
+// Dedicated rate limiter for private 24/7 internal wake-up / heartbeat endpoint
+export const wakeupLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute window
+  max: 120, // max 120 requests per 60s per IP
+  store: createExpressRateLimitRedisStore({ prefix: 'wakeup', windowMs: 60 * 1000 }),
+  keyGenerator: getClientIp,
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too Many Requests' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+});
+
+// ─── Public Student Application & OTP Limiters (Durable, Horizontal-Scale) ─────
+import { createDurableRateLimiter, hashRateLimitIdentifier } from '../services/rateLimiterService.js';
+
+// Application submission & OTP request security limiter: 5 requests per 1 minute (60s) per IP
+export const appSubmitLimiter = createDurableRateLimiter({
+  keyPrefix: 'app_submit_ip',
+  maxPoints: 5,
+  windowSeconds: 60,
+  errorCode: 'APPLICATION_RATE_LIMIT_EXCEEDED',
+  errorMessage: 'Rate limit reached: maximum 5 application requests per 1 minute from this IP. Please wait 1 minute before retrying.',
+  keyGenerator: (req) => getClientIp(req)
+});
+
+// Application OTP verification limit: 5 attempts per 1 minute per IP/email
+export const appOtpLimiter = createDurableRateLimiter({
+  keyPrefix: 'app_otp_verify',
+  maxPoints: 5,
+  windowSeconds: 60, // 1 minute
+  errorCode: 'OTP_RATE_LIMIT_EXCEEDED',
+  errorMessage: 'Rate limit reached: maximum 5 verification attempts per 1 minute. Please wait 1 minute before retrying.',
+  keyGenerator: (req) => {
+    const rawEmail = req.body?.email || req.body?.identifier || '';
+    const ip = getClientIp(req);
+    return `${hashRateLimitIdentifier(rawEmail)}:${ip}`;
+  }
+});
+
+// Strict rate limiter for unauthenticated telemetry/error collectors (/api/csp-report, /api/system/report-error)
+export const cspReportLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  store: createExpressRateLimitRedisStore({ prefix: 'csp_report', windowMs: 60 * 1000 }),
+  keyGenerator: getClientIp,
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too many report submissions.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS'
+});
+
+// Dedicated telemetry ingestion rate limiter (prevents unauthenticated DB write-amplification DoS)
+export const telemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  store: createExpressRateLimitRedisStore({ prefix: 'telemetry', windowMs: 60 * 1000 }),
+  keyGenerator: getClientIp,
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too many telemetry requests. Please slow down.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD'
+});
+
+// Dedicated WebRTC LiveKit token rate limiter (30 token generations per 5 minutes per user/IP)
+// Calibrated to allow candidates & invigilators plenty of headroom for camera switching & reconnects
+// while preventing DoS flooding of LiveKit JWT token minting.
+export const livekitTokenLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000, // 5 minutes
+  max: 30,
+  store: createExpressRateLimitRedisStore({ prefix: 'livekit', windowMs: 5 * 60 * 1000 }),
+  validate: { default: true, xForwardedForHeader: false },
+  message: { 
+    error: 'TOO_MANY_TOKEN_REQUESTS', 
+    message: 'Too many LiveKit token generation requests. Please wait a moment before reconnecting.' 
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+  keyGenerator: (req) => {
+    const userId = req.user?.id || req.user?.sub;
+    const ip = getClientIp(req);
+    return userId ? `lk_${userId}_${ip}` : `lk_${ip}`;
+  }
+});

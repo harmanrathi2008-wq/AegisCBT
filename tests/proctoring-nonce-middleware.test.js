@@ -1,0 +1,282 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {
+  TelemetryReplayGuard,
+  computeTelemetryPayloadHash,
+  signTelemetryEventV2
+} from '../services/examIntegrityService.js';
+import {
+  createProctoringNonceIssuerMiddleware,
+  createProctoringNonceValidatorMiddleware
+} from '../middleware/proctoringNonceMiddleware.js';
+
+function createMockRes() {
+  const headers = {};
+  return {
+    statusCode: 200,
+    body: null,
+    headers,
+    setHeader(name, value) {
+      headers[String(name).toLowerCase()] = value;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    }
+  };
+}
+
+async function runMiddleware(mw, req) {
+  const res = createMockRes();
+  let nextCalled = false;
+  await mw(req, res, () => {
+    nextCalled = true;
+  });
+  return { res, nextCalled };
+}
+
+test('createProctoringNonceIssuerMiddleware mints 256-bit cryptographic nonce and sets non-cacheable headers', async () => {
+  const guard = new TelemetryReplayGuard({ maxDriftMs: 60_000 });
+  const issuer = createProctoringNonceIssuerMiddleware({ guard });
+
+  const req = {
+    user: { id: 'student-100', role: 'student' },
+    body: { examId: 'exam-500' },
+    headers: {}
+  };
+
+  const { res, nextCalled } = await runMiddleware(issuer, req);
+  assert.equal(nextCalled, true);
+  assert.ok(req.proctoringNonceSession);
+  assert.match(req.proctoringNonceSession.nonce, /^[0-9a-f]{64}$/);
+  assert.match(req.proctoringNonceSession.ephemeralKey, /^[0-9a-f]{64}$/);
+  assert.equal(req.proctoringNonceSession.nextSeq, 1);
+  assert.equal(res.headers['x-proctoring-nonce'], req.proctoringNonceSession.nonce);
+  assert.equal(res.headers['x-proctoring-session-id'], req.proctoringNonceSession.sessionId);
+  assert.equal(res.headers['x-proctoring-next-seq'], '1');
+  assert.match(res.headers['cache-control'], /no-store/i);
+});
+
+test('createProctoringNonceValidatorMiddleware validates signed events (body & headers) and blocks all replay vectors', async () => {
+  const guard = new TelemetryReplayGuard({ maxDriftMs: 60_000 });
+  const issuer = createProctoringNonceIssuerMiddleware({ guard });
+  const validator = createProctoringNonceValidatorMiddleware({ streamType: 'event', guard });
+
+  const issueReq = {
+    user: { id: 'student-200', role: 'student' },
+    body: { examId: 'exam-700' },
+    headers: {}
+  };
+  await runMiddleware(issuer, issueReq);
+  const { sessionId, nonce, ephemeralKey } = issueReq.proctoringNonceSession;
+
+  const now = Date.now();
+  const evNonce1 = crypto.randomBytes(16).toString('hex');
+  const meta1 = { tabSwitchCount: 1 };
+  const sig1 = signTelemetryEventV2({
+    secret: ephemeralKey,
+    sessionId,
+    studentId: 'student-200',
+    examId: 'exam-700',
+    nonce,
+    seq: 1,
+    timestamp: now,
+    payloadHash: computeTelemetryPayloadHash({ eventType: 'TAB_SWITCH', examId: 'exam-700', metadata: meta1 })
+  });
+
+  // 1. Valid body-based event seq=1
+  const req1 = {
+    user: { id: 'student-200', role: 'student' },
+    headers: {},
+    body: {
+      examId: 'exam-700',
+      eventType: 'TAB_SWITCH',
+      metadata: meta1,
+      sessionId,
+      nonce,
+      seq: 1,
+      eventNonce: evNonce1,
+      timestamp: now,
+      signature: sig1
+    }
+  };
+  const r1 = await runMiddleware(validator, req1);
+  assert.equal(r1.nextCalled, true);
+  assert.equal(r1.res.headers['x-proctoring-accepted-seq'], '1');
+  assert.equal(req1.proctoringTelemetry.signatureVerified, true);
+  assert.equal(req1.proctoringTelemetry.verifiedWithEphemeralKey, true);
+  assert.equal(req1.proctoringTelemetry.eventNonceVerified, true);
+
+  // 2. Exact replay of seq=1 is blocked with 403 REPLAY_DETECTED
+  const r1Replay = await runMiddleware(validator, { ...req1, headers: {} });
+  assert.equal(r1Replay.nextCalled, false);
+  assert.equal(r1Replay.res.statusCode, 403);
+  assert.equal(r1Replay.res.body.code, 'REPLAY_DETECTED');
+
+  // 3. Reusing evNonce1 even with higher seq=2 is blocked by single-use eventNonce guard
+  const sig2SameEvNonce = signTelemetryEventV2({
+    secret: ephemeralKey,
+    sessionId,
+    studentId: 'student-200',
+    examId: 'exam-700',
+    nonce,
+    seq: 2,
+    timestamp: now,
+    payloadHash: computeTelemetryPayloadHash({ eventType: 'WINDOW_BLUR', examId: 'exam-700', metadata: {} })
+  });
+  const rDupEvNonce = await runMiddleware(validator, {
+    user: { id: 'student-200', role: 'student' },
+    headers: {},
+    body: {
+      examId: 'exam-700',
+      eventType: 'WINDOW_BLUR',
+      metadata: {},
+      sessionId,
+      nonce,
+      seq: 2,
+      eventNonce: evNonce1,
+      timestamp: now,
+      signature: sig2SameEvNonce
+    }
+  });
+  assert.equal(rDupEvNonce.nextCalled, false);
+  assert.equal(rDupEvNonce.res.statusCode, 403);
+  assert.equal(rDupEvNonce.res.body.code, 'REPLAY_DETECTED');
+
+  // 4. Header-based credentials work cleanly for valid seq=2 + fresh eventNonce
+  const evNonce2 = crypto.randomBytes(16).toString('hex');
+  const req2 = {
+    user: { id: 'student-200', role: 'student' },
+    headers: {
+      'x-proctoring-session-id': sessionId,
+      'x-proctoring-nonce': nonce,
+      'x-proctoring-seq': '2',
+      'x-proctoring-timestamp': String(now),
+      'x-proctoring-event-nonce': evNonce2,
+      'x-proctoring-signature': sig2SameEvNonce
+    },
+    body: {
+      examId: 'exam-700',
+      eventType: 'WINDOW_BLUR',
+      metadata: {}
+    }
+  };
+  const r2 = await runMiddleware(validator, req2);
+  assert.equal(r2.nextCalled, true);
+  assert.equal(r2.res.headers['x-proctoring-accepted-seq'], '2');
+
+  // 5. Missing nonce bypass attempt is strictly rejected (403 MISSING_SESSION_NONCE)
+  const rBypass = await runMiddleware(validator, {
+    user: { id: 'student-200', role: 'student' },
+    headers: {},
+    body: { examId: 'exam-700', eventType: 'TAB_SWITCH' }
+  });
+  assert.equal(rBypass.nextCalled, false);
+  assert.equal(rBypass.res.statusCode, 403);
+  assert.equal(rBypass.res.body.code, 'MISSING_SESSION_NONCE');
+
+  // 6. Tampered signature on seq=3 is rejected (403 INVALID_SIGNATURE)
+  const rTampered = await runMiddleware(validator, {
+    user: { id: 'student-200', role: 'student' },
+    headers: {},
+    body: {
+      examId: 'exam-700',
+      eventType: 'TAB_SWITCH',
+      sessionId,
+      nonce,
+      seq: 3,
+      timestamp: now,
+      signature: '0'.repeat(64)
+    }
+  });
+  assert.equal(rTampered.nextCalled, false);
+  assert.equal(rTampered.res.statusCode, 403);
+  assert.equal(rTampered.res.body.code, 'INVALID_SIGNATURE');
+
+  // 7. Stale timestamp outside 60s drift window is rejected (403 TIMESTAMP_OUT_OF_WINDOW)
+  const rStale = await runMiddleware(validator, {
+    user: { id: 'student-200', role: 'student' },
+    headers: {},
+    body: {
+      examId: 'exam-700',
+      eventType: 'TAB_SWITCH',
+      sessionId,
+      nonce,
+      seq: 3,
+      timestamp: now - 120_000
+    }
+  });
+  assert.equal(rStale.nextCalled, false);
+  assert.equal(rStale.res.statusCode, 403);
+  assert.equal(rStale.res.body.code, 'TIMESTAMP_OUT_OF_WINDOW');
+
+  // 8. Cross-exam JWT token binding mismatch is rejected (403 EXAM_TOKEN_BINDING_MISMATCH)
+  const rCrossExam = await runMiddleware(validator, {
+    user: { id: 'student-200', role: 'student', tokenType: 'exam_session', examId: 'exam-OTHER' },
+    headers: {},
+    body: {
+      examId: 'exam-700',
+      eventType: 'TAB_SWITCH',
+      sessionId,
+      nonce,
+      seq: 3,
+      timestamp: now
+    }
+  });
+  assert.equal(rCrossExam.nextCalled, false);
+  assert.equal(rCrossExam.res.statusCode, 403);
+  assert.equal(rCrossExam.res.body.code, 'EXAM_TOKEN_BINDING_MISMATCH');
+});
+
+test('TelemetryReplayGuard cross-pod hydration preserves monotonic watermark and blocks replayed sequences', () => {
+  const podA = new TelemetryReplayGuard({ maxDriftMs: 60_000 });
+  const podB = new TelemetryReplayGuard({ maxDriftMs: 60_000 });
+  const now = Date.now();
+
+  const issued = podA.issueSessionNonce({ studentId: 'stu-sync', examId: 'exam-sync', nowMs: now });
+  const ok1 = podA.verifyAndAdvance({
+    studentId: 'stu-sync',
+    examId: 'exam-sync',
+    sessionId: issued.sessionId,
+    nonce: issued.nonce,
+    seq: 1,
+    timestamp: now,
+    nowMs: now
+  });
+  assert.equal(ok1.valid, true);
+
+  // Replicate state from Pod A to Pod B
+  const snapshot = podA.getSessionState({ studentId: 'stu-sync', examId: 'exam-sync', sessionId: issued.sessionId });
+  assert.equal(podB.hydrateSessionState(snapshot, now), true);
+
+  // Replaying seq=1 on Pod B must fail
+  const replayOnB = podB.verifyAndAdvance({
+    studentId: 'stu-sync',
+    examId: 'exam-sync',
+    sessionId: issued.sessionId,
+    nonce: issued.nonce,
+    seq: 1,
+    timestamp: now,
+    nowMs: now
+  });
+  assert.equal(replayOnB.valid, false);
+  assert.equal(replayOnB.code, 'REPLAY_DETECTED');
+
+  // Advancing seq=2 on Pod B succeeds
+  const ok2OnB = podB.verifyAndAdvance({
+    studentId: 'stu-sync',
+    examId: 'exam-sync',
+    sessionId: issued.sessionId,
+    nonce: issued.nonce,
+    seq: 2,
+    timestamp: now,
+    nowMs: now
+  });
+  assert.equal(ok2OnB.valid, true);
+  assert.equal(ok2OnB.acceptedSeq, 2);
+});

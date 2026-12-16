@@ -1,0 +1,777 @@
+/**
+ * HRTA AEGIS — Pure Security Hardening, Asset Isolation & Exam Evaluation Helpers
+ * Decoupled pure functions so core security invariants and scoring math are
+ * deterministic, shared across routes, and directly unit-testable.
+ */
+
+import { resolveQuestionMarks, isManualGradedQuestionType } from './securityUtils.js';
+
+const SAFE_CLOUDINARY_PATH_RE = /^\/[a-zA-Z0-9_-]+\/(?:image|raw|video)\/(?:upload|authenticated|private)\/(?:v\d+\/)?[a-zA-Z0-9_./-]+$/;
+const POSTGREST_UNSAFE_RE = /[,()*"'\\\x00-\x1f]/;
+
+/**
+ * Validates that a Cloudinary URL has a strictly safe pathname with zero
+ * PostgREST filter delimiters (commas, parentheses, quotes) or path traversal.
+ */
+export function validateSafeCloudinaryUrl(rawUrl, configuredCloud = '') {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return { valid: false, reason: 'missing_url' };
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (_) {
+    return { valid: false, reason: 'invalid_url' };
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'res.cloudinary.com') {
+    return { valid: false, reason: 'untrusted_host' };
+  }
+  const pathname = parsed.pathname || '';
+  if (
+    pathname.includes('..') ||
+    pathname.includes('//') ||
+    POSTGREST_UNSAFE_RE.test(pathname) ||
+    !SAFE_CLOUDINARY_PATH_RE.test(pathname)
+  ) {
+    return { valid: false, reason: 'unsafe_pathname' };
+  }
+  if (configuredCloud && !pathname.startsWith(`/${configuredCloud}/`)) {
+    return { valid: false, reason: 'wrong_cloud_account' };
+  }
+  return {
+    valid: true,
+    cleanUrl: `${parsed.origin}${pathname}`,
+    pathname
+  };
+}
+
+/**
+ * Sanitizes a student ID into a strict alphanumeric/dash/underscore folder slug.
+ */
+export function sanitizeStudentAssetSlug(studentId) {
+  return String(studentId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+}
+
+/**
+ * Validates that a Cloudinary public_id belongs exclusively to the caller's
+ * AI doubt upload namespace (preventing cross-student read/sign or deletion of
+ * arbitrary HRTA Cloudinary assets like exam papers or face snapshots).
+ */
+export function isOwnedAiAttachmentPublicId(publicId, studentIds = []) {
+  if (!publicId || typeof publicId !== 'string') return false;
+  const trimmed = publicId.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 260 ||
+    trimmed.includes('..') ||
+    trimmed.startsWith('/') ||
+    !/^[a-zA-Z0-9_/-]+$/.test(trimmed)
+  ) {
+    return false;
+  }
+  const slugs = (Array.isArray(studentIds) ? studentIds : [studentIds])
+    .map(sanitizeStudentAssetSlug)
+    .filter((s) => s.length >= 4);
+
+  if (slugs.length === 0) return false;
+  return slugs.some((slug) => trimmed.startsWith(`hrta_student_doubts/${slug}/`));
+}
+
+/**
+ * Deep-merges incoming exam answers with authoritative DB answers so that
+ * desktop submission/autosave NEVER overwrites or erases mobile-uploaded
+ * handwritten subjective answer sheets.
+ */
+export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAnswers = {}) {
+  const safeDb = dbAnswers && typeof dbAnswers === 'object' ? dbAnswers : {};
+  const safeIncoming = incomingAnswers && typeof incomingAnswers === 'object' ? incomingAnswers : {};
+  const merged = { ...safeDb };
+
+  for (const [qid, incomingVal] of Object.entries(safeIncoming)) {
+    if (qid.startsWith('_')) continue; // Never allow client to overwrite internal server metadata keys
+    const existingVal = safeDb[qid];
+
+    const isExistingSubj =
+      existingVal &&
+      typeof existingVal === 'object' &&
+      !Array.isArray(existingVal) &&
+      (existingVal.type === 'subjective' || Array.isArray(existingVal.images));
+
+    const isIncomingSubj =
+      incomingVal &&
+      typeof incomingVal === 'object' &&
+      !Array.isArray(incomingVal) &&
+      (incomingVal.type === 'subjective' || Array.isArray(incomingVal.images));
+
+    if (isExistingSubj || isIncomingSubj) {
+      const existingImages = Array.isArray(existingVal?.images) ? existingVal.images : [];
+      const incomingText = typeof incomingVal?.text === 'string'
+        ? incomingVal.text
+        : (typeof incomingVal === 'string' ? incomingVal : (existingVal?.text || ''));
+
+      // Authoritative server-side uploaded images ALWAYS win over empty/stale desktop payloads
+      merged[qid] = {
+        ...(isExistingSubj ? existingVal : {}),
+        ...(isIncomingSubj ? incomingVal : {}),
+        type: 'subjective',
+        text: incomingText,
+        images: existingImages.length > 0
+          ? existingImages
+          : (Array.isArray(incomingVal?.images) ? incomingVal.images : [])
+      };
+    } else {
+      merged[qid] = incomingVal;
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Parses a numerical range string supporting decimals, negative numbers, and
+ * both hyphen and "to" delimiters (e.g., "-5 to -2", "-3.5--1.5", "10.2-10.8").
+ */
+export function parseNumericalRangeSafe(rawAnswer) {
+  if (rawAnswer === null || rawAnswer === undefined) return null;
+  const str = String(rawAnswer).trim();
+  if (!str) return null;
+
+  // Match "A to B" (case-insensitive)
+  const toMatch = str.match(/^(-?\d+(?:\.\d+)?)\s+to\s+(-?\d+(?:\.\d+)?)$/i);
+  if (toMatch) {
+    const a = parseFloat(toMatch[1]);
+    const b = parseFloat(toMatch[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
+  }
+
+  // Match "A - B" or "A-B" (handling leading negative numbers like "-5--2" or "-5 - -2")
+  const dashMatch = str.match(/^(-?\d+(?:\.\d+)?)\s*[-–—]\s*(-?\d+(?:\.\d+)?)$/);
+  if (dashMatch) {
+    const a = parseFloat(dashMatch[1]);
+    const b = parseFloat(dashMatch[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Computes JEE-Advanced proportional partial score for mcq_multiple questions
+ * scaled accurately to `posMarks` (not hardcoded to 4 marks).
+ */
+export function computeMcqMultiplePartialScore(numSelectedCorrect, numTotalCorrect, posMarks) {
+  const maxMarks = Number(posMarks) || 4;
+  if (numTotalCorrect <= 0 || numSelectedCorrect <= 0) return 0;
+  if (numSelectedCorrect >= numTotalCorrect) return maxMarks;
+
+  // Exact standard JEE Advanced 4-mark scheme when posMarks === 4, proportional otherwise
+  if (maxMarks === 4) {
+    if (numTotalCorrect === 2 && numSelectedCorrect === 1) return 2;
+    if (numTotalCorrect === 3) return numSelectedCorrect === 1 ? 1 : 3;
+    if (numTotalCorrect === 4) return numSelectedCorrect;
+  }
+  return Math.round(((numSelectedCorrect / numTotalCorrect) * maxMarks) * 100) / 100;
+}
+
+/**
+ * Clamps totalScore to >= 0 BEFORE computing percentage so negative marks
+ * never yield negative percentages or violate non-negative constraints.
+ */
+export function computeClampedScoreSummary(rawTotalScore, finalTotalMarks) {
+  const clampedScore = Math.max(0, Number.isFinite(rawTotalScore) ? rawTotalScore : 0);
+  const roundedScore = Math.round(clampedScore * 100) / 100;
+  const maxMarks = Number(finalTotalMarks) || 0;
+  const percentage = maxMarks > 0 ? Math.min(100, Math.max(0, Math.round((roundedScore / maxMarks) * 100))) : 0;
+  return {
+    totalScore: roundedScore,
+    clampedScore: roundedScore,
+    percentage
+  };
+}
+
+/**
+ * Lightweight photographic buffer entropy check for Stage 2 face snapshots.
+ * Rejects tiny solid-color / blank synthetic images (e.g., 1x1 blank PNGs)
+ * without introducing external native dependencies or false-rejecting real webcams.
+ */
+export function hasMinimumPhotographicComplexity(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 2048) {
+    return false;
+  }
+  const sampleLen = Math.min(buffer.length, 4096);
+  const offset = Math.min(128, Math.max(0, buffer.length - sampleLen));
+  const seen = new Set();
+  for (let i = offset; i < offset + sampleLen; i++) {
+    seen.add(buffer[i]);
+    if (seen.size >= 48) return true;
+  }
+  return false;
+}
+
+/**
+ * Determines whether a student account is administratively blocked from login/OTP.
+ */
+export function isStudentAccountBlocked(student) {
+  if (!student || typeof student !== 'object') return false;
+  const status = String(student.status || '').trim().toLowerCase();
+  if (status === 'disabled' || status === 'suspended' || status === 'banned') {
+    return true;
+  }
+  return Boolean(student.is_suspended || student.is_banned);
+}
+
+export const GLOBAL_POLICY_ALLOWED_FIELDS = Object.freeze([
+  'ai_chat_enabled',
+  'ai_daily_limit',
+  'ai_hourly_limit',
+  'ai_minute_limit',
+  'exams_enabled',
+  'assignments_enabled',
+  'study_materials_enabled',
+  'proctoring_strictness'
+]);
+
+export const STUDENT_POLICY_ALLOWED_FIELDS = Object.freeze([
+  'ai_chat_enabled',
+  'ai_daily_limit',
+  'ai_hourly_limit',
+  'ai_minute_limit',
+  'exams_enabled',
+  'assignments_enabled',
+  'study_materials_enabled',
+  'advanced_access',
+  'proctoring_strictness',
+  'notes'
+]);
+
+/**
+ * Extracts only allowlisted policy fields from an incoming request body.
+ */
+export function filterPolicyFields(body = {}, allowedFields = GLOBAL_POLICY_ALLOWED_FIELDS) {
+  const src = body && typeof body === 'object' ? body : {};
+  const filtered = {};
+  for (const field of allowedFields) {
+    if (src[field] !== undefined) {
+      filtered[field] = src[field];
+    }
+  }
+  return filtered;
+}
+
+/**
+ * Accepts both camelCase (`batchId`) and snake_case (`batch_id`) for batch assignment payloads.
+ */
+export function extractAssignBatchId(body = {}) {
+  if (!body || typeof body !== 'object') return '';
+  const raw = body.batchId ?? body.batch_id ?? '';
+  return typeof raw === 'string' ? raw.trim() : String(raw || '').trim();
+}
+
+/**
+ * Accepts both snake_case (`exam_id`) and camelCase (`examId`) for exam assignment payloads.
+ */
+export function extractAssignExamId(body = {}) {
+  if (!body || typeof body !== 'object') return '';
+  const raw = body.exam_id ?? body.examId ?? '';
+  return typeof raw === 'string' ? raw.trim() : String(raw || '').trim();
+}
+
+/**
+ * Validates that a Stripe checkout redirect URL uses HTTPS and points exclusively
+ * to an official Stripe Checkout host before client navigation.
+ */
+export function isSafeStripeCheckoutUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch (_) {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = (parsed.hostname || '').toLowerCase();
+  return host === 'checkout.stripe.com' || (host.endsWith('.stripe.com') && host.length > '.stripe.com'.length);
+}
+
+const ALLOWED_RESULT_STATUSES = new Set([
+  'in_progress',
+  'submitted',
+  'completed',
+  'reviewed',
+  'published',
+  'blocked'
+]);
+
+const RESULT_NUMERIC_BOUNDS = {
+  total_score: { min: -10000, max: 100000 },
+  total_marks: { min: 0, max: 100000 },
+  percentage: { min: 0, max: 100 },
+  correct_count: { min: 0, max: 10000, integer: true },
+  wrong_count: { min: 0, max: 10000, integer: true },
+  unattempted_count: { min: 0, max: 10000, integer: true }
+};
+
+/**
+ * Validates and sanitizes admin overrides on exam_results before writing to DB.
+ */
+export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = false } = {}) {
+  if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
+    return { valid: false, error: 'Request body must be a JSON object.' };
+  }
+
+  const sanitized = {};
+  if (!forcePublish && updates.status !== undefined) {
+    const cleanStatus = String(updates.status || '').trim().toLowerCase();
+    if (!ALLOWED_RESULT_STATUSES.has(cleanStatus)) {
+      return { valid: false, error: 'Invalid result status value.' };
+    }
+    sanitized.status = cleanStatus;
+  }
+
+  for (const [field, bounds] of Object.entries(RESULT_NUMERIC_BOUNDS)) {
+    if (updates[field] === undefined || updates[field] === null) continue;
+    const num = Number(updates[field]);
+    if (!Number.isFinite(num) || num < bounds.min || num > bounds.max) {
+      return { valid: false, error: `Invalid numeric value for ${field}.` };
+    }
+    sanitized[field] = bounds.integer ? Math.trunc(num) : Math.round(num * 100) / 100;
+  }
+
+  if (updates.marks_adjustments !== undefined) {
+    if (
+      updates.marks_adjustments !== null &&
+      (typeof updates.marks_adjustments !== 'object' || Array.isArray(updates.marks_adjustments))
+    ) {
+      return { valid: false, error: 'marks_adjustments must be an object.' };
+    }
+    sanitized.marks_adjustments = updates.marks_adjustments;
+  }
+
+  if (!forcePublish && updates.published_at !== undefined) {
+    if (updates.published_at === null || updates.published_at === '') {
+      sanitized.published_at = null;
+    } else {
+      const parsedMs = Date.parse(String(updates.published_at));
+      if (!Number.isFinite(parsedMs)) {
+        return { valid: false, error: 'Invalid published_at timestamp.' };
+      }
+      sanitized.published_at = new Date(parsedMs).toISOString();
+    }
+  }
+
+  return { valid: true, payload: sanitized };
+}
+
+const ALLOWED_BATCH_POLICY_FIELDS = [
+  'ai_chat_enabled',
+  'ai_daily_limit',
+  'ai_hourly_limit',
+  'ai_minute_limit',
+  'exams_enabled',
+  'assignments_enabled',
+  'study_materials_enabled',
+  'advanced_access',
+  'proctoring_strictness'
+];
+
+const BOOLEAN_POLICY_KEYS = new Set([
+  'ai_chat_enabled',
+  'exams_enabled',
+  'assignments_enabled',
+  'study_materials_enabled',
+  'advanced_access'
+]);
+
+const INT_LIMIT_POLICY_KEYS = new Set(['ai_daily_limit', 'ai_hourly_limit', 'ai_minute_limit']);
+const VALID_STRICTNESS_VALUES = new Set(['lenient', 'low', 'standard', 'balanced', 'strict', 'high']);
+
+/**
+ * Coerces and bounds-checks batch policy fields and optional batchType.
+ */
+export function sanitizeBatchPolicyPayload(rawBody = {}) {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { valid: false, error: 'Request body must be a JSON object.' };
+  }
+
+  let cleanBatchType = null;
+  if (rawBody.batchType !== undefined && rawBody.batchType !== null && rawBody.batchType !== '') {
+    const t = String(rawBody.batchType).trim().toLowerCase();
+    if (!/^[a-z0-9_-]{2,40}$/.test(t)) {
+      return { valid: false, error: 'Invalid batchType identifier.' };
+    }
+    cleanBatchType = t;
+  }
+
+  const filteredPolicy = {};
+  for (const field of ALLOWED_BATCH_POLICY_FIELDS) {
+    if (rawBody[field] === undefined) continue;
+    const val = rawBody[field];
+    if (BOOLEAN_POLICY_KEYS.has(field)) {
+      if (typeof val !== 'boolean') {
+        return { valid: false, error: `${field} must be a boolean.` };
+      }
+      filteredPolicy[field] = val;
+    } else if (INT_LIMIT_POLICY_KEYS.has(field)) {
+      if (val === null) {
+        filteredPolicy[field] = null;
+      } else {
+        const num = Number(val);
+        if (!Number.isFinite(num) || !Number.isInteger(num) || num < 0 || num > 100000) {
+          return { valid: false, error: `${field} must be an integer between 0 and 100000.` };
+        }
+        filteredPolicy[field] = num;
+      }
+    } else if (field === 'proctoring_strictness') {
+      const s = String(val || '').trim().toLowerCase();
+      if (!VALID_STRICTNESS_VALUES.has(s)) {
+        return { valid: false, error: 'Invalid proctoring_strictness setting.' };
+      }
+      filteredPolicy[field] = s;
+    }
+  }
+
+  return { valid: true, batchType: cleanBatchType, filteredPolicy };
+}
+
+/**
+ * Normalizes a serialized or plain question option string for authoritative answer comparison.
+ */
+export function normalizeOptionForComparison(opt) {
+  if (opt === null || opt === undefined) return '';
+  if (typeof opt !== 'string') {
+    if (typeof opt === 'object') {
+      const val = String(opt.text || opt.image_url || '').trim();
+      return val.toLowerCase();
+    }
+    return String(opt).trim().toLowerCase();
+  }
+  const trimmed = opt.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const p = JSON.parse(trimmed);
+      if (p && typeof p === 'object') {
+        return String(p.text || p.image_url || '').trim().toLowerCase();
+      }
+    } catch (_) {}
+  }
+  return trimmed.toLowerCase();
+}
+
+/**
+ * Unified server-authoritative exam evaluator used identically by live exam submission
+ * and post-submission review endpoints so official totals and per-question marks never drift.
+ */
+export function evaluateExamQuestions({
+  questions = [],
+  exam = {},
+  answers = {},
+  subjectiveScores = {},
+  questionStatuses = {}
+} = {}) {
+  const safeAnswers = answers && typeof answers === 'object' ? answers : {};
+  const safeSubjScores = subjectiveScores && typeof subjectiveScores === 'object' ? subjectiveScores : {};
+  const safeStatuses = questionStatuses && typeof questionStatuses === 'object' ? questionStatuses : {};
+
+  let totalScore = 0;
+  let totalMarks = 0;
+  let correctCount = 0;
+  let wrongCount = 0;
+  let unattemptedCount = 0;
+  const subjectBreakdown = {};
+
+  const resolveSubject = (q) => {
+    const raw = String(q?.topic || exam?.subject || 'General').trim();
+    if (!raw) return 'General';
+    const lower = raw.toLowerCase();
+    if (lower.includes('phys')) return 'Physics';
+    if (lower.includes('chem')) return 'Chemistry';
+    if (lower.includes('math')) return 'Mathematics';
+    if (lower.includes('bio')) return 'Biology';
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  };
+
+  const evaluatedQuestions = (Array.isArray(questions) ? questions : []).map((q, idx) => {
+    const qStatus = q?.status;
+    const isDropped = qStatus === 'dropped' || Boolean(q?.is_dropped);
+    const { positiveMarks: posMarks, negativeMarks: negMarks } = resolveQuestionMarks(q, exam, 4, 0);
+    const subjectName = resolveSubject(q);
+    if (!subjectBreakdown[subjectName]) {
+      subjectBreakdown[subjectName] = {
+        total_marks: 0,
+        gained_marks: 0,
+        correct: 0,
+        incorrect: 0,
+        unattempted: 0,
+        partial: 0,
+        time_spent: 0
+      };
+    }
+
+    if (!isDropped) {
+      totalMarks += posMarks;
+      subjectBreakdown[subjectName].total_marks += posMarks;
+    }
+
+    const studentAnswer = safeAnswers[q.id];
+    const hasAnswered = (() => {
+      if (studentAnswer === undefined || studentAnswer === null || studentAnswer === '') return false;
+      if (typeof studentAnswer === 'string') return studentAnswer.trim().length > 0;
+      if (Array.isArray(studentAnswer)) {
+        return studentAnswer.some((item) => normalizeOptionForComparison(item).length > 0);
+      }
+      if (typeof studentAnswer === 'object') {
+        return normalizeOptionForComparison(studentAnswer).length > 0;
+      }
+      return true;
+    })();
+
+    const timeSpentSec = parseInt(safeStatuses[q.id], 10) || 0;
+    subjectBreakdown[subjectName].time_spent += timeSpentSec;
+    const qType = q?.question_type || q?.type || 'mcq_single';
+
+    let isCorrect = false;
+    let isPartial = false;
+    let marksAwarded = 0;
+
+    if (!hasAnswered) {
+      unattemptedCount++;
+      subjectBreakdown[subjectName].unattempted++;
+      marksAwarded = 0;
+    } else if (!isDropped) {
+      if (isManualGradedQuestionType(qType)) {
+        const manualScore = safeSubjScores[q.id];
+        if (manualScore !== undefined && manualScore !== null && manualScore !== '') {
+          const parsedManual = parseFloat(manualScore);
+          marksAwarded = Number.isFinite(parsedManual) ? parsedManual : 0;
+          isCorrect = marksAwarded > 0;
+          totalScore += marksAwarded;
+          if (isCorrect) subjectBreakdown[subjectName].correct++;
+          else subjectBreakdown[subjectName].incorrect++;
+          subjectBreakdown[subjectName].gained_marks += marksAwarded;
+        } else {
+          marksAwarded = 0;
+          isCorrect = false;
+        }
+      } else {
+        let correctList = [];
+        if (Array.isArray(q.correct_answer)) {
+          correctList = q.correct_answer;
+        } else if (q.correct_answer !== null && q.correct_answer !== undefined && q.correct_answer !== '') {
+          try {
+            const parsed = JSON.parse(q.correct_answer);
+            correctList = Array.isArray(parsed) ? parsed : [parsed];
+          } catch (_) {
+            correctList = [q.correct_answer];
+          }
+        }
+        correctList = Array.from(new Set(correctList.map((item) => normalizeOptionForComparison(item)).filter(Boolean)));
+
+        let selectedList = [];
+        if (Array.isArray(studentAnswer)) {
+          selectedList = Array.from(new Set(studentAnswer.map((item) => normalizeOptionForComparison(item)).filter(Boolean)));
+        } else {
+          const singleNorm = normalizeOptionForComparison(studentAnswer);
+          selectedList = singleNorm ? [singleNorm] : [];
+        }
+
+        if (qType === 'numerical_integer' || qType === 'numerical_decimal' || qType === 'numerical') {
+          const sNum = parseFloat(studentAnswer);
+          if (isNaN(sNum)) {
+            wrongCount++;
+            subjectBreakdown[subjectName].incorrect++;
+            marksAwarded = negMarks > 0 ? -negMarks : 0;
+            totalScore -= negMarks;
+            subjectBreakdown[subjectName].gained_marks -= negMarks;
+          } else {
+            const parsedRange = parseNumericalRangeSafe(q.correct_answer);
+            let correctMatch = false;
+            if (parsedRange) {
+              const eps = 1e-9;
+              correctMatch = sNum >= parsedRange.min - eps && sNum <= parsedRange.max + eps;
+            } else {
+              const cNum = parseFloat(String(q.correct_answer ?? '').trim());
+              correctMatch = !isNaN(cNum) && Math.abs(sNum - cNum) < 0.0101;
+            }
+            if (correctMatch) {
+              isCorrect = true;
+              correctCount++;
+              subjectBreakdown[subjectName].correct++;
+              marksAwarded = posMarks;
+              totalScore += posMarks;
+              subjectBreakdown[subjectName].gained_marks += posMarks;
+            } else {
+              wrongCount++;
+              subjectBreakdown[subjectName].incorrect++;
+              marksAwarded = negMarks > 0 ? -negMarks : 0;
+              totalScore -= negMarks;
+              subjectBreakdown[subjectName].gained_marks -= negMarks;
+            }
+          }
+        } else if (qType === 'mcq_multiple' || qType === 'multiple') {
+          if (selectedList.length === 0) {
+            unattemptedCount++;
+            subjectBreakdown[subjectName].unattempted++;
+            marksAwarded = 0;
+          } else {
+            const hasIncorrect = selectedList.some((item) => !correctList.includes(item));
+            if (hasIncorrect) {
+              wrongCount++;
+              subjectBreakdown[subjectName].incorrect++;
+              marksAwarded = negMarks > 0 ? -negMarks : 0;
+              totalScore -= negMarks;
+              subjectBreakdown[subjectName].gained_marks -= negMarks;
+            } else if (selectedList.length === correctList.length && correctList.length > 0) {
+              isCorrect = true;
+              correctCount++;
+              subjectBreakdown[subjectName].correct++;
+              marksAwarded = posMarks;
+              totalScore += posMarks;
+              subjectBreakdown[subjectName].gained_marks += posMarks;
+            } else if (selectedList.length > 0 && correctList.length > 0) {
+              isPartial = true;
+              correctCount++;
+              subjectBreakdown[subjectName].partial++;
+              marksAwarded = computeMcqMultiplePartialScore(selectedList.length, correctList.length, posMarks);
+              totalScore += marksAwarded;
+              subjectBreakdown[subjectName].gained_marks += marksAwarded;
+            }
+          }
+        } else {
+          // mcq_single, true_false, single
+          if (selectedList.length > 0 && correctList.includes(selectedList[0])) {
+            isCorrect = true;
+            correctCount++;
+            subjectBreakdown[subjectName].correct++;
+            marksAwarded = posMarks;
+            totalScore += posMarks;
+            subjectBreakdown[subjectName].gained_marks += posMarks;
+          } else {
+            wrongCount++;
+            subjectBreakdown[subjectName].incorrect++;
+            marksAwarded = negMarks > 0 ? -negMarks : 0;
+            totalScore -= negMarks;
+            subjectBreakdown[subjectName].gained_marks -= negMarks;
+          }
+        }
+      }
+    }
+
+    return {
+      ...q,
+      display_order: idx + 1,
+      student_answer: studentAnswer !== undefined ? studentAnswer : null,
+      is_attempted: hasAnswered,
+      is_correct: isCorrect,
+      is_partial: isPartial,
+      is_dropped: isDropped,
+      marks_awarded: marksAwarded,
+      time_spent_seconds: timeSpentSec,
+      positive_marks_effective: posMarks,
+      negative_marks_effective: negMarks
+    };
+  });
+
+  const finalTotalMarks = exam?.total_marks ? parseFloat(exam.total_marks) : totalMarks;
+  const { clampedScore, percentage } = computeClampedScoreSummary(totalScore, finalTotalMarks);
+  const attemptedTotal = correctCount + wrongCount;
+  const accuracy = attemptedTotal > 0 ? Math.round((correctCount / attemptedTotal) * 1000) / 10 : null;
+
+  return {
+    totalScore,
+    totalMarks,
+    finalTotalMarks,
+    clampedScore,
+    percentage,
+    accuracy,
+    correctCount,
+    wrongCount,
+    unattemptedCount,
+    subjectBreakdown,
+    evaluatedQuestions
+  };
+}
+
+/**
+ * Resolves a session token from an Express request with strict Authorization: Bearer
+ * precedence over cookies so a forged or dummy Bearer header can never silently fall back
+ * to authenticating via browser cookies, and stale cookies never shadow fresh Bearer tokens.
+ */
+export function extractRequestAuthToken(req, { isExamAuthorizedRoute = false } = {}) {
+  const headers = req?.headers || {};
+  const cookies = req?.cookies || {};
+  const authHeader = headers.authorization || headers.Authorization || '';
+
+  if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader.trim())) {
+    const bearer = authHeader.trim().slice(7).trim();
+    return { token: bearer, source: 'bearer', explicitBearer: true };
+  }
+
+  const cookieToken = String(
+    cookies.hrta_session_token ||
+    cookies.adminToken ||
+    cookies.admin_token ||
+    cookies.sessionToken ||
+    cookies.studentSessionToken ||
+    cookies.token ||
+    ''
+  ).trim();
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie', explicitBearer: false };
+  }
+
+  const headerToken = String(
+    (isExamAuthorizedRoute ? headers['x-exam-session-token'] : '') ||
+    headers['x-session-token'] ||
+    headers['x-admin-token'] ||
+    headers['x-student-session-token'] ||
+    ''
+  ).trim();
+
+  return {
+    token: headerToken,
+    source: headerToken ? 'header' : 'none',
+    explicitBearer: false
+  };
+}
+
+/**
+ * Validates whether an Authorization: Bearer header is structurally well-formed enough
+ * to waive cookie-CSRF checks (prevents dummy `Bearer x` headers from waiving CSRF).
+ */
+export function hasCsrfExemptBearerToken(req) {
+  const headers = req?.headers || {};
+  const cookies = req?.cookies || {};
+  const authHeader = headers.authorization || headers.Authorization || '';
+  if (typeof authHeader !== 'string' || !/^Bearer\s+/i.test(authHeader.trim())) {
+    return false;
+  }
+  const bearer = authHeader.trim().slice(7).trim();
+  if (!bearer || bearer.length < 24) {
+    return false;
+  }
+  const hasAuthCookies = Boolean(
+    cookies.hrta_session_token ||
+    cookies.adminToken ||
+    cookies.admin_token ||
+    cookies.sessionToken ||
+    cookies.studentSessionToken ||
+    cookies.token
+  );
+  const looksStructured =
+    /^[\w-]+\.[\w-]+\.[\w-]+$/.test(bearer) ||
+    /^[\w-]+\.[\w-]+\.\d+\.[a-f0-9]{32,}$/i.test(bearer) ||
+    /^[a-f0-9]{32,}$/i.test(bearer);
+
+  return hasAuthCookies ? looksStructured : (looksStructured || bearer.length >= 24);
+}
+
+
+
+

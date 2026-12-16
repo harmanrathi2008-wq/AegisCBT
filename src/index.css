@@ -1,0 +1,677 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: #090B10;
+    color: #f8fafc;
+    margin: 0;
+    padding: 0;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(59, 130, 246, 0.7);
+    outline-offset: 2px;
+  }
+}
+
+/* Form controls default text styling */
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, select) {
+  color: inherit;
+}
+
+input.text-white,
+textarea.text-white,
+select.text-white {
+  color: #ffffff !important;
+}
+
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"] {
+  color-scheme: dark;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+  cursor: pointer;
+}
+
+/* Global Anti-Drag & Media Protection Engine across ALL Pages */
+img, video, canvas, svg, picture {
+  -webkit-user-drag: none !important;
+  -khtml-user-drag: none !important;
+  -moz-user-drag: none !important;
+  -o-user-drag: none !important;
+  user-drag: none !important;
+  -webkit-touch-callout: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  -ms-user-select: none !important;
+}
+
+/* Anti-Lag & Zoom Layout Stability Engine */
+html, body, #root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: smooth;
+}
+
+/* Lightweight GPU acceleration without forcing VRAM-heavy perspective textures on every canvas */
+video, .transform-gpu {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  will-change: transform;
+}
+
+/* Prevent layout breaking during browser zoom in / zoom out */
+img, video, svg {
+  max-width: 100%;
+}
+
+/* ==========================================================================
+   HRTA AEGIS — PRECISION OBSIDIAN & SAPPHIRE DESIGN SYSTEM
+   60% #090B10 canvas · 30% #10131A / #151923 structural surfaces
+   10% #3B82F6 sapphire + crisp #FFFFFF primary actions · 1px hairlines
+   ========================================================================== */
+@keyframes aegisWaveStroke {
+  0% { stroke-dashoffset: 120; opacity: 0.65; }
+  50% { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0.65; }
+}
+
+.aegis-wave-stroke {
+  stroke-dasharray: 60 60;
+  animation: aegisWaveStroke 4.2s linear infinite;
+}
+
+.aegis-reveal {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1), transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.aegis-reveal.aegis-reveal-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .aegis-wave-stroke,
+  .animate-gemini-drift-primary,
+  .animate-gemini-drift-secondary,
+  .animate-gemini-drift-tertiary,
+  .animate-gemini-pulse-glow {
+    animation: none !important;
+  }
+}
+
+@layer components {
+  .aegis-page {
+    background-color: #080A0F;
+    color: #f8fafc;
+    min-height: 100vh;
+    position: relative;
+    overflow-x: hidden;
+  }
+
+  /* Signature Landing Page Holographic Crystal Radial Prism Atmospheric Glow */
+  .aegis-ambient-glow {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(ellipse 72% 42% at 50% 4%, rgba(37, 99, 235, 0.24) 0%, rgba(6, 182, 212, 0.16) 38%, rgba(16, 185, 129, 0.09) 65%, transparent 86%),
+      radial-gradient(ellipse 46% 30% at 82% 16%, rgba(6, 182, 212, 0.11), transparent 72%),
+      #080A0F;
+    overflow: hidden;
+  }
+
+  /* Razor-thin Crystal Prism Spectrum Hairline */
+  .aegis-prism-hairline {
+    height: 2px;
+    width: 100%;
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.85) 0%, rgba(34, 211, 238, 0.95) 50%, rgba(16, 185, 129, 0.85) 100%);
+  }
+
+  /* Frosted Obsidian Crystal Surface with 3D Specular Depth & Pointer Spotlight */
+  .aurora-border-card,
+  .aegis-card {
+    position: relative;
+    background:
+      radial-gradient(320px circle at var(--aegis-px, 50%) var(--aegis-py, 15%), rgba(34, 211, 238, 0.09), rgba(37, 99, 235, 0.03) 45%, transparent 72%),
+      linear-gradient(180deg, rgba(19, 25, 39, 0.9) 0%, rgba(10, 13, 21, 0.96) 100%);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 1.25rem;
+    overflow: hidden;
+    box-shadow:
+      0 18px 42px -18px rgba(0, 0, 0, 0.85),
+      0 2px 0 rgba(255, 255, 255, 0.04),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+    transition: border-color 220ms ease, background-color 220ms ease, box-shadow 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform-style: preserve-3d;
+  }
+
+  .aegis-card-interactive {
+    position: relative;
+    background:
+      radial-gradient(340px circle at var(--aegis-px, 50%) var(--aegis-py, 15%), rgba(34, 211, 238, 0.12), rgba(37, 99, 235, 0.04) 45%, transparent 72%),
+      linear-gradient(180deg, rgba(19, 25, 39, 0.9) 0%, rgba(10, 13, 21, 0.96) 100%);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 1.25rem;
+    overflow: hidden;
+    box-shadow:
+      0 18px 42px -18px rgba(0, 0, 0, 0.85),
+      0 2px 0 rgba(255, 255, 255, 0.04),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+    transition: border-color 220ms ease, background-color 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+    transform-style: preserve-3d;
+  }
+
+  .aegis-card-interactive:hover {
+    border-color: rgba(34, 211, 238, 0.38);
+    transform: perspective(1000px) translateY(-3px);
+    box-shadow:
+      0 26px 52px -18px rgba(0, 0, 0, 0.92),
+      0 0 32px -8px rgba(6, 182, 212, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.7);
+  }
+
+  .aurora-border-card-active {
+    position: relative;
+    background:
+      radial-gradient(360px circle at var(--aegis-px, 50%) var(--aegis-py, 15%), rgba(34, 211, 238, 0.14), rgba(16, 185, 129, 0.04) 48%, transparent 74%),
+      linear-gradient(180deg, rgba(19, 25, 40, 0.94) 0%, rgba(9, 12, 19, 0.97) 100%);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 1.5rem;
+    border: 1px solid rgba(34, 211, 238, 0.3);
+    box-shadow:
+      0 28px 68px -18px rgba(0, 0, 0, 0.9),
+      0 0 40px -10px rgba(6, 182, 212, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    overflow: hidden;
+    transform-style: preserve-3d;
+  }
+
+  /* Machined 3D Tactile Pill Primary Button */
+  .aegis-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 40px;
+    padding: 0.5rem 1.25rem;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #ffffff 0%, #e8eef6 100%);
+    color: #080A0F;
+    font-weight: 600;
+    font-size: 0.8125rem;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    box-shadow:
+      0 4px 0 #94a3b8,
+      0 8px 22px rgba(34, 211, 238, 0.22),
+      inset 0 1px 0 #ffffff;
+    transform: translateY(-1px);
+    transition: background-color 180ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+    cursor: pointer;
+  }
+  .aegis-btn-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+    transform: translateY(-2px);
+    box-shadow:
+      0 5px 0 #94a3b8,
+      0 12px 28px rgba(34, 211, 238, 0.3),
+      inset 0 1px 0 #ffffff;
+  }
+  .aegis-btn-primary:active:not(:disabled) {
+    transform: translateY(2px) scale(0.985);
+    box-shadow:
+      0 1px 0 #94a3b8,
+      0 3px 10px rgba(34, 211, 238, 0.16),
+      inset 0 1px 2px rgba(15, 23, 42, 0.18);
+  }
+  .aegis-btn-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .aegis-btn-accent {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 40px;
+    padding: 0.5rem 1.25rem;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #3b82f6 0%, #2563eb 52%, #0891b2 100%);
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 0.8125rem;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    border: 1px solid rgba(103, 232, 249, 0.42);
+    box-shadow:
+      0 4px 0 #0e4a6f,
+      0 10px 24px rgba(6, 182, 212, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    transform: translateY(-1px);
+    transition: filter 180ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+    cursor: pointer;
+  }
+  .aegis-btn-accent:hover:not(:disabled) {
+    filter: brightness(1.08);
+    transform: translateY(-2px);
+    box-shadow:
+      0 5px 0 #0e4a6f,
+      0 14px 30px rgba(34, 211, 238, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+  .aegis-btn-accent:active:not(:disabled) {
+    transform: translateY(2px) scale(0.985);
+    box-shadow:
+      0 1px 0 #0e4a6f,
+      0 4px 12px rgba(6, 182, 212, 0.25),
+      inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+  .aegis-btn-accent:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .aegis-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 40px;
+    padding: 0.5rem 1.125rem;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 100%);
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(12px);
+    font-weight: 500;
+    font-size: 0.8125rem;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    box-shadow:
+      0 3px 0 rgba(2, 6, 23, 0.85),
+      0 8px 18px rgba(0, 0, 0, 0.4),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    transform: translateY(-1px);
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    cursor: pointer;
+  }
+  .aegis-btn-secondary:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(34, 211, 238, 0.14) 0%, rgba(37, 99, 235, 0.08) 100%);
+    border-color: rgba(34, 211, 238, 0.45);
+    color: #ffffff;
+    transform: translateY(-2px);
+    box-shadow:
+      0 4px 0 rgba(2, 6, 23, 0.9),
+      0 10px 24px rgba(6, 182, 212, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+  .aegis-btn-secondary:active:not(:disabled) {
+    transform: translateY(1.5px) scale(0.985);
+    box-shadow:
+      0 1px 0 rgba(2, 6, 23, 0.85),
+      inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  }
+  .aegis-btn-secondary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  /* Universal Tactile 3D Feedback for Every Click & Toggle Across the Whole Platform */
+  :where(button, [role="button"], [role="switch"]):not(:disabled):not(.no-3d) {
+    transition:
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 160ms ease,
+      border-color 180ms ease,
+      background-color 180ms ease;
+  }
+  :where(button, [role="button"], [role="switch"]):not(:disabled):not(.no-3d):active {
+    transform: translateY(1.5px) scale(0.975);
+  }
+
+  /* Machined 3D Beveled Checkboxes Across Forms & Consoles */
+  input[type="checkbox"]:not(.sr-only) {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    border-radius: 0.375rem;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: linear-gradient(180deg, rgba(15, 23, 42, 0.95) 0%, rgba(5, 8, 15, 0.98) 100%);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: inline-grid;
+    place-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  }
+  input[type="checkbox"]:not(.sr-only)::before {
+    content: "";
+    width: 0.625rem;
+    height: 0.625rem;
+    transform: scale(0);
+    transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    background: #ffffff;
+    clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  }
+  input[type="checkbox"]:not(.sr-only):checked {
+    border-color: rgba(34, 211, 238, 0.8);
+    background: linear-gradient(180deg, #22d3ee 0%, #2563eb 100%);
+    box-shadow:
+      0 2px 0 #0e4a6f,
+      0 0 14px rgba(34, 211, 238, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  }
+  input[type="checkbox"]:not(.sr-only):checked::before {
+    transform: scale(1);
+  }
+  input[type="checkbox"]:not(.sr-only):active {
+    transform: scale(0.9);
+  }
+
+  /* 3D Recessed Pill Track Toggle Helper */
+  .aegis-toggle-3d {
+    box-shadow:
+      inset 0 2px 5px rgba(0, 0, 0, 0.78),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+      0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  .aegis-toggle-thumb-3d {
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.65),
+      inset 0 1px 1px rgba(255, 255, 255, 0.9),
+      inset 0 -1px 1px rgba(15, 23, 42, 0.3);
+  }
+
+  .aegis-input {
+    width: 100%;
+    min-height: 42px;
+    background-color: rgba(8, 10, 15, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 0.75rem;
+    color: #f8fafc;
+    padding: 0.5rem 0.875rem;
+    font-size: 0.875rem;
+    outline: none;
+    transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+  }
+  .aegis-input::placeholder {
+    color: #64748b;
+  }
+  .aegis-input:focus {
+    border-color: rgba(34, 211, 238, 0.55);
+    box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.14);
+    background-color: rgba(11, 15, 23, 0.95);
+  }
+
+  .glass {
+    background-color: rgba(12, 16, 24, 0.82);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+}
+
+/* Distraction-Free Borderless Transparent Math Rendering (KaTeX) */
+.katex,
+.katex-display,
+.katex-html,
+.katex-mathml {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  color: inherit;
+}
+.katex-display {
+  margin: 0.75rem 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.125rem 0;
+}
+
+/* Obsidian-aligned table styling (print switches cleanly to light in @media print) */
+.government-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.government-table td,
+.government-table th {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 10px;
+}
+
+/* Completely suppress any legacy Google reCAPTCHA floating badges */
+.grecaptcha-badge {
+  visibility: hidden !important;
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Custom scrollbars for dashboard and tables */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #080A0F;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 211, 238, 0.45);
+}
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) #080A0F;
+}
+
+/* ==========================================================================
+   GLOBAL PRINT & MULTI-PAGE PDF ENGINE
+   Prevents browser print engines from cutting off after 2-3 pages by:
+   1. Unsetting overflow: hidden, contain: layout style, and GPU transforms
+   2. Forcing normal page break flow across unlimited pages
+   3. Protecting question cards, tables, and signature blocks from clipping
+   ========================================================================== */
+@media print {
+  @page {
+    margin: 10mm;
+    size: auto;
+  }
+
+  *, *:before, *:after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  html, body, #root {
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
+    contain: none !important;
+    transform: none !important;
+    will-change: auto !important;
+    position: static !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Unclip all containers and flex/grid wrappers */
+  .min-h-screen,
+  main,
+  section,
+  div {
+    overflow: visible !important;
+    contain: none !important;
+    transform: none !important;
+  }
+
+  /* Keep table rows, questions, and cards intact across page breaks */
+  .print-no-break,
+  tr,
+  .question-card,
+  table,
+  .break-inside-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Clean page breaks */
+  .page-break-before {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
+  .page-break-after {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  /* Hide screen-only chrome, toolbars, and alerts */
+  .no-print,
+  .print\:hidden {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+   HRTA AI CHAT - GEMINI MIDNIGHT DYNAMIC GRADIENT AESTHETIC ENGINE
+   High-performance GPU-accelerated moving radial navy/indigo nebulas on pitch-black
+   ========================================================================== */
+@keyframes gemini-aurora-drift {
+  0% {
+    transform: translate3d(-50%, 0, 0) scale(1) rotate(0deg);
+    opacity: 0.85;
+  }
+  33% {
+    transform: translate3d(-47%, 28px, 0) scale(1.15) rotate(3deg);
+    opacity: 1;
+  }
+  66% {
+    transform: translate3d(-53%, -18px, 0) scale(0.95) rotate(-2.5deg);
+    opacity: 0.90;
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0) scale(1) rotate(0deg);
+    opacity: 0.85;
+  }
+}
+
+@keyframes gemini-orb-drift-secondary {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(-45px, 40px, 0) scale(1.2);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.55;
+  }
+}
+
+@keyframes gemini-orb-drift-tertiary {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(50px, -35px, 0) scale(1.25);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+}
+
+@keyframes gemini-pulse-glow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translate3d(-50%, 15px, 0) scale(1.08);
+  }
+}
+
+.animate-gemini-drift-primary {
+  animation: gemini-aurora-drift 20s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-gemini-drift-secondary {
+  animation: gemini-orb-drift-secondary 26s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-gemini-drift-tertiary {
+  animation: gemini-orb-drift-tertiary 22s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-gemini-pulse-glow {
+  animation: gemini-pulse-glow 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+

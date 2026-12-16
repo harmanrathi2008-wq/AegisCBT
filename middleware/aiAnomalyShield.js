@@ -1,0 +1,169 @@
+/**
+ * HRTA AEGIS — Layer 5 Middleware: AI Predictive Anomaly Shield
+ * ==============================================================
+ * Wraps Tier 5A (fast local heuristics + awaited distributed velocity check)
+ * and Tier 5B (async Groq deep inspection).
+ */
+
+import { evaluateBehavioralRisk, enqueueAiDeepInspection } from '../services/aiThreatPredictor.js';
+import { pushSecurityEvent } from '../services/securityEventQueue.js';
+import { extractRealClientIp } from './blockManager.js';
+
+const anomalyStats = {
+  allowedThroughElevatedCount: 0,
+  allowedThroughCriticalCount: 0,
+  blockedCount: 0,
+  evaluationErrors: 0,
+  lastError: null
+};
+
+function extractInspectableBodySnippet(body) {
+  if (!body || typeof body !== 'object') return '';
+  if (Buffer.isBuffer(body)) return body.toString('utf8').slice(0, 4096);
+  const safeFields = {};
+  for (const [k, v] of Object.entries(body)) {
+    if (
+      k === 'imageData' ||
+      k === 'faceSnapshot' ||
+      k === 'pdfData' ||
+      k === 'pdfBase64' ||
+      k === 'audioData' ||
+      k === 'fileData' ||
+      k === 'croppedImage'
+    ) {
+      continue;
+    }
+    if (typeof v === 'string' && (v.startsWith('data:image/') || v.startsWith('data:application/pdf'))) {
+      continue;
+    }
+    safeFields[k] = v;
+  }
+  try {
+    return JSON.stringify(safeFields).slice(0, 4096);
+  } catch (_) {
+    return '';
+  }
+}
+
+export async function aiAnomalyShieldMiddleware(req, res, next) {
+  if (req.method === 'OPTIONS') return next();
+
+  const path = String(req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+  if (
+    ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/api/')) ||
+    path === '/api/health' ||
+    path === '/api/wakeup' ||
+    path === '/api/keepalive' ||
+    path === '/internal/system/ping'
+  ) {
+    return next();
+  }
+
+  try {
+    const ip = req.realIp || extractRealClientIp(req) || 'unknown';
+    const userAgent = String(req.headers?.['user-agent'] || '');
+    const targetAccount =
+      req.body?.email ||
+      req.body?.applicationId ||
+      req.body?.application_id ||
+      req.body?.phone ||
+      '';
+    const rawBodyString = extractInspectableBodySnippet(req.body);
+
+    const risk = await evaluateBehavioralRisk({
+      ip,
+      path,
+      method: req.method,
+      userAgent,
+      targetAccount,
+      rawBodyString
+    });
+
+    req.aegisRisk = risk;
+
+    if (risk.level === 'elevated') {
+      anomalyStats.allowedThroughElevatedCount += 1;
+      pushSecurityEvent({
+        severity: 'medium',
+        alert_type: 'AI_ANOMALY_ELEVATED',
+        threat_score: Math.max(55, risk.score),
+        description: `AI Predict Layer elevated risk (${risk.score}/100, allowed-through) on ${path}: ${risk.reasons.join(', ')}`,
+        ip_address: ip,
+        metadata: { path, method: req.method, score: risk.score, reasons: risk.reasons, action: 'DETECTED_ALLOWED_THROUGH', blocked: false }
+      });
+
+      if (rawBodyString && risk.reasons.some((r) => r.startsWith('PAYLOAD_OBFUSCATION_HEURISTIC'))) {
+        enqueueAiDeepInspection({
+          ip,
+          path,
+          method: req.method,
+          sample: rawBodyString,
+          reasons: risk.reasons
+        });
+      }
+    } else if (risk.level === 'critical') {
+      const isExamOrProtectedInteractivePath = (
+        path.startsWith('/api/student/exams/') ||
+        path === '/api/submit-exam' ||
+        path === '/api/exam-heartbeat' ||
+        path === '/api/session-heartbeat' ||
+        path.startsWith('/api/exam-session/') ||
+        path.startsWith('/api/proctoring/') ||
+        path.startsWith('/api/webrtc') ||
+        path.startsWith('/api/subjective-paper/') ||
+        path.startsWith('/api/ai/') ||
+        path.startsWith('/api/admin/')
+      );
+
+      const enforcementAction = isExamOrProtectedInteractivePath ? 'DETECTED_ALLOWED_THROUGH' : 'BLOCKED';
+      req._aegisThreatLogged = true;
+      pushSecurityEvent({
+        severity: 'critical',
+        alert_type: 'AI_ANOMALY_HIGH',
+        threat_score: Math.max(88, risk.score),
+        description: `AI Predict Layer ${isExamOrProtectedInteractivePath ? 'detected high-risk request (allowed-through for availability)' : 'blocked high-risk request'} (${risk.score}/100) on ${path}: ${risk.reasons.join(', ')}`,
+        ip_address: ip,
+        metadata: {
+          path,
+          method: req.method,
+          score: risk.score,
+          reasons: risk.reasons,
+          action: enforcementAction,
+          blocked: !isExamOrProtectedInteractivePath
+        }
+      });
+
+      if (rawBodyString) {
+        enqueueAiDeepInspection({
+          ip,
+          path,
+          method: req.method,
+          sample: rawBodyString,
+          reasons: risk.reasons
+        });
+      }
+
+      if (isExamOrProtectedInteractivePath) {
+        anomalyStats.allowedThroughCriticalCount += 1;
+        return next();
+      }
+
+      anomalyStats.blockedCount += 1;
+      return res.status(429).json({
+        error: 'Security Quarantine',
+        message: 'Automated request anomaly detected by HRTA Aegis Predictive Shield.',
+        code: 'HRTA_AEGIS_AI_QUARANTINE'
+      });
+    }
+  } catch (err) {
+    anomalyStats.evaluationErrors += 1;
+    anomalyStats.lastError = err?.message || 'evaluation_error';
+    console.warn('[AI Anomaly Shield] Non-fatal evaluation error:', anomalyStats.lastError);
+  }
+
+  return next();
+}
+
+export function getAnomalyShieldTelemetry() {
+  return { ...anomalyStats };
+}
