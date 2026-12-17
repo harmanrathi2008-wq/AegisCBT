@@ -2873,12 +2873,16 @@ export default function ExamInterface() {
 
     try {
       const tokenHeader = await getAuthToken() || sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+      const examSessTok = sessionStorage.getItem('examSessionToken') || '';
       const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/subjective-token?t=${Date.now()}`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${tokenHeader}`,
-          'X-HRTA-CSRF': '1'
+          'X-HRTA-CSRF': '1',
+          ...(csrfTokenRef.current ? { 'X-CSRF-Token': csrfTokenRef.current } : {}),
+          ...(examSessTok ? { 'x-exam-session-token': examSessTok } : {})
         },
         body: JSON.stringify({ questionId: targetQId, draftId: activeDraftId })
       });
@@ -2910,11 +2914,16 @@ export default function ExamInterface() {
     if (qrJti) {
       try {
         const tokenHeader = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+        const examSessTok = sessionStorage.getItem('examSessionToken') || '';
         await fetch(`${API_BASE_URL}/api/student/exams/subjective-revoke-token`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${tokenHeader}`
+            'Authorization': `Bearer ${tokenHeader}`,
+            'X-HRTA-CSRF': '1',
+            ...(csrfTokenRef.current ? { 'X-CSRF-Token': csrfTokenRef.current } : {}),
+            ...(examSessTok ? { 'x-exam-session-token': examSessTok } : {})
           },
           body: JSON.stringify({ jti: qrJti, draftId: draftId || draftIdRef.current, examId })
         });
@@ -2953,11 +2962,16 @@ export default function ExamInterface() {
     try {
       // 1. Get temporary single-purpose token for upload
       const tokenHeader = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+      const examSessTok = sessionStorage.getItem('examSessionToken') || '';
       const tokenRes = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/subjective-token`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${tokenHeader}`
+          'Authorization': `Bearer ${tokenHeader}`,
+          'X-HRTA-CSRF': '1',
+          ...(csrfTokenRef.current ? { 'X-CSRF-Token': csrfTokenRef.current } : {}),
+          ...(examSessTok ? { 'x-exam-session-token': examSessTok } : {})
         },
         body: JSON.stringify({ questionId, draftId: draftId || draftIdRef.current })
       });
@@ -2993,7 +3007,12 @@ export default function ExamInterface() {
 
       const uploadRes = await fetch(`${API_BASE_URL}/api/student/exams/subjective-upload`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-HRTA-CSRF': '1',
+          'X-Subjective-Token': tokenData.token
+        },
         body: JSON.stringify(uploadPayload)
       });
       const uploadData = await uploadRes.json();
@@ -3032,11 +3051,16 @@ export default function ExamInterface() {
 
     try {
       const tokenHeader = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+      const examSessTok = sessionStorage.getItem('examSessionToken') || '';
       const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/subjective-image`, {
         method: 'DELETE',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${tokenHeader}`
+          'Authorization': `Bearer ${tokenHeader}`,
+          'X-HRTA-CSRF': '1',
+          ...(csrfTokenRef.current ? { 'X-CSRF-Token': csrfTokenRef.current } : {}),
+          ...(examSessTok ? { 'x-exam-session-token': examSessTok } : {})
         },
         body: JSON.stringify({
           draftId: draftId || draftIdRef.current,

@@ -41,7 +41,7 @@ cp .env.example .env
 ```
 
 ### 2. Apply Migrations & Create Super Admin
-Run `npm run setup:db -- --apply` (which applies `05_hrta_shield_schema.sql` first, followed deterministically through `49_comprehensive_rls_security_hardening.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)). Note: use `npm run setup:db` rather than raw `supabase db push` because historical shared numeric prefixes (`07_`, `08_`, `23_`, `26_`, `27_`) are intentionally ordered deterministically by `scripts/setup-db.js`.
+Run `npm run setup:db -- --apply` (which applies `05_hrta_shield_schema.sql` first, followed deterministically through `50_scale_100k_indexes.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)). Note: use `npm run setup:db` rather than raw `supabase db push` because historical shared numeric prefixes (`07_`, `08_`, `23_`, `26_`, `27_`) are intentionally ordered deterministically by `scripts/setup-db.js`.
 
 ### 3. Start Full-Stack Dev Server (Port 3000)
 ```bash
@@ -68,7 +68,7 @@ npm run dev
 
 - **[docs/PLATFORM_ARCHITECTURE_AND_GUIDE.md](./docs/PLATFORM_ARCHITECTURE_AND_GUIDE.md)** — Complete feature reference, frontend/backend/database interconnection map, middleware pipeline, and integration hook-up cookbook.
 - **[THREAT_MODEL.md](./THREAT_MODEL.md)** — Honest trust boundaries, free-tier operational ceilings & mid-exam failure behavior, key management/KMS guidance, and regional student-privacy compliance (DPDP, GDPR, FERPA).
-- **[SELF_HOSTING.md](./SELF_HOSTING.md)** — Step-by-step domain setup, migration order (`05` → `49`), backup/restore workflows, and optional integrations.
+- **[SELF_HOSTING.md](./SELF_HOSTING.md)** — Step-by-step domain setup, migration order (`05` → `50`), backup/restore workflows, and optional integrations.
 - **[SECURITY.md](./SECURITY.md)** — Database RLS policy overview and append-only audit enforcement.
 
 ---

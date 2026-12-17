@@ -3,8 +3,9 @@
  * Strictly serializes audit log writes to ensure linear, monotonic
  * blockchain signature chaining without race conditions or parent hash forking.
  */
+import crypto from 'crypto';
 import { signLogEntry, computeAuditEntryHash } from './cryptoService.js';
-import { acquireDistributedLease, distributedDel, isRedisConfigured } from './distributedStore.js';
+import { acquireDistributedLease, releaseDistributedLease, isRedisConfigured } from './distributedStore.js';
 
 const MAX_AUDIT_QUEUE_SIZE = 50_000;
 const MAX_AUDIT_BATCH_SIZE = 50;
@@ -61,15 +62,15 @@ class AuditLogQueue {
     return { signature: '', entryHash: '', createdAt: '' };
   }
 
-  async _acquireChainLock(maxWaitMs = 2500) {
-    if (!isRedisConfigured()) return false;
+  async _acquireChainLock(maxWaitMs = 2500, ownerId = `audit:${crypto.randomUUID()}`) {
+    if (!isRedisConfigured()) return { acquired: false, ownerId: null };
     const deadline = Date.now() + maxWaitMs;
     while (Date.now() < deadline) {
-      const acquired = await acquireDistributedLease(AUDIT_CHAIN_LOCK_KEY, 5);
-      if (acquired) return true;
+      const acquired = await acquireDistributedLease(AUDIT_CHAIN_LOCK_KEY, 15, ownerId);
+      if (acquired) return { acquired: true, ownerId };
       await new Promise((r) => setTimeout(r, 40));
     }
-    return false;
+    return { acquired: false, ownerId: null };
   }
 
   enqueue(eventData, client = null) {
@@ -114,6 +115,7 @@ class AuditLogQueue {
 
     const batch = this.queue.splice(0, MAX_AUDIT_BATCH_SIZE);
     let heldDistributedLock = false;
+    let distributedLockOwner = null;
 
     try {
       if (!this.supabaseClient) {
@@ -123,7 +125,12 @@ class AuditLogQueue {
       const distributedMode = isRedisConfigured();
       let headCreatedAtMs = 0;
       if (distributedMode) {
-        heldDistributedLock = await this._acquireChainLock(2500);
+        const lockState = await this._acquireChainLock(2500);
+        heldDistributedLock = lockState.acquired;
+        distributedLockOwner = lockState.ownerId;
+        if (!heldDistributedLock) {
+          throw new Error('Audit log distributed chain lock contention timeout; refusing unserialized hash append.');
+        }
         const head = await this.getLatestHeadFromDb();
         this.latestSignature = head.signature;
         this.latestHash = head.entryHash;
@@ -225,8 +232,8 @@ class AuditLogQueue {
         item.reject(err);
       }
     } finally {
-      if (heldDistributedLock) {
-        await distributedDel(`lease:${AUDIT_CHAIN_LOCK_KEY}`).catch(() => {});
+      if (heldDistributedLock && distributedLockOwner) {
+        await releaseDistributedLease(AUDIT_CHAIN_LOCK_KEY, distributedLockOwner).catch(() => {});
       }
       this.isProcessing = false;
       if (this.queue.length > 0) {

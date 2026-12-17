@@ -12,7 +12,7 @@ import aiService from '../services/ai/aiService.js';
 import tursoService from '../services/ai/tursoService.js';
 import { isTursoConfigured } from '../config/turso.js';
 import { escapeHtml, sanitizePostgrestValue, stripSqlLikeWildcards, isAdminRole, isActiveEnrollmentStatus, getPrimaryJwtSecret, deriveScopedHmacKey } from '../../../services/securityUtils.js';
-import { sanitizeStudentAssetSlug, validateSafeCloudinaryUrl } from '../../../services/securityHardeningHelpers.js';
+import { sanitizeStudentAssetSlug, validateSafeCloudinaryUrl, parseCloudinaryAssetPath } from '../../../services/securityHardeningHelpers.js';
 import { decryptData } from '../../../services/cryptoService.js';
 import { invalidateAccessPolicyCache } from '../../../services/accessPolicyService.js';
 import { evaluateBatchAccessState } from '../../../services/paymentService.js';
@@ -1529,25 +1529,45 @@ router.post('/chat', async (req, res) => {
       }
     }
 
-    // Reject unverified remote image URLs to prevent blind SSRF
+    const isAdmin = isAdminRole(userRole);
+
+    // Reject unverified or non-owned remote image URLs to prevent blind SSRF & cross-tenant asset probing
     const configuredCloud = String(process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-    const safeImages = Array.isArray(images)
-      ? images.filter((img) => {
-          if (typeof img !== 'string') return false;
-          const t = img.trim();
-          if (/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/i.test(t)) return t.length <= 8_500_000;
-          return validateSafeCloudinaryUrl(t, configuredCloud).valid;
-        }).slice(0, 3)
+    const rawImagesList = Array.isArray(images) ? images : [];
+    const needsOwnershipLookup = !isAdmin && Boolean(studentId) && rawImagesList.some(
+      (img) => typeof img === 'string' && !/^data:image\//i.test(img.trim())
+    );
+    const ownershipIds = needsOwnershipLookup
+      ? await getCandidateStudentIds(req)
       : [];
+
+    const safeImages = [];
+    for (const img of rawImagesList) {
+      if (safeImages.length >= 3) break;
+      if (typeof img !== 'string') continue;
+      const t = img.trim();
+      if (/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/i.test(t)) {
+        if (t.length <= 8_500_000) safeImages.push(t);
+        continue;
+      }
+      const parsedAsset = parseCloudinaryAssetPath(t, configuredCloud);
+      if (!parsedAsset || parsedAsset.resourceType !== 'image') continue;
+      if (!isAdmin) {
+        if (!studentId || ownershipIds.length === 0) continue;
+        const publicIdNoExt = parsedAsset.publicIdWithExt.replace(/\.(?:jpe?g|png|webp)$/i, '');
+        const isOwned = await tursoService.isAssetOwnedByStudent(publicIdNoExt, ownershipIds);
+        if (!isOwned) continue;
+      }
+      safeImages.push(t);
+    }
     if (Array.isArray(images) && images.length > 0 && safeImages.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'Only authenticated Cloudinary image URLs or raster JPEG/PNG/WebP uploads are accepted.'
+        error: 'Only authenticated Cloudinary image URLs owned by your account or raster JPEG/PNG/WebP uploads are accepted.'
       });
     }
 
     // SEC-MED-002: Enforce durable per-student daily quota BEFORE expensive LLM execution
-    const isAdmin = isAdminRole(userRole);
     let reservation = null;
 
     if (!isAdmin) {
@@ -1734,23 +1754,29 @@ async function handleDoubtSolverRequest(req, res) {
           error: 'Uploaded image exceeds maximum 5 MB limit.'
         });
       }
-      const ALLOWED_AI_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+      const ALLOWED_AI_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
       const normalizedMime = String(mimeType || '').trim().toLowerCase().split(';')[0];
       if (normalizedMime && !ALLOWED_AI_IMAGE_MIMES.has(normalizedMime)) {
         return res.status(400).json({
           success: false,
-          error: 'Unsupported image format. Allowed: PNG, JPEG, WEBP, GIF.'
+          error: 'Unsupported image format. Allowed: PNG, JPEG, WEBP.'
         });
       }
-      const dataPrefixMatch = base64Image.trim().match(/^data:([^;,\s]+);base64,/i);
+      const trimmedB64 = base64Image.trim();
+      const dataPrefixMatch = trimmedB64.match(/^data:([^;,\s]+);base64,(.+)$/is);
       if (dataPrefixMatch) {
         const inlineMime = String(dataPrefixMatch[1] || '').toLowerCase();
-        if (!ALLOWED_AI_IMAGE_MIMES.has(inlineMime)) {
+        if (!ALLOWED_AI_IMAGE_MIMES.has(inlineMime) || !/^[A-Za-z0-9+/=\r\n]+$/.test(dataPrefixMatch[2])) {
           return res.status(400).json({
             success: false,
-            error: 'Unsupported embedded image MIME type.'
+            error: 'Invalid or unsupported embedded image payload.'
           });
         }
+      } else if (!/^[A-Za-z0-9+/=\r\n]+$/.test(trimmedB64)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid base64 image payload.'
+        });
       }
     }
 

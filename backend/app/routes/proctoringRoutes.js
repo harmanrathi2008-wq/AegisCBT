@@ -5,10 +5,12 @@
 
 import express from 'express';
 import crypto from 'crypto';
+import { v2 as cloudinary } from 'cloudinary';
 import proctoringService from '../services/proctoring/proctoringService.js';
 import { createClient } from '@supabase/supabase-js';
 import config from '../config/index.js';
 import { stripSqlLikeWildcards, isAdminRole, isActiveEnrollmentStatus } from '../../../services/securityUtils.js';
+import { resolvePrivateMediaUrl } from '../../../services/securityHardeningHelpers.js';
 import { decryptData } from '../../../services/cryptoService.js';
 import { auditLogQueue } from '../../../services/auditLogQueue.js';
 import { pushSecurityEvent } from '../../../services/securityEventQueue.js';
@@ -236,20 +238,20 @@ async function verifyStudentExamAccess(db, studentId, examId, preResolvedIds = n
     }
   }
 
-  // Open / unrestricted published mock exam fallback (never allows draft/unpublished/private or restricted exams)
-  const [examMetaRes, batchRes, assignRes, personalRes] = await Promise.all([
+  // Open / unrestricted published mock exam fallback (never allows draft/unpublished/closed or restricted exams)
+  const [examMetaRes, batchRes, examAssignRes, examPersonalRes] = await Promise.all([
     db.from('exams').select('id, status').eq('id', examId).maybeSingle(),
     db.from('exam_batch_access').select('id').eq('exam_id', examId).limit(1),
     db.from('exam_assignments').select('id').eq('exam_id', examId).limit(1),
     db.from('personal_assignments').select('id').eq('exam_id', examId).limit(1)
   ]);
 
-  const examStatus = String(examMetaRes?.data?.status || '').toLowerCase();
-  const isUnpublished = !examMetaRes?.data || ['draft', 'unpublished', 'archived', 'private', 'disabled'].includes(examStatus);
-  if (isUnpublished) return false;
+  const examStatus = String(examMetaRes?.data?.status || '').trim().toLowerCase();
+  const isPublishedStatus = Boolean(examMetaRes?.data && ['published', 'active', 'live'].includes(examStatus));
+  if (!isPublishedStatus) return false;
 
   const hasRestrictions = Boolean(
-    batchRes?.data?.length || assignRes?.data?.length || personalRes?.data?.length
+    batchRes?.data?.length || examAssignRes?.data?.length || examPersonalRes?.data?.length
   );
   return !hasRestrictions;
 }
@@ -1186,7 +1188,8 @@ router.get('/review/:submissionId', async (req, res) => {
       return res.status(500).json({ success: false, error: 'Failed to load proctoring review events.' });
     }
 
-    const events = (rawEvents || []).map((ev) => {
+    const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+    const events = await Promise.all((rawEvents || []).map(async (ev) => {
       const meta = ev.metadata || {};
       const reviewStatus = String(ev.review_status || meta.review_status || 'PENDING_HUMAN_REVIEW').toUpperCase();
       const evidenceTrust = String(ev.evidence_trust || meta.evidence_trust || 'client_reported_signal');
@@ -1195,6 +1198,16 @@ router.get('/review/:submissionId', async (req, res) => {
         : (typeof meta.effective_weight === 'number'
           ? meta.effective_weight
           : (String(ev.severity || '').toLowerCase() === 'critical' ? 15 : String(ev.severity || '').toLowerCase() === 'high' ? 8 : 4));
+      const rawSnapUrl = meta.snapshotUrl || meta.snapshot_url || meta.imageUrl || null;
+      const snapshotUrl = rawSnapUrl
+        ? await resolvePrivateMediaUrl(rawSnapUrl, {
+            cloudinaryClient: cloudinary,
+            supabaseAdmin: db,
+            cloudName,
+            ttlSeconds: 1800,
+            onlyPrivateCloudinary: true
+          }).catch(() => rawSnapUrl)
+        : null;
       return {
         id: ev.id,
         eventType: ev.event_type,
@@ -1207,11 +1220,11 @@ router.get('/review/:submissionId', async (req, res) => {
         effectiveWeight,
         adminNotes: ev.admin_notes || meta.admin_notes || '',
         reviewedAt: ev.reviewed_at || meta.reviewed_at || null,
-        snapshotUrl: meta.snapshotUrl || meta.snapshot_url || meta.imageUrl || null,
+        snapshotUrl,
         detail: meta.detail || meta.reason || meta.message || '',
         weightingReason: meta.weighting_reason || 'nominal'
       };
-    });
+    }));
 
     const calculatedRiskScore = computeReviewScoreFromEvents(rawEvents || []);
     const accommodations = normalizeAccommodations(sub.marks_adjustments?.accommodations || {});

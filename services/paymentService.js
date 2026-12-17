@@ -168,15 +168,20 @@ export function calculateServerOrderPricing({
   if (!batch || !batch.id) {
     return { ok: false, code: 'BATCH_NOT_FOUND', error: 'Target batch not found.' };
   }
-  if (batch.status && batch.status !== 'active') {
+  if (batch.status && String(batch.status).trim().toLowerCase() !== 'active') {
     return { ok: false, code: 'BATCH_INACTIVE', error: 'This batch is archived or inactive.' };
   }
+  if (String(batch.access_policy || '').trim().toLowerCase() === 'invite_only') {
+    return { ok: false, code: 'BATCH_INVITE_ONLY', error: 'This batch is invite-only and requires administrator enrollment.' };
+  }
 
-  const subtotalPaise = Math.max(0, Math.round(Number(batch.price_paise || 0)));
+  const rawPriceNum = Number(batch.price_paise || 0);
+  const subtotalPaise = Number.isFinite(rawPriceNum) ? Math.max(0, Math.round(rawPriceNum)) : 0;
   const currency = ALLOWED_CURRENCIES.includes(String(batch.currency || 'INR').toUpperCase())
     ? String(batch.currency || 'INR').toUpperCase()
     : 'INR';
-  const taxPercent = Math.min(50, Math.max(0, Number(batch.tax_percent || 0)));
+  const rawTaxNum = Number(batch.tax_percent || 0);
+  const taxPercent = Number.isFinite(rawTaxNum) ? Math.min(50, Math.max(0, rawTaxNum)) : 0;
 
   if (!Number.isSafeInteger(subtotalPaise) || subtotalPaise <= 0) {
     return { ok: false, code: 'BATCH_NOT_PAID', error: 'This batch does not require paid checkout.' };

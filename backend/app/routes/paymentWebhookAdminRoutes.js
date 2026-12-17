@@ -719,11 +719,16 @@ export function createPaymentWebhookAdminRoutes(deps) {
         parsedExpiresIso = parsedDate.toISOString();
       }
 
+      const cleanVoucherBatchId = (batch_id !== undefined && batch_id !== null) ? String(batch_id).trim() : '';
+      if (cleanVoucherBatchId && !UUID_RE.test(cleanVoucherBatchId)) {
+        return res.status(400).json({ error: 'Invalid batch_id UUID format.' });
+      }
+
       const basePayload = {
         code_hash: codeHash,
         code_preview: buildVoucherPreview(normalizedCode),
         description: description ? String(description).slice(0, 200) : null,
-        batch_id: batch_id && UUID_RE.test(String(batch_id)) ? batch_id : null,
+        batch_id: cleanVoucherBatchId || null,
         discount_type: dtype,
         discount_value: dval,
         max_uses: cleanMaxUses,

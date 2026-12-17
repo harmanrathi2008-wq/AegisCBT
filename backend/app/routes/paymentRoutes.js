@@ -181,11 +181,17 @@ export function createPaymentRoutes(deps) {
       const { data: batch, error: bErr } = await supabaseAdmin
         .from('batches')
         .select('id, title, price_paise, currency, tax_percent, access_policy, access_duration_days, status')
-        .eq('id', batchId)
+        .eq('id', cleanBatchId)
         .maybeSingle();
 
       if (bErr || !batch) {
         return res.status(404).json({ error: 'Batch not found.' });
+      }
+      if (batch.status && String(batch.status).trim().toLowerCase() !== 'active') {
+        return res.status(403).json({ error: 'This batch is archived or inactive.', code: 'BATCH_INACTIVE' });
+      }
+      if (String(batch.access_policy || '').trim().toLowerCase() === 'invite_only') {
+        return res.status(403).json({ error: 'This batch is invite-only and requires administrator enrollment.', code: 'BATCH_INVITE_ONLY' });
       }
 
       let voucher = null;
@@ -261,13 +267,19 @@ export function createPaymentRoutes(deps) {
         supabaseAdmin
           .from('batches')
           .select('id, title, class_name, price_paise, currency, tax_percent, access_policy, access_duration_days, status')
-          .eq('id', batchId)
+          .eq('id', cleanBatchId)
           .maybeSingle(),
         resolveStudentRecordForCheckout(sId, req.user?.email)
       ]);
 
       const batch = batchRes.data;
       if (!batch) return res.status(404).json({ error: 'Batch not found.' });
+      if (batch.status && String(batch.status).trim().toLowerCase() !== 'active') {
+        return res.status(403).json({ error: 'This batch is archived or inactive.', code: 'BATCH_INACTIVE' });
+      }
+      if (String(batch.access_policy || '').trim().toLowerCase() === 'invite_only') {
+        return res.status(403).json({ error: 'This batch is invite-only and requires administrator enrollment.', code: 'BATCH_INVITE_ONLY' });
+      }
       if (!student) return res.status(404).json({ error: 'Student profile not found.' });
       if (isStudentAccountBlocked(student)) {
         return res.status(403).json({ error: 'Student account is suspended.' });
@@ -281,7 +293,7 @@ export function createPaymentRoutes(deps) {
           .from('student_batch_enrollments')
           .select('id, status, expires_at')
           .in('student_id', candidateStudentIds)
-          .eq('batch_id', batchId)
+          .eq('batch_id', cleanBatchId)
           .limit(10);
 
         const enrollments = Array.isArray(enrollmentRows) ? enrollmentRows : [];
@@ -299,7 +311,7 @@ export function createPaymentRoutes(deps) {
             .from('batch_payment_orders')
             .select('id, voucher_id')
             .in('student_id', candidateStudentIds)
-            .eq('batch_id', batchId)
+            .eq('batch_id', cleanBatchId)
             .in('status', ['created', 'pending'])
             .lt('created_at', staleCutoff)
             .limit(10);
@@ -326,7 +338,7 @@ export function createPaymentRoutes(deps) {
           .from('batch_payment_orders')
           .select('id, receipt_no, gateway, total_paise, currency, status, created_at')
           .in('student_id', candidateStudentIds)
-          .eq('batch_id', batchId)
+          .eq('batch_id', cleanBatchId)
           .in('status', ['created', 'pending'])
           .order('created_at', { ascending: false })
           .limit(1)

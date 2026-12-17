@@ -261,16 +261,15 @@ export function isTrustedCorsOrigin(origin, { env = process.env, isDevEnv = fals
     return true;
   }
 
-  // Allow subdomains of PRIMARY_DOMAIN (e.g., https://api.example.org when PRIMARY_DOMAIN=https://example.org)
+  // Only grant automatic expansion for apex/www of PRIMARY_DOMAIN; arbitrary wildcard subdomains require explicit opt-in.
   if (env.PRIMARY_DOMAIN && !String(env.PRIMARY_DOMAIN).toUpperCase().includes('YOUR_DOMAIN_HERE')) {
     try {
       const rootHost = new URL(String(env.PRIMARY_DOMAIN).trim()).hostname.replace(/^www\./i, '').toLowerCase();
       const originUrl = new URL(normalizedOrigin);
-      if (
-        originUrl.protocol === 'https:' &&
-        rootHost &&
-        (originUrl.hostname === rootHost || originUrl.hostname.endsWith(`.${rootHost}`))
-      ) {
+      const allowAllSubdomains = String(env.ALLOW_PRIMARY_DOMAIN_SUBDOMAINS || '').toLowerCase() === 'true';
+      const isCanonicalHostMatch = originUrl.hostname === rootHost || originUrl.hostname === `www.${rootHost}`;
+      const isSubdomainMatch = allowAllSubdomains && originUrl.hostname.endsWith(`.${rootHost}`);
+      if (originUrl.protocol === 'https:' && rootHost && (isCanonicalHostMatch || isSubdomainMatch)) {
         return true;
       }
     } catch (_) {
@@ -359,6 +358,8 @@ export function sanitizeExamForCandidate(exam) {
     admin_notes,
     answer_key,
     solution_pdf_url,
+    source_pdf_url,
+    source_pdf_state,
     ...safeExam
   } = exam;
   return safeExam;
@@ -1044,7 +1045,7 @@ export function verifyScorecardAccessToken(token, resultId, masterSecret) {
  * Rejects empty Host in production and blocks wildcard third-party PaaS subdomain spoofing.
  */
 export function isTrustedServerHost(host, { env = process.env, isDevEnv = false } = {}) {
-  const isProd = env.NODE_ENV === 'production' && !isDevEnv;
+  const isProd = env.NODE_ENV === 'production' || (!isDevEnv && env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test');
   if (!host || typeof host !== 'string' || !host.trim()) {
     return !isProd;
   }
@@ -1080,7 +1081,11 @@ export function isTrustedServerHost(host, { env = process.env, isDevEnv = false 
   }
 
   const hasCustomDomain = Boolean(env.PRIMARY_DOMAIN && !String(env.PRIMARY_DOMAIN).toUpperCase().includes('YOUR_DOMAIN_HERE'));
-  if ((!isProd || !hasCustomDomain) && (cleanHost === 'localhost' || cleanHost === '127.0.0.1' || cleanHost.endsWith('.run.app'))) {
+  const allowCloudRunPreview = String(env.ALLOW_CLOUD_RUN_PREVIEW_ORIGINS || '').toLowerCase() === 'true';
+  if ((!isProd || !hasCustomDomain) && (cleanHost === 'localhost' || cleanHost === '127.0.0.1')) {
+    return true;
+  }
+  if ((env.NODE_ENV === 'development' || env.NODE_ENV === 'test' || allowCloudRunPreview) && cleanHost.endsWith('.run.app')) {
     return true;
   }
 

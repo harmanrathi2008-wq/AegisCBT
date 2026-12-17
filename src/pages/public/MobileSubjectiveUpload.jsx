@@ -193,6 +193,7 @@ export default function MobileSubjectiveUpload() {
           const xhr = new XMLHttpRequest();
           xhr.open('POST', `${apiBaseUrl}/api/subjective-paper/upload`);
           xhr.setRequestHeader('Content-Type', 'application/json');
+          xhr.setRequestHeader('X-Subjective-Token', token || '');
           xhr.setRequestHeader('X-HRTA-CSRF', '1');
           xhr.setRequestHeader('X-CSRF-Token', dynamicCsrf);
 

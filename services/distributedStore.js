@@ -574,7 +574,7 @@ export async function withDistributedLock(
     }
   });
 
-  const cleanup = run.finally(() => {
+  const cleanup = run.catch(() => {}).finally(() => {
     if (localLockMutexTails.get(cleanName) === cleanup) {
       localLockMutexTails.delete(cleanName);
     }

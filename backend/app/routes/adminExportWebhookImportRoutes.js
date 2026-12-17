@@ -139,7 +139,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
   });
 
   // SSRF-PROTECTED PERSISTENT OUTBOUND WEBHOOKS
-  router.get('/admin/webhooks', verifyAdminJWT, (_req, res) => {
+  router.get('/admin/webhooks', verifyAdminJWT, requireSuperAdmin, (_req, res) => {
     return res.status(200).json({
       success: true,
       endpoints: outboundWebhookManager.listEndpoints(),

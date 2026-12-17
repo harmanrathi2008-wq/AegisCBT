@@ -134,11 +134,19 @@ export function createBatchRoutes(deps) {
         return res.status(400).json({ error: 'Title and class_name are required' });
       }
 
-      const cleanPricePaise = Math.max(0, Math.round(Number(price_paise || 0)));
+      const rawPrice = price_paise !== undefined && price_paise !== null && price_paise !== '' ? Number(price_paise) : 0;
+      if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+        return res.status(400).json({ error: 'Invalid price_paise value.' });
+      }
+      const cleanPricePaise = Math.max(0, Math.round(rawPrice));
       if (!Number.isSafeInteger(cleanPricePaise) || cleanPricePaise < 0) {
         return res.status(400).json({ error: 'Invalid price_paise value.' });
       }
-      const cleanTaxPercent = Math.min(50, Math.max(0, Number(tax_percent || 0)));
+      const rawTax = tax_percent !== undefined && tax_percent !== null && tax_percent !== '' ? Number(tax_percent) : 0;
+      if (!Number.isFinite(rawTax) || rawTax < 0) {
+        return res.status(400).json({ error: 'Invalid tax_percent value.' });
+      }
+      const cleanTaxPercent = Math.min(50, Math.max(0, rawTax));
       const cleanCurrency = ALLOWED_CURRENCIES.includes(String(currency || 'INR').toUpperCase())
         ? String(currency || 'INR').toUpperCase()
         : 'INR';
@@ -148,9 +156,19 @@ export function createBatchRoutes(deps) {
       if (cleanPricePaise > 0) resolvedPolicy = 'paid';
       const resolvedIsFree = cleanPricePaise === 0 && resolvedPolicy === 'free';
       const resolvedVisibility = String(visibility || 'public').trim().toLowerCase() === 'private' ? 'private' : 'public';
-      const cleanDurationDays = access_duration_days !== undefined && access_duration_days !== null && access_duration_days !== ''
-        ? Math.max(1, Math.round(Number(access_duration_days)))
-        : null;
+      let cleanDurationDays = null;
+      if (access_duration_days !== undefined && access_duration_days !== null && access_duration_days !== '') {
+        const rawDuration = Number(access_duration_days);
+        if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+          return res.status(400).json({ error: 'access_duration_days must be a positive number.' });
+        }
+        cleanDurationDays = Math.max(1, Math.round(rawDuration));
+      }
+      const allowedStatuses = new Set(['active', 'inactive', 'archived', 'draft']);
+      const cleanStatus = status ? String(status).trim().toLowerCase() : 'active';
+      if (!allowedStatuses.has(cleanStatus)) {
+        return res.status(400).json({ error: 'Invalid batch status (must be active, inactive, archived, or draft).' });
+      }
 
       const generatedJoinCode = resolvedPolicy === 'paid'
         ? null
@@ -172,7 +190,7 @@ export function createBatchRoutes(deps) {
         join_code: join_code ? String(join_code).toUpperCase().trim() : generatedJoinCode,
         start_date: start_date || new Date().toISOString(),
         end_date: end_date || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        status: status || 'active'
+        status: cleanStatus
       };
 
       let { data, error } = await supabaseAdmin.from('batches').insert([newBatch]).select().single();
@@ -209,14 +227,22 @@ export function createBatchRoutes(deps) {
       }
 
       if (updateData.price_paise !== undefined) {
-        updateData.price_paise = Math.max(0, Math.round(Number(updateData.price_paise || 0)));
+        const rawPrice = updateData.price_paise === '' || updateData.price_paise === null ? 0 : Number(updateData.price_paise);
+        if (!Number.isFinite(rawPrice) || rawPrice < 0 || !Number.isSafeInteger(Math.round(rawPrice))) {
+          return res.status(400).json({ error: 'Invalid price_paise value.' });
+        }
+        updateData.price_paise = Math.max(0, Math.round(rawPrice));
         if (updateData.price_paise > 0) {
           updateData.access_policy = 'paid';
           updateData.is_free = false;
         }
       }
       if (updateData.tax_percent !== undefined) {
-        updateData.tax_percent = Math.min(50, Math.max(0, Number(updateData.tax_percent || 0)));
+        const rawTax = updateData.tax_percent === '' || updateData.tax_percent === null ? 0 : Number(updateData.tax_percent);
+        if (!Number.isFinite(rawTax) || rawTax < 0) {
+          return res.status(400).json({ error: 'Invalid tax_percent value.' });
+        }
+        updateData.tax_percent = Math.min(50, Math.max(0, rawTax));
       }
       if (updateData.currency !== undefined) {
         const cur = String(updateData.currency || 'INR').toUpperCase();
@@ -224,6 +250,13 @@ export function createBatchRoutes(deps) {
       }
       if (updateData.visibility !== undefined) {
         updateData.visibility = String(updateData.visibility || 'public').trim().toLowerCase() === 'private' ? 'private' : 'public';
+      }
+      if (updateData.status !== undefined) {
+        const cleanStat = String(updateData.status || '').trim().toLowerCase();
+        if (!['active', 'inactive', 'archived', 'draft'].includes(cleanStat)) {
+          return res.status(400).json({ error: 'Invalid batch status (must be active, inactive, archived, or draft).' });
+        }
+        updateData.status = cleanStat;
       }
       if (updateData.access_policy !== undefined) {
         const pol = String(updateData.access_policy).trim().toLowerCase();
@@ -239,9 +272,15 @@ export function createBatchRoutes(deps) {
         }
       }
       if (updateData.access_duration_days !== undefined) {
-        updateData.access_duration_days = (updateData.access_duration_days === null || updateData.access_duration_days === '')
-          ? null
-          : Math.max(1, Math.round(Number(updateData.access_duration_days)));
+        if (updateData.access_duration_days === null || updateData.access_duration_days === '') {
+          updateData.access_duration_days = null;
+        } else {
+          const rawDuration = Number(updateData.access_duration_days);
+          if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+            return res.status(400).json({ error: 'access_duration_days must be a positive number.' });
+          }
+          updateData.access_duration_days = Math.max(1, Math.round(rawDuration));
+        }
       }
       if (updateData.join_code !== undefined && updateData.join_code !== null) {
         updateData.join_code = String(updateData.join_code).toUpperCase().trim() || null;
@@ -250,12 +289,13 @@ export function createBatchRoutes(deps) {
         updateData.thumbnail_url = sanitizeHttpUrl(updateData.thumbnail_url || '', '');
       }
 
-      let { data, error } = await supabaseAdmin.from('batches').update(updateData).eq('id', id).select().single();
+      let { data, error } = await supabaseAdmin.from('batches').update(updateData).eq('id', id).select().maybeSingle();
       if (error && /visibility/i.test(String(error.message || ''))) {
         const { visibility: _omitVis, ...fallbackUpdate } = updateData;
-        ({ data, error } = await supabaseAdmin.from('batches').update(fallbackUpdate).eq('id', id).select().single());
+        ({ data, error } = await supabaseAdmin.from('batches').update(fallbackUpdate).eq('id', id).select().maybeSingle());
       }
       if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Batch not found.' });
       invalidateExamAccessCaches?.(null, id);
 
       auditLogQueue.enqueue({

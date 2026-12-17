@@ -246,10 +246,36 @@ export function createPaymentFlowService(deps) {
     batchId,
     accessSource = 'payment',
     orderId = null,
-    expiresAt = null,
+    expiresAt = undefined,
     nowIso = new Date().toISOString()
   }) {
-    const resolvedExpiresAt = expiresAt === undefined ? await computeBatchExpiresAt(batchId) : expiresAt;
+    let resolvedExpiresAt = expiresAt;
+    const { data: priorEnrollment } = await supabaseAdmin
+      .from('student_batch_enrollments')
+      .select('id, status, expires_at, payment_order_id, enrolled_at')
+      .eq('student_id', studentId)
+      .eq('batch_id', batchId)
+      .maybeSingle();
+
+    const priorActiveValid = Boolean(
+      priorEnrollment &&
+      String(priorEnrollment.status || '').toLowerCase() === 'active' &&
+      (!priorEnrollment.expires_at || Date.parse(priorEnrollment.expires_at) > Date.now())
+    );
+
+    if (priorActiveValid && (expiresAt === undefined || String(priorEnrollment.payment_order_id || '') === String(orderId || ''))) {
+      invalidateAccessPolicyCache?.(studentId);
+      invalidateExamAccessCaches?.(null, batchId);
+      return { ok: true, expiresAt: priorEnrollment.expires_at || null, alreadyActive: true };
+    }
+
+    if (resolvedExpiresAt === undefined) {
+      if (priorEnrollment && String(priorEnrollment.status || '').toLowerCase() === 'active' && priorEnrollment.expires_at) {
+        resolvedExpiresAt = priorEnrollment.expires_at;
+      } else {
+        resolvedExpiresAt = await computeBatchExpiresAt(batchId);
+      }
+    }
 
     const { error: enrErr } = await supabaseAdmin
       .from('student_batch_enrollments')
@@ -339,7 +365,7 @@ export function createPaymentFlowService(deps) {
           batchId: currentOrder.batch_id,
           accessSource: currentOrder.gateway === 'voucher_waiver' ? 'voucher' : accessSource,
           orderId: currentOrder.id,
-          expiresAt: await computeBatchExpiresAt(currentOrder.batch_id),
+          expiresAt: undefined,
           nowIso
         });
         if (!healed.ok) {

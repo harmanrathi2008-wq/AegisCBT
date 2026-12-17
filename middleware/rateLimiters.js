@@ -110,7 +110,7 @@ export function isExamOrTelemetryRoute(req) {
 
   return (
     url.startsWith('/api/telemetry') ||
-    url.startsWith('/api/student/exams/') ||
+    (url.startsWith('/api/student/exams/') && url !== '/api/student/exams/subjective-upload') ||
     url === '/api/student/dashboard-data' ||
     url.startsWith('/api/student/batches/') ||
     url.startsWith('/api/exams/') ||
@@ -121,7 +121,7 @@ export function isExamOrTelemetryRoute(req) {
     url.startsWith('/api/webrtc-signal') ||
     url === '/api/audit-log/batch' ||
     url === '/api/submit-exam' ||
-    url.startsWith('/api/subjective-paper/') ||
+    url === '/api/subjective-paper/finish-session' ||
     url.startsWith('/api/proctoring/') ||
     url === '/api/health' ||
     url === '/api/system-status' ||
@@ -256,6 +256,27 @@ export const heavyRequestLimiter = withNatIpCeiling(baseHeavyRequestLimiter, {
   skipFn: (req) => req.method === 'OPTIONS',
   getIpMax: (req) => (normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/').startsWith('/api/admin/') ? 600 : (Number(process.env.HEAVY_NAT_IP_MAX_PER_MIN) || 1000)),
   buildErrorBody: () => ({ error: 'Rate limit exceeded for heavy operations. Please slow down.' })
+});
+
+// Pre-body-parser per-IP rate limiter for multi-MB JSON upload endpoints (mitigates unauthenticated 15–25MB DoS)
+const baseHeavyUploadPreParseLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: () => Number(process.env.HEAVY_UPLOAD_IP_MAX_PER_MIN) || 60,
+  store: createExpressRateLimitRedisStore({ prefix: 'heavy_upload_pre', windowMs: 60 * 1000 }),
+  keyGenerator: (req) => `heavy_upload_pre:ip:${getClientIp(req)}`,
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too many large upload requests from this network. Please wait a minute before retrying.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD' || req.method === 'GET',
+});
+
+export const heavyUploadPreParseLimiter = withNatIpCeiling(baseHeavyUploadPreParseLimiter, {
+  prefix: 'heavy_upload_pre',
+  windowMs: 60 * 1000,
+  skipFn: (req) => req.method === 'OPTIONS' || req.method === 'HEAD' || req.method === 'GET',
+  getIpMax: () => Number(process.env.HEAVY_UPLOAD_IP_MAX_PER_MIN) || 60,
+  buildErrorBody: () => ({ error: 'Too many large upload requests from this network. Please wait a minute before retrying.' })
 });
 
 // Submission retry protection (NAT-safe): keyed by candidate identity + generous exam-hall IP ceiling

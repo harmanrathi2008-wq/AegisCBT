@@ -6,7 +6,7 @@
 
 import { resolveQuestionMarks, isManualGradedQuestionType } from './securityUtils.js';
 
-const SAFE_CLOUDINARY_PATH_RE = /^\/[a-zA-Z0-9_-]+\/(?:image|raw|video)\/(?:upload|authenticated|private)\/(?:v\d+\/)?[a-zA-Z0-9_./-]+$/;
+const SAFE_CLOUDINARY_PATH_RE = /^\/[a-zA-Z0-9_-]+\/(?:image|raw|video)\/(?:upload|authenticated|private)\/(?:s--[a-zA-Z0-9_-]+--\/)?(?:v\d+\/)?[a-zA-Z0-9_./-]+$/;
 const POSTGREST_UNSAFE_RE = /[,()*"'\\\x00-\x1f]/;
 
 /**
@@ -1078,6 +1078,148 @@ export async function isStudentAuthorizedForCloudinaryAsset({
   } catch (_) {}
 
   return false;
+}
+
+export function parseCloudinaryAssetPath(rawUrl, configuredCloud = '') {
+  const urlCheck = validateSafeCloudinaryUrl(rawUrl, configuredCloud);
+  if (!urlCheck.valid) return null;
+  const parts = urlCheck.pathname.split('/').filter(Boolean);
+  const idx = parts.findIndex((seg) => ['upload', 'authenticated', 'private'].includes(seg));
+  if (idx === -1) return null;
+  const cloudName = parts[0] || '';
+  const pathResourceType = parts[idx - 1];
+  let deliveryType = parts[idx] || 'upload';
+  let remaining = parts.slice(idx + 1);
+  if (remaining.length > 0 && /^s--[a-zA-Z0-9_-]+--$/.test(remaining[0])) {
+    remaining = remaining.slice(1);
+  }
+  const versionToken = (remaining.length > 0 && /^v\d+$/.test(remaining[0])) ? remaining[0] : null;
+  if (versionToken) {
+    remaining = remaining.slice(1);
+  }
+  const publicIdWithExt = remaining.join('/');
+  if (!publicIdWithExt) return null;
+  const ext = (publicIdWithExt.split('.').pop() || '').toLowerCase();
+  const resourceType = ['image', 'raw', 'video'].includes(pathResourceType)
+    ? pathResourceType
+    : (['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)
+      ? 'image'
+      : (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext) ? 'video' : 'raw'));
+  const canonicalPrefix = [cloudName, resourceType, deliveryType, versionToken].filter(Boolean).join('/');
+  return {
+    cloudName,
+    resourceType,
+    deliveryType,
+    publicIdWithExt,
+    canonicalUrl: `https://res.cloudinary.com/${canonicalPrefix}/${publicIdWithExt}`
+  };
+}
+
+export function signCloudinaryAssetUrl(rawUrl, {
+  cloudinaryClient = null,
+  cloudName = '',
+  ttlSeconds = 900,
+  onlyPrivateTypes = false
+} = {}) {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+  const resolvedCloud = String(cloudName || '').trim();
+  const parsedAsset = parseCloudinaryAssetPath(rawUrl, resolvedCloud);
+  if (!parsedAsset || !cloudinaryClient || typeof cloudinaryClient.url !== 'function') {
+    return rawUrl;
+  }
+  if (onlyPrivateTypes && parsedAsset.deliveryType === 'upload') {
+    return rawUrl;
+  }
+  try {
+    return cloudinaryClient.url(parsedAsset.publicIdWithExt, {
+      sign_url: true,
+      type: parsedAsset.deliveryType,
+      expires_at: Math.floor(Date.now() / 1000) + Math.max(60, Number(ttlSeconds) || 900),
+      secure: true,
+      resource_type: parsedAsset.resourceType
+    });
+  } catch (_) {
+    return rawUrl;
+  }
+}
+
+export async function resolvePrivateMediaUrl(rawUrl, {
+  cloudinaryClient = null,
+  supabaseAdmin = null,
+  cloudName = '',
+  ttlSeconds = 1800,
+  onlyPrivateCloudinary = true
+} = {}) {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return rawUrl;
+
+  if (trimmed.startsWith('storage://')) {
+    const rest = trimmed.slice('storage://'.length);
+    const slashIdx = rest.indexOf('/');
+    if (slashIdx > 0 && supabaseAdmin?.storage) {
+      const bucket = rest.slice(0, slashIdx);
+      const objectPath = rest.slice(slashIdx + 1);
+      try {
+        const { data, error } = await supabaseAdmin.storage.from(bucket).createSignedUrl(objectPath, Math.max(60, Number(ttlSeconds) || 1800));
+        if (!error && data?.signedUrl) {
+          return data.signedUrl;
+        }
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const storageMatch = parsed.pathname.match(/^\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/(.+)$/);
+    if (storageMatch && supabaseAdmin?.storage) {
+      const [, bucket, encodedPath] = storageMatch;
+      const objectPath = decodeURIComponent(encodedPath);
+      try {
+        const { data, error } = await supabaseAdmin.storage.from(bucket).createSignedUrl(objectPath, Math.max(60, Number(ttlSeconds) || 1800));
+        if (!error && data?.signedUrl) {
+          return data.signedUrl;
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+
+  if (trimmed.includes('res.cloudinary.com')) {
+    return signCloudinaryAssetUrl(trimmed, {
+      cloudinaryClient,
+      cloudName,
+      ttlSeconds,
+      onlyPrivateTypes: onlyPrivateCloudinary
+    });
+  }
+
+  return trimmed;
+}
+
+export async function signSubjectiveAnswersMedia(answers, signOpts = {}) {
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return answers;
+  let mutated = false;
+  const cloned = { ...answers };
+  for (const [qKey, val] of Object.entries(answers)) {
+    if (!val || typeof val !== 'object' || !Array.isArray(val.images) || val.images.length === 0) continue;
+    const signedImages = await Promise.all(
+      val.images.map(async (img) => {
+        if (!img || typeof img !== 'object' || !img.secure_url) return img;
+        const signedUrl = await resolvePrivateMediaUrl(img.secure_url, {
+          ...signOpts,
+          onlyPrivateCloudinary: true
+        });
+        if (signedUrl && signedUrl !== img.secure_url) {
+          mutated = true;
+          return { ...img, secure_url: signedUrl };
+        }
+        return img;
+      })
+    );
+    cloned[qKey] = { ...val, images: signedImages };
+  }
+  return mutated ? cloned : answers;
 }
 
 export {

@@ -337,6 +337,9 @@ test('6. Payment webhook fails closed (503) on ledger error & finalizeVerifiedPa
                 ? { data: null, error: null }
                 : { data: { id: 'ord-1', status: 'verified' }, error: null };
             }
+            if (table === 'student_batch_enrollments') {
+              return { data: { id: 'enr-1', status: 'active', expires_at: null, payment_order_id: 'ord-1' }, error: null };
+            }
             return { data: null, error: null };
           },
           upsert() {

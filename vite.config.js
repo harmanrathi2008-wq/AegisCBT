@@ -174,10 +174,31 @@ export default defineConfig({
     },
   },
   server: {
-    host: '0.0.0.0',
+    host: process.env.VITE_DEV_HOST || '127.0.0.1',
     port: 3000,
     strictPort: true,
-    allowedHosts: true,
+    allowedHosts: String(process.env.VITE_ALLOW_ALL_HOSTS || '').toLowerCase() === 'true'
+      ? true
+      : Array.from(new Set([
+          'localhost',
+          '127.0.0.1',
+          '::1',
+          ...[
+            process.env.PRIMARY_DOMAIN,
+            process.env.FRONTEND_URL,
+            process.env.API_DOMAIN,
+            ...(process.env.ALLOWED_ORIGINS ? String(process.env.ALLOWED_ORIGINS).split(',') : [])
+          ]
+            .filter((v) => typeof v === 'string' && v.trim() !== '' && !v.toUpperCase().includes('YOUR_DOMAIN_HERE'))
+            .map((v) => {
+              try {
+                return new URL(v.includes('://') ? v.trim() : `https://${v.trim()}`).hostname.toLowerCase();
+              } catch (_) {
+                return v.trim().replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].toLowerCase();
+              }
+            })
+            .filter(Boolean)
+        ])),
     hmr: process.env.DISABLE_HMR !== 'true',
     ...(process.env.VITE_API_PROXY_TARGET
       ? {

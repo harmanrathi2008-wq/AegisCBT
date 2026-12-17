@@ -158,19 +158,21 @@ export function createSuperAdminRoutes(deps) {
   // 3. Update Batch Banner Image
   router.post('/superadmin/update-batch-banner', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId, bannerUrl } = req.body || {};
+    const cleanBatchId = String(batchId || '').trim();
     const safeBannerUrl = sanitizeHttpUrl(bannerUrl, '');
-    if (!batchId || !UUID_RE.test(String(batchId).trim()) || !safeBannerUrl) {
+    if (!cleanBatchId || !UUID_RE.test(cleanBatchId) || !safeBannerUrl) {
       return res.status(400).json({ error: 'Valid Batch ID UUID and HTTPS Banner URL are required' });
     }
     try {
       const { data, error } = await supabaseAdmin
         .from('batches')
         .update({ banner_url: safeBannerUrl, updated_at: new Date().toISOString() })
-        .eq('id', batchId)
+        .eq('id', cleanBatchId)
         .select()
-        .single();
+        .maybeSingle();
 
       if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Batch not found.' });
       res.json({ success: true, message: 'Batch banner updated successfully', batch: data });
     } catch (err) {
       console.error('[Update Batch Banner Error]:', err.message);
@@ -221,18 +223,28 @@ export function createSuperAdminRoutes(deps) {
   // 5. Mark Attendance for Batch/Student
   router.post('/superadmin/mark-attendance', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId, studentId, date, status, remarks } = req.body || {};
-    if (!batchId || !studentId || !status || !UUID_RE.test(String(batchId).trim()) || !UUID_RE.test(String(studentId).trim())) {
+    const cleanBatchId = String(batchId || '').trim();
+    const cleanStudentId = String(studentId || '').trim();
+    const cleanStatus = String(status || '').trim().toLowerCase();
+    if (!cleanBatchId || !cleanStudentId || !cleanStatus || !UUID_RE.test(cleanBatchId) || !UUID_RE.test(cleanStudentId)) {
       return res.status(400).json({ error: 'Valid Batch ID UUID, Student ID UUID, and Status are required' });
+    }
+    if (!['present', 'absent', 'late', 'excused', 'half_day'].includes(cleanStatus)) {
+      return res.status(400).json({ error: 'Invalid attendance status.' });
+    }
+    const cleanDate = date ? String(date).trim() : new Date().toISOString().split('T')[0];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      return res.status(400).json({ error: 'Invalid date format (expected YYYY-MM-DD).' });
     }
     try {
       const { data, error } = await supabaseAdmin
         .from('student_attendance')
         .upsert({
-          batch_id: batchId,
-          student_id: studentId,
-          date: date || new Date().toISOString().split('T')[0],
-          status,
-          remarks: remarks || null,
+          batch_id: cleanBatchId,
+          student_id: cleanStudentId,
+          date: cleanDate,
+          status: cleanStatus,
+          remarks: remarks ? String(remarks).trim().slice(0, 500) : null,
           marked_by: req.user?.id || null
         }, { onConflict: 'student_id,batch_id,date' })
         .select()
