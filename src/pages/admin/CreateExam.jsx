@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiClient } from '../../lib/api';
+import { normalizeExamProctoringWriteFields } from '../../lib/proctoringPolicy';
 
 const CreateExam = () => {
   const navigate = useNavigate();
@@ -22,7 +23,9 @@ const CreateExam = () => {
     start_datetime: '',
     end_datetime: '',
     total_marks: '',
-    enable_proctoring: true
+    enable_proctoring: true,
+    enable_ai_proctoring: true,
+    strict_mode: true
   });
 
   const handleSubmit = async (e) => {
@@ -42,8 +45,7 @@ const CreateExam = () => {
         negative_marks: formData.negative_marks,
         passing_percentage: formData.passing_percentage,
         total_marks: formData.total_marks ? parseInt(formData.total_marks) : null,
-        enable_proctoring: formData.enable_proctoring,
-        enable_ai_proctoring: formData.enable_proctoring,
+        ...normalizeExamProctoringWriteFields(formData, { applyDefaults: true }),
         status: 'draft' // Always create as draft first
       };
 
@@ -250,25 +252,75 @@ const CreateExam = () => {
                 )}
               </div>
 
-              {/* Real-Time AI Cloud Proctoring Toggle */}
-              <div className="md:col-span-2 bg-black p-5 border border-white/[0.08] rounded-2xl flex items-center justify-between gap-4">
-                <div>
-                  <div className="font-semibold text-white text-sm">
-                    Real-Time AI Proctoring
+              {/* Real-Time Camera, AI Proctoring & Strict Lock Toggles */}
+              <div className="md:col-span-2 bg-black p-5 border border-white/[0.08] rounded-2xl space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="font-semibold text-white text-sm">
+                      Live Camera &amp; Biometric Proctoring
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      Requires live face snapshot, camera, microphone, entire screen sharing, and LiveKit invigilator streaming.
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-400 mt-1">
-                    When enabled, student webcams are analyzed in real-time by the AI Proctoring Engine. When disabled, candidates can take this test without camera proctoring.
-                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={formData.enable_proctoring !== false}
+                      onChange={e => setFormData({
+                        ...formData,
+                        enable_proctoring: e.target.checked,
+                        enable_ai_proctoring: e.target.checked
+                      })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-12 h-6 bg-[#090D16] border border-white/15 aegis-toggle-3d peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-gradient-to-b after:from-white after:to-slate-300 after:rounded-full after:h-[18px] after:w-[18px] after:transition-all after:shadow-[0_2px_6px_rgba(0,0,0,0.7),inset_0_1px_1px_#ffffff] peer-checked:bg-gradient-to-r peer-checked:from-cyan-500 peer-checked:to-emerald-500 peer-checked:border-emerald-300/60 peer-checked:shadow-[0_0_18px_rgba(16,185,129,0.4)]"></div>
+                  </label>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={formData.enable_proctoring}
-                    onChange={e => setFormData({ ...formData, enable_proctoring: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-12 h-6 bg-[#090D16] border border-white/15 aegis-toggle-3d peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-gradient-to-b after:from-white after:to-slate-300 after:rounded-full after:h-[18px] after:w-[18px] after:transition-all after:shadow-[0_2px_6px_rgba(0,0,0,0.7),inset_0_1px_1px_#ffffff] peer-checked:bg-gradient-to-r peer-checked:from-cyan-500 peer-checked:to-emerald-500 peer-checked:border-emerald-300/60 peer-checked:shadow-[0_0_18px_rgba(16,185,129,0.4)]"></div>
-                </label>
+
+                <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/[0.06]">
+                  <div>
+                    <div className="font-semibold text-white text-sm">
+                      AI Vision &amp; Acoustic Detection Engine
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      Analyzes camera frames, occlusion, motion, and room speech (turn off for lightweight LiveKit-only schools).
+                    </div>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={formData.enable_proctoring !== false && formData.enable_ai_proctoring !== false}
+                      onChange={e => setFormData({
+                        ...formData,
+                        enable_proctoring: e.target.checked ? true : formData.enable_proctoring,
+                        enable_ai_proctoring: e.target.checked
+                      })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-12 h-6 bg-[#090D16] border border-white/15 aegis-toggle-3d peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-gradient-to-b after:from-white after:to-slate-300 after:rounded-full after:h-[18px] after:w-[18px] after:transition-all after:shadow-[0_2px_6px_rgba(0,0,0,0.7),inset_0_1px_1px_#ffffff] peer-checked:bg-gradient-to-r peer-checked:from-cyan-500 peer-checked:to-emerald-500 peer-checked:border-emerald-300/60 peer-checked:shadow-[0_0_18px_rgba(16,185,129,0.4)]"></div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/[0.06]">
+                  <div>
+                    <div className="font-semibold text-white text-sm">
+                      Strict Fullscreen &amp; Tab Shield
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      Enforces fullscreen lock, tab-switch UFM alerts, and blocks developer/clipboard hotkeys.
+                    </div>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={formData.strict_mode !== false}
+                      onChange={e => setFormData({ ...formData, strict_mode: e.target.checked })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-12 h-6 bg-[#090D16] border border-white/15 aegis-toggle-3d peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-gradient-to-b after:from-white after:to-slate-300 after:rounded-full after:h-[18px] after:w-[18px] after:transition-all after:shadow-[0_2px_6px_rgba(0,0,0,0.7),inset_0_1px_1px_#ffffff] peer-checked:bg-gradient-to-r peer-checked:from-amber-500 peer-checked:to-orange-500 peer-checked:border-amber-300/60"></div>
+                  </label>
+                </div>
               </div>
             </div>
 

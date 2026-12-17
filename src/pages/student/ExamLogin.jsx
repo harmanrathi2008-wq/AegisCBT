@@ -4,6 +4,7 @@ import { getAuthToken } from "../../lib/authToken";
 import { apiClient } from "../../lib/api";
 import { resolveSessionTerminalNodeId } from "../../lib/clientNodeIdentity";
 import { useDynamicTabFavicon } from "../../lib/faviconManager";
+import { resolveExamProctoringFlags } from "../../lib/proctoringPolicy";
 import { Monitor, User, Lock, KeyRound, ShieldAlert, CheckCircle, Delete, RotateCcw } from "lucide-react";
 
 export default function ExamLogin() {
@@ -249,17 +250,8 @@ export default function ExamLogin() {
 
       // Check whether proctoring is active on this exam (authoritative server flags; never disable proctoring on directAccess)
       const currentExam = verifyData.exam || exam || {};
-      const isProctoringActive = Boolean(
-        currentExam &&
-        currentExam.enable_proctoring !== false &&
-        currentExam.enable_proctoring !== 'false' &&
-        currentExam.enable_ai_proctoring !== false &&
-        currentExam.enable_ai_proctoring !== 'false' &&
-        currentExam.is_proctored !== false &&
-        currentExam.is_proctored !== 'false' &&
-        currentExam.proctored !== false &&
-        currentExam.proctored !== 'false'
-      );
+      const proctorFlags = resolveExamProctoringFlags(currentExam);
+      const isProctoringActive = proctorFlags.proctoringEnabled;
       const requiresFaceStep = isProctoringActive && !verifyData.directAccess && (verifyData.isPartial !== false);
 
       sessionStorage.setItem(`exam_proctoring_active_${examId}`, isProctoringActive ? 'true' : 'false');

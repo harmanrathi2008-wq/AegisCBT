@@ -20,6 +20,7 @@ import {
   Globe
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
 
 const safeStorage = {
   getItem: (key) => {
@@ -78,20 +79,7 @@ export default function SystemCheckGate({
   const animFrameRef = useRef(null);
 
   // Strict Proctoring Check: trust only server-provided exam flags (never sessionStorage)
-  const isExplicitlyDisabled = Boolean(
-    exam?.enable_proctoring === false ||
-    exam?.enable_proctoring === 'false' ||
-    exam?.enable_ai_proctoring === false ||
-    exam?.enable_ai_proctoring === 'false' ||
-    exam?.is_proctored === false ||
-    exam?.is_proctored === 'false' ||
-    exam?.proctored === false ||
-    exam?.proctored === 'false' ||
-    exam?.proctoring_enabled === false ||
-    exam?.proctoring_enabled === 'false'
-  );
-
-  const isProctoringActive = Boolean(exam && !isExplicitlyDisabled);
+  const isProctoringActive = Boolean(exam && resolveExamProctoringFlags(exam).proctoringEnabled);
   const isScreenCapable = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
 
   useEffect(() => {

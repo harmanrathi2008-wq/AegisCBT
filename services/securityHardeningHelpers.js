@@ -1002,4 +1002,9 @@ export async function isStudentAuthorizedForCloudinaryAsset({
   return false;
 }
 
+export {
+  toNullableBoolean,
+  resolveExamProctoringFlags,
+  normalizeExamProctoringWriteFields
+} from '../src/lib/proctoringPolicy.js';
 

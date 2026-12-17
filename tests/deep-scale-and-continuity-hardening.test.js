@@ -15,7 +15,9 @@ import {
   maskDobForPublicVerification,
   evaluateStudyMaterialRowAccess,
   evaluateBatchStudyMaterialRowAccess,
-  isStudentAuthorizedForCloudinaryAsset
+  isStudentAuthorizedForCloudinaryAsset,
+  resolveExamProctoringFlags,
+  normalizeExamProctoringWriteFields
 } from '../services/securityHardeningHelpers.js';
 import {
   enqueueOfflineDraft,
@@ -396,4 +398,104 @@ test('Cloudinary asset authorization enforces target_student_id, batch enrollmen
   const assetHelperCalls = (srvSrc.match(/await isStudentAuthorizedForCloudinaryAsset\(/g) || []).length;
   assert.equal(assetHelperCalls, 2, 'Both /api/sign-url and /api/assets/secure-stream must share isStudentAuthorizedForCloudinaryAsset');
 });
+
+test('Proctoring policy engine resolves Live-only, AI, Strict-only, and Standard exams identically across stack', () => {
+  // 1. Live WebRTC/Face ON with AI Vision OFF must keep proctoring active (no silent shutoff)
+  const liveOnly = resolveExamProctoringFlags({
+    enable_proctoring: true,
+    enable_ai_proctoring: false,
+    strict_mode: true,
+    is_proctored: false
+  });
+  assert.deepEqual(liveOnly, {
+    proctoringEnabled: true,
+    aiProctoringEnabled: false,
+    strictModeEnabled: true
+  });
+
+  // 2. Strict CBT without camera must keep camera/AI off while keeping strictModeEnabled true
+  const strictOnly = resolveExamProctoringFlags({
+    enable_proctoring: false,
+    enable_ai_proctoring: true,
+    strict_mode: true
+  });
+  assert.deepEqual(strictOnly, {
+    proctoringEnabled: false,
+    aiProctoringEnabled: false,
+    strictModeEnabled: true
+  });
+
+  // 3. All off -> nothing activates (students not trapped in fullscreen or camera)
+  const allOff = resolveExamProctoringFlags({
+    enable_proctoring: false,
+    enable_ai_proctoring: false,
+    strict_mode: false
+  });
+  assert.deepEqual(allOff, {
+    proctoringEnabled: false,
+    aiProctoringEnabled: false,
+    strictModeEnabled: false
+  });
+
+  // 4. Webcam proctoring without fullscreen strict_mode
+  const camRelaxed = resolveExamProctoringFlags({
+    enable_proctoring: true,
+    enable_ai_proctoring: true,
+    strict_mode: false
+  });
+  assert.deepEqual(camRelaxed, {
+    proctoringEnabled: true,
+    aiProctoringEnabled: true,
+    strictModeEnabled: false
+  });
+
+  // 5. Outgoing writes normalize schema columns cleanly without emitting nonexistent is_proctored
+  const writeCreate = normalizeExamProctoringWriteFields({ enable_proctoring: false }, { applyDefaults: true });
+  assert.deepEqual(writeCreate, {
+    enable_proctoring: false,
+    enable_ai_proctoring: false,
+    strict_mode: false
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(writeCreate, 'is_proctored'), false);
+
+  const writePartial = normalizeExamProctoringWriteFields({ enable_proctoring: true, enable_ai_proctoring: false }, { applyDefaults: false });
+  assert.deepEqual(writePartial, {
+    enable_proctoring: true,
+    enable_ai_proctoring: false
+  });
+});
+
+test('Proctoring activation bypasses and split-brain checks remain closed across frontend and backend', () => {
+  const instructionsSrc = readRel('src/pages/student/ExamInstructions.jsx');
+  assert.equal(instructionsSrc.includes("cachedProctoring !== 'false'"), false, 'sessionStorage proctoring bypass must remain removed');
+  assert.ok(instructionsSrc.includes('resolveExamProctoringFlags'));
+
+  const routesSrc = readRel('backend/app/routes/proctoringRoutes.js');
+  assert.equal(routesSrc.includes('enable_proctoring, enable_ai_proctoring, is_proctored, proctoring_config'), false, 'Nonexistent DB columns must not be selected on exams');
+  assert.ok(routesSrc.includes('resolveExamProctoringFlags'));
+
+  const srvSrc = readRel('server.js');
+  assert.ok(srvSrc.includes('normalizeExamProctoringWriteFields'));
+  assert.ok(srvSrc.includes('const proctorFlags = resolveExamProctoringFlags(exam);'));
+
+  const terminalSrc = readRel('src/pages/student/ExamInterface.jsx');
+  assert.ok(terminalSrc.includes('if (!examProctorFlags.strictModeEnabled)'));
+  assert.ok(terminalSrc.includes('{isStrictModeActive && !isFullscreen && ('));
+  assert.ok(terminalSrc.includes('if (isAiProctoringActive) {'));
+  assert.ok(terminalSrc.includes('isDesktopScreenCapable && !screenStreamRef.current'));
+
+  const createExamSrc = readRel('src/pages/admin/CreateExam.jsx');
+  assert.ok(createExamSrc.includes('normalizeExamProctoringWriteFields'), 'CreateExam.jsx must normalize outgoing proctoring flags');
+
+  for (const relPath of [
+    'src/pages/student/ExamLogin.jsx',
+    'src/pages/student/ExamFaceVerification.jsx',
+    'src/components/proctoring/SystemCheckGate.jsx',
+    'src/pages/admin/AdminDashboard.jsx',
+    'src/pages/admin/EditExam.jsx'
+  ]) {
+    assert.ok(readRel(relPath).includes('resolveExamProctoringFlags'), `${relPath} must use canonical resolveExamProctoringFlags`);
+  }
+});
+
 

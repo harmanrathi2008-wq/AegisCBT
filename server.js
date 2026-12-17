@@ -115,7 +115,9 @@ import {
   extractRequestAuthToken,
   hasCsrfExemptBearerToken,
   maskDobForPublicVerification,
-  isStudentAuthorizedForCloudinaryAsset
+  isStudentAuthorizedForCloudinaryAsset,
+  resolveExamProctoringFlags,
+  normalizeExamProctoringWriteFields
 } from './services/securityHardeningHelpers.js';
 import {
   isCompletedExamStatus,
@@ -10872,15 +10874,8 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     }
     const timestamp = Date.now();
 
-    const isProctoringActive = Boolean(
-      exam &&
-      exam.enable_proctoring !== false &&
-      exam.enable_proctoring !== 'false' &&
-      exam.enable_ai_proctoring !== false &&
-      exam.enable_ai_proctoring !== 'false' &&
-      exam.is_proctored !== false &&
-      exam.is_proctored !== 'false'
-    );
+    const proctorFlags = resolveExamProctoringFlags(exam);
+    const isProctoringActive = proctorFlags.proctoringEnabled;
 
     const requiresFaceVerification = isProctoringActive && !hasDirectAccess;
 
@@ -10904,9 +10899,10 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
           id: exam.id,
           title: exam.title,
           duration_minutes: exam.duration_minutes || 180,
-          enable_proctoring: true,
-          enable_ai_proctoring: true,
-          is_proctored: true
+          enable_proctoring: proctorFlags.proctoringEnabled,
+          enable_ai_proctoring: proctorFlags.aiProctoringEnabled,
+          strict_mode: proctorFlags.strictModeEnabled,
+          is_proctored: proctorFlags.proctoringEnabled
         },
         student: {
           id: student.id,
@@ -10938,9 +10934,10 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
         id: exam.id,
         title: exam.title,
         duration_minutes: exam.duration_minutes || 180,
-        enable_proctoring: Boolean(exam && exam.enable_proctoring !== false && exam.enable_proctoring !== 'false'),
-        enable_ai_proctoring: Boolean(exam && exam.enable_ai_proctoring !== false && exam.enable_ai_proctoring !== 'false'),
-        is_proctored: isProctoringActive
+        enable_proctoring: proctorFlags.proctoringEnabled,
+        enable_ai_proctoring: proctorFlags.aiProctoringEnabled,
+        strict_mode: proctorFlags.strictModeEnabled,
+        is_proctored: proctorFlags.proctoringEnabled
       },
       student: {
         id: student.id,
@@ -14475,6 +14472,10 @@ app.put('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
         updateData[field] = req.body[field];
       }
     }
+    Object.assign(
+      updateData,
+      normalizeExamProctoringWriteFields(req.body || {}, { applyDefaults: false })
+    );
     const { data: exam, error } = await supabaseAdmin
       .from('exams')
       .update(updateData)
@@ -15933,7 +15934,7 @@ app.post('/api/admin/exams', verifyAdminJWT, async (req, res) => {
       'title', 'description', 'subject', 'duration_minutes', 'exam_type',
       'correct_marks', 'negative_marks', 'passing_percentage', 'passing_marks',
       'total_marks', 'status', 'start_datetime', 'end_datetime',
-      'enable_proctoring', 'enable_ai_proctoring', 'is_proctored', 'strict_mode',
+      'enable_proctoring', 'enable_ai_proctoring', 'strict_mode',
       'shuffle_questions', 'shuffle_options', 'batch_ids',
       'secret_code', 'max_attempts', 'instructions', 'lifetime_access'
     ];
@@ -15943,6 +15944,10 @@ app.post('/api/admin/exams', verifyAdminJWT, async (req, res) => {
         examData[field] = req.body[field];
       }
     }
+    Object.assign(
+      examData,
+      normalizeExamProctoringWriteFields(req.body || {}, { applyDefaults: true })
+    );
     if (!examData.title) {
       return res.status(400).json({ error: 'Exam title is required' });
     }
@@ -16030,7 +16035,7 @@ app.post('/api/admin/exams/:id/duplicate', verifyAdminJWT, async (req, res) => {
       end_datetime: exam.end_datetime,
       enable_proctoring: exam.enable_proctoring,
       enable_ai_proctoring: exam.enable_ai_proctoring,
-      is_proctored: exam.is_proctored,
+      strict_mode: exam.strict_mode,
       max_attempts: exam.max_attempts,
       lifetime_access: exam.lifetime_access,
       status: 'draft'

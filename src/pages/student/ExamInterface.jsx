@@ -15,6 +15,7 @@ import {
   decryptPayload
 } from "../../lib/webrtcCrypto";
 import { ProctoringEngine } from "../../proctoring/engine/proctoringEngine";
+import { resolveExamProctoringFlags } from "../../lib/proctoringPolicy";
 import { Room, RoomEvent, Track } from "livekit-client";
 import { optimizeSubjectiveImage, validateSourceFile } from "../../lib/subjectiveImageOptimizer";
 import { SUBJECTIVE_CONFIG } from "../../config/subjectiveConfig";
@@ -180,6 +181,7 @@ export default function ExamInterface() {
     studentRef.current = student;
   }, [student]);
   const [exam, setExam] = useState(null);
+  const examProctorFlags = resolveExamProctoringFlags(exam);
   const [questions, setQuestions] = useState([]);
   const [timeSpent, setTimeSpent] = useState({});
   const [loading, setLoading] = useState(true);
@@ -239,8 +241,14 @@ export default function ExamInterface() {
     return () => clearTimeout(t);
   }, [localStream]);
 
-  // Strict Fullscreen & Anti-Cheat Environment Listeners
+  // Strict Fullscreen & Anti-Cheat Environment Listeners (enforced strictly per exam strict_mode flag)
   useEffect(() => {
+    if (!exam) return undefined;
+    if (!examProctorFlags.strictModeEnabled) {
+      setIsFullscreen(true);
+      return undefined;
+    }
+
     let wasFullscreen = true;
 
     const checkFullscreen = () => {
@@ -345,7 +353,7 @@ export default function ExamInterface() {
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('keydown', handleKeyBlock, { capture: true });
     };
-  }, []);
+  }, [exam, examProctorFlags.strictModeEnabled]);
 
   // Connection & Auto-save states
   const [draftId, setDraftId] = useState(null);
@@ -1071,17 +1079,7 @@ export default function ExamInterface() {
     const userId = sessionStorage.getItem("userId");
     if (!userId || !exam) return;
 
-    const isProctoringActive = Boolean(
-      exam &&
-      exam.enable_proctoring !== false &&
-      exam.enable_proctoring !== 'false' &&
-      exam.enable_ai_proctoring !== false &&
-      exam.enable_ai_proctoring !== 'false' &&
-      exam.is_proctored !== false &&
-      exam.is_proctored !== 'false' &&
-      exam.proctored !== false &&
-      exam.proctored !== 'false'
-    );
+    const { proctoringEnabled: isProctoringActive, aiProctoringEnabled: isAiProctoringActive } = resolveExamProctoringFlags(exam);
 
     if (!isProctoringActive) {
       console.log("[HRTA Proctor] Proctoring disabled for this exam; skipping camera initialization.");
@@ -1454,91 +1452,117 @@ export default function ExamInterface() {
           logViolation('MEDIA_DEVICE_UNAVAILABLE', { reason: 'No media streams could be acquired' });
         }
 
-        // Start Real-Time Adaptive Proctoring Engine (Target 15-30 FPS with dynamic throttle)
-        if (proctoringEngineRef.current) {
-          proctoringEngineRef.current.stop();
+        // Require live Entire Screen sharing on desktop proctored exams unless explicitly disabled in policy
+        const isDesktopScreenCapable =
+          typeof navigator !== 'undefined' &&
+          !!navigator.mediaDevices?.getDisplayMedia &&
+          !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '');
+        if (isDesktopScreenCapable && !screenStreamRef.current && !isSubmittedRef.current) {
+          let screenRequired = exam?.proctoring_settings?.screenRequired !== false;
+          try {
+            const polResp = await fetch(`${API_BASE_URL}/api/proctoring/policy/${examId}`, { headers: getHeaders() });
+            if (polResp.ok) {
+              const polData = await polResp.json();
+              if (polData?.policy?.screenRequired === false) screenRequired = false;
+            }
+          } catch (_) {}
+          if (screenRequired && !screenStreamRef.current && !isSubmittedRef.current) {
+            screenAccessLostRef.current = true;
+            setScreenAccessLost(true);
+          }
         }
 
-        const engine = new ProctoringEngine({
-          examId,
-          studentId: userId,
-          targetFps: 4, // Configurable adaptive scheduler (empirically tested, responsive & stable)
-          onStudentAlert: (event) => {
-            setCurrentAlertNotice(event);
-            setProctorStatus('alert');
-            const msg = event.message || `Proctoring Notice: ${event.eventType.replace(/_/g, ' ')}`;
-            
-            // Play gentle subtle notification audio cue via Web Audio API
-            try {
-              if (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) {
-                const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                const audioCtx = new AudioCtx();
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
-                osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.12); // A5
-                gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
-                osc.connect(gain);
-                gain.connect(audioCtx.destination);
-                osc.start();
-                osc.stop(audioCtx.currentTime + 0.25);
+        // Start AI Vision & Acoustic Engine only when AI proctoring is enabled on this exam
+        if (proctoringEngineRef.current) {
+          proctoringEngineRef.current.stop();
+          proctoringEngineRef.current = null;
+        }
+
+        if (isAiProctoringActive) {
+          setProctorStatusText('AI Proctoring Active • Secure');
+          const engine = new ProctoringEngine({
+            examId,
+            studentId: userId,
+            targetFps: 4, // Configurable adaptive scheduler (empirically tested, responsive & stable)
+            onStudentAlert: (event) => {
+              setCurrentAlertNotice(event);
+              setProctorStatus('alert');
+              const msg = event.message || `Proctoring Notice: ${event.eventType.replace(/_/g, ' ')}`;
+              
+              // Play gentle subtle notification audio cue via Web Audio API
+              try {
+                if (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) {
+                  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                  const audioCtx = new AudioCtx();
+                  const osc = audioCtx.createOscillator();
+                  const gain = audioCtx.createGain();
+                  osc.type = 'sine';
+                  osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
+                  osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.12); // A5
+                  gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+                  osc.connect(gain);
+                  gain.connect(audioCtx.destination);
+                  osc.start();
+                  osc.stop(audioCtx.currentTime + 0.25);
+                }
+              } catch (_) {}
+
+              // Auto-dismiss warning automatically after 4.5 seconds
+              if (alertDismissTimeoutRef.current) clearTimeout(alertDismissTimeoutRef.current);
+              alertDismissTimeoutRef.current = setTimeout(() => {
+                setCurrentAlertNotice(null);
+                setProctorStatus('secure');
+              }, 4500);
+
+              const eventType = String(event.eventType || '').toUpperCase();
+              const eventCount = (violationCountsRef.current.get(eventType) || 0) + 1;
+              violationCountsRef.current.set(eventType, eventCount);
+              
+              // Only verified CRITICAL security breaches (confirmed multiple persons, confirmed phone) display a blocking modal.
+              if (event.severity === 'CRITICAL' && (eventType.includes('PHONE') || eventType.includes('MULTIPLE'))) {
+                setWarningModalReason(`Proctoring Alert: ${msg} (Event logged for invigilators)`);
+                setShowWarningModal(true);
               }
-            } catch (_) {}
-
-            // Auto-dismiss warning automatically after 4.5 seconds
-            if (alertDismissTimeoutRef.current) clearTimeout(alertDismissTimeoutRef.current);
-            alertDismissTimeoutRef.current = setTimeout(() => {
-              setCurrentAlertNotice(null);
-              setProctorStatus('secure');
-            }, 4500);
-
-            const eventType = String(event.eventType || '').toUpperCase();
-            const eventCount = (violationCountsRef.current.get(eventType) || 0) + 1;
-            violationCountsRef.current.set(eventType, eventCount);
-            
-            // Only verified CRITICAL security breaches (confirmed multiple persons, confirmed phone) display a blocking modal.
-            if (event.severity === 'CRITICAL' && (eventType.includes('PHONE') || eventType.includes('MULTIPLE'))) {
-              setWarningModalReason(`Proctoring Alert: ${msg} (Event logged for invigilators)`);
-              setShowWarningModal(true);
+            },
+            onSuperAdminBroadcast: (event) => {
+              if (proctorChannelRef.current) {
+                sendRealtimeBroadcast(proctorChannelRef.current, 'signal', {
+                    type: 'PROCTORING_VIOLATION',
+                    sender: 'student',
+                    data: {
+                      studentName: studentRef.current?.full_name || 'Candidate',
+                      reason: event.eventType,
+                      eventType: event.eventType,
+                      confidence: event.confidence,
+                      duration: event.duration,
+                      metadata: event.metadata
+                    }
+                  }).catch(err => console.warn("Failed to send PROCTORING_VIOLATION signal:", err));
+              }
+              logViolation(event.eventType, {
+                confidence: event.confidence,
+                duration: event.duration,
+                technical_or_behavioral: event.technical_or_behavioral,
+                ...event.metadata
+              });
+            },
+            onAudioLevel: (lvl) => {
+              setAudioLevel(lvl);
+            },
+            onTelemetryUpdate: (stats) => {
+              setTelemetryStats(stats);
             }
-          },
-          onSuperAdminBroadcast: (event) => {
-            if (proctorChannelRef.current) {
-              sendRealtimeBroadcast(proctorChannelRef.current, 'signal', {
-                  type: 'PROCTORING_VIOLATION',
-                  sender: 'student',
-                  data: {
-                    studentName: studentRef.current?.full_name || 'Candidate',
-                    reason: event.eventType,
-                    eventType: event.eventType,
-                    confidence: event.confidence,
-                    duration: event.duration,
-                    metadata: event.metadata
-                  }
-                }).catch(err => console.warn("Failed to send PROCTORING_VIOLATION signal:", err));
-            }
-            logViolation(event.eventType, {
-              confidence: event.confidence,
-              duration: event.duration,
-              technical_or_behavioral: event.technical_or_behavioral,
-              ...event.metadata
-            });
-          },
-          onAudioLevel: (lvl) => {
-            setAudioLevel(lvl);
-          },
-          onTelemetryUpdate: (stats) => {
-            setTelemetryStats(stats);
-          }
-        });
+          });
 
-        proctoringEngineRef.current = engine;
-        engine.start({
-          videoElement: () => (livePreviewVideoRef.current && livePreviewVideoRef.current.videoWidth > 0) ? livePreviewVideoRef.current : offscreenVideo,
-          mediaStream: stream
-        });
+          proctoringEngineRef.current = engine;
+          engine.start({
+            videoElement: () => (livePreviewVideoRef.current && livePreviewVideoRef.current.videoWidth > 0) ? livePreviewVideoRef.current : offscreenVideo,
+            mediaStream: stream
+          });
+        } else {
+          setProctorStatusText('Live Proctoring Active • Secure');
+        }
 
         // Security & Health Background Scheduler (Runs every 2 seconds)
         let prevFramesSent = null;
@@ -1960,7 +1984,7 @@ export default function ExamInterface() {
       }
       sessionStorage.removeItem("cameraGranted");
     };
-  }, [examId, exam?.id]);
+  }, [examId, exam?.id, examProctorFlags.proctoringEnabled, examProctorFlags.aiProctoringEnabled]);
 
 
 
@@ -3385,17 +3409,11 @@ export default function ExamInterface() {
     (q) => (q.topic || exam.subject || "Section A").toUpperCase().trim() === activeSection
   );
 
-  const isProctoringActive = Boolean(
-    exam &&
-    exam.enable_proctoring !== false &&
-    exam.enable_proctoring !== 'false' &&
-    exam.enable_ai_proctoring !== false &&
-    exam.enable_ai_proctoring !== 'false' &&
-    exam.is_proctored !== false &&
-    exam.is_proctored !== 'false' &&
-    exam.proctored !== false &&
-    exam.proctored !== 'false'
-  );
+  const {
+    proctoringEnabled: isProctoringActive,
+    aiProctoringEnabled: isAiProctoringActive,
+    strictModeEnabled: isStrictModeActive
+  } = examProctorFlags;
 
   return (
     <div className="h-screen flex flex-col bg-black text-slate-100 font-sans select-none overflow-hidden antialiased">
@@ -3511,7 +3529,9 @@ export default function ExamInterface() {
         <div className="text-right hidden sm:block">
           <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider">Examination Mode</span>
           <div className="text-xs font-mono font-bold text-cyan-300">
-            {isProctoringActive ? 'AI PROCTORED ACTIVE' : 'STANDARD CBT'}
+            {isProctoringActive
+              ? (isAiProctoringActive ? 'AI PROCTORED ACTIVE' : 'LIVE PROCTORING ACTIVE')
+              : (isStrictModeActive ? 'STRICT CBT MODE' : 'STANDARD CBT')}
           </div>
         </div>
       </div>
@@ -3559,16 +3579,16 @@ export default function ExamInterface() {
                   </span>
                 </span>
                 <span>•</span>
-                <span className="text-purple-400 font-bold flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-purple-400"></span>
-                  SCREEN SHARING
+                <span className={`font-bold flex items-center gap-1 ${screenAccessLost ? 'text-rose-400' : 'text-purple-400'}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${screenAccessLost ? 'bg-rose-400 animate-pulse' : 'bg-purple-400'}`}></span>
+                  {screenAccessLost ? 'SCREEN REQUIRED' : 'SCREEN SHARING'}
                 </span>
                 <span>•</span>
               </>
             ) : null}
-            <span className="text-amber-400 font-bold flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
-              FULLSCREEN LOCKED
+            <span className={`font-bold flex items-center gap-1 ${isStrictModeActive ? 'text-amber-400' : 'text-emerald-400'}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${isStrictModeActive ? 'bg-amber-400' : 'bg-emerald-400'}`}></span>
+              {isStrictModeActive ? 'FULLSCREEN LOCKED' : 'FLEXIBLE SESSION'}
             </span>
           </div>
         </div>
@@ -4258,7 +4278,7 @@ export default function ExamInterface() {
       )}
 
       {/* 7. STRICT FULLSCREEN LOCKOUT SHIELD */}
-      {!isFullscreen && (
+      {isStrictModeActive && !isFullscreen && (
         <div className="fixed inset-0 z-[100000] bg-gray-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center text-white select-none">
           <div className="w-20 h-20 rounded-full bg-red-600/20 border-2 border-red-500 flex items-center justify-center mb-6 animate-bounce shadow-2xl">
             <svg className="w-10 h-10 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -4304,19 +4324,19 @@ export default function ExamInterface() {
             </svg>
           </div>
           <div className="bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-black uppercase tracking-widest px-4 py-1.5 rounded-full mb-3 shadow-inner">
-            MANDATORY TELEMETRY STREAM STOPPED
+            MANDATORY TELEMETRY STREAM REQUIRED
           </div>
           <h2 className="text-2xl sm:text-3xl font-black text-white uppercase tracking-tight mb-3">
             Entire Screen Sharing Required
           </h2>
           <p className="text-sm text-slate-300 max-w-lg mb-8 leading-relaxed">
-            Screen sharing was ended or an individual window was selected. Under HRTA proctoring policy, entire computer screen sharing is required continuously throughout the exam.
+            Entire computer screen sharing must stay active throughout this proctored examination. Please select your &quot;Entire Screen&quot; (not a single window or browser tab) to stream live proctoring telemetry.
           </p>
           <button
             onClick={restoreScreenAccess}
             className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-sm uppercase px-8 py-3.5 rounded-xl shadow-xl hover:shadow-cyan-500/50 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
           >
-            Restore Entire Screen Sharing Now →
+            Enable Entire Screen Sharing Now →
           </button>
         </div>
       )}

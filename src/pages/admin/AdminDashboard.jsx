@@ -15,6 +15,7 @@ import {
 } from '../../lib/webrtcCrypto';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import LiveKitExamProctorGrid from '../../components/admin/LiveKitExamProctorGrid';
+import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
 import {
   LayoutDashboard,
   Globe,
@@ -467,6 +468,7 @@ HRTA AEGIS`);
     end_datetime: '',
     status: 'draft',
     enable_proctoring: true,
+    enable_ai_proctoring: true,
     strict_mode: true
   });
   const [examVisibilityMode, setExamVisibilityMode] = useState('lifetime');
@@ -2603,6 +2605,7 @@ HRTA AEGIS`);
   };
 
   const handleOpenEditExam = (exam) => {
+    const flags = resolveExamProctoringFlags(exam);
     setEditingExam(exam);
     setEditExamFormData({
       title: exam.title || '',
@@ -2616,8 +2619,9 @@ HRTA AEGIS`);
       start_datetime: exam.start_datetime ? new Date(exam.start_datetime).toISOString().slice(0, 16) : '',
       end_datetime: exam.end_datetime ? new Date(exam.end_datetime).toISOString().slice(0, 16) : '',
       status: exam.status || 'draft',
-      enable_proctoring: exam.enable_proctoring !== false,
-      strict_mode: exam.strict_mode !== false
+      enable_proctoring: flags.proctoringEnabled,
+      enable_ai_proctoring: flags.aiProctoringEnabled,
+      strict_mode: flags.strictModeEnabled
     });
     setShowEditExamModal(true);
   };
@@ -2639,7 +2643,7 @@ HRTA AEGIS`);
         passing_percentage: parseInt(editExamFormData.passing_percentage) || 33,
         status: editExamFormData.status,
         enable_proctoring: editExamFormData.enable_proctoring !== false,
-        enable_ai_proctoring: editExamFormData.enable_proctoring !== false,
+        enable_ai_proctoring: editExamFormData.enable_proctoring !== false && editExamFormData.enable_ai_proctoring !== false,
         strict_mode: editExamFormData.strict_mode !== false,
         start_datetime: editExamFormData.start_datetime ? new Date(editExamFormData.start_datetime).toISOString() : null,
         end_datetime: editExamFormData.end_datetime ? new Date(editExamFormData.end_datetime).toISOString() : null
@@ -2697,7 +2701,7 @@ HRTA AEGIS`);
         total_marks: examFormData.total_marks ? parseInt(examFormData.total_marks) : null,
         status: 'draft',
         enable_proctoring: examFormData.enable_proctoring !== false,
-        enable_ai_proctoring: examFormData.enable_ai_proctoring !== false,
+        enable_ai_proctoring: examFormData.enable_proctoring !== false && examFormData.enable_ai_proctoring !== false,
         strict_mode: examFormData.strict_mode !== false
       };
 
@@ -4501,19 +4505,42 @@ HRTA AEGIS`);
                               </button>
                             </td>
                             <td className="px-5 py-3.5">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleExamProctoring(exam.id, exam.enable_proctoring !== false && exam.enable_ai_proctoring !== false)}
-                                className={`min-h-[28px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                                  exam.enable_proctoring !== false && exam.enable_ai_proctoring !== false
-                                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20'
-                                    : 'bg-rose-500/10 border-rose-500/25 text-rose-300 hover:bg-rose-500/20'
-                                }`}
-                                title="Click to toggle AI Proctoring enforcement for this exam"
-                              >
-                                <span className={`w-1.5 h-1.5 rounded-full ${exam.enable_proctoring !== false && exam.enable_ai_proctoring !== false ? 'bg-emerald-400' : 'bg-rose-400'}`} />
-                                <span>{exam.enable_proctoring !== false && exam.enable_ai_proctoring !== false ? 'Active' : 'Off'}</span>
-                              </button>
+                              {(() => {
+                                const pFlags = resolveExamProctoringFlags(exam);
+                                const isAnyActive = pFlags.proctoringEnabled || pFlags.strictModeEnabled;
+                                const badgeStyle = pFlags.proctoringEnabled && pFlags.aiProctoringEnabled
+                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20'
+                                  : pFlags.proctoringEnabled
+                                  ? 'bg-cyan-500/10 border-cyan-500/25 text-cyan-300 hover:bg-cyan-500/20'
+                                  : pFlags.strictModeEnabled
+                                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-300 hover:bg-amber-500/20'
+                                  : 'bg-rose-500/10 border-rose-500/25 text-rose-300 hover:bg-rose-500/20';
+                                const dotStyle = pFlags.proctoringEnabled && pFlags.aiProctoringEnabled
+                                  ? 'bg-emerald-400'
+                                  : pFlags.proctoringEnabled
+                                  ? 'bg-cyan-400'
+                                  : pFlags.strictModeEnabled
+                                  ? 'bg-amber-400'
+                                  : 'bg-rose-400';
+                                const label = pFlags.proctoringEnabled && pFlags.aiProctoringEnabled
+                                  ? 'Active'
+                                  : pFlags.proctoringEnabled
+                                  ? 'Live Only'
+                                  : pFlags.strictModeEnabled
+                                  ? 'Strict CBT'
+                                  : 'Off';
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleExamProctoring(exam.id, isAnyActive)}
+                                    className={`min-h-[28px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${badgeStyle}`}
+                                    title="Click to toggle Proctoring & Strict Mode enforcement for this exam"
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full ${dotStyle}`} />
+                                    <span>{label}</span>
+                                  </button>
+                                );
+                              })()}
                             </td>
                             <td className="px-5 py-3.5">
                               <div className="flex justify-end items-center gap-1.5">
@@ -8180,8 +8207,12 @@ HRTA AEGIS`);
                       <div className="relative inline-flex items-center shrink-0">
                         <input
                           type="checkbox"
-                          checked={examFormData.enable_ai_proctoring !== false}
-                          onChange={e => setExamFormData({ ...examFormData, enable_ai_proctoring: e.target.checked })}
+                          checked={examFormData.enable_proctoring !== false && examFormData.enable_ai_proctoring !== false}
+                          onChange={e => setExamFormData({
+                            ...examFormData,
+                            enable_proctoring: e.target.checked ? true : examFormData.enable_proctoring,
+                            enable_ai_proctoring: e.target.checked
+                          })}
                           className="sr-only peer"
                         />
                         <div className="w-11 h-6 bg-[#090D16] border border-white/15 aegis-toggle-3d rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-gradient-to-b after:from-white after:to-slate-300 after:rounded-full after:h-[18px] after:w-[18px] after:transition-all after:shadow-[0_2px_6px_rgba(0,0,0,0.7)] peer-checked:bg-gradient-to-r peer-checked:from-cyan-500 peer-checked:to-emerald-500 peer-checked:border-emerald-300/60" />
@@ -8367,16 +8398,48 @@ HRTA AEGIS`);
                   </select>
                 </div>
 
-                <div className="flex items-center gap-2 pt-4">
-                  <input
-                    type="checkbox"
-                    id="edit_proctor_chk"
-                    checked={editExamFormData.enable_proctoring}
-                    onChange={e => setEditExamFormData({...editExamFormData, enable_proctoring: e.target.checked})}
-                    className="rounded accent-cyan-500"
-                  />
-                  <label htmlFor="edit_proctor_chk" className="text-xs font-bold text-slate-300">
-                    Enable AI Proctoring & Face Verification
+                <div className="space-y-2.5 pt-3 border-t border-white/10">
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      id="edit_proctor_chk"
+                      checked={editExamFormData.enable_proctoring !== false}
+                      onChange={e => setEditExamFormData({
+                        ...editExamFormData,
+                        enable_proctoring: e.target.checked,
+                        enable_ai_proctoring: e.target.checked
+                      })}
+                      className="rounded accent-cyan-500"
+                    />
+                    <span className="text-xs font-bold text-slate-200">
+                      Enable Live Proctoring &amp; Face Verification (WebRTC / Camera)
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer pl-5">
+                    <input
+                      type="checkbox"
+                      checked={editExamFormData.enable_proctoring !== false && editExamFormData.enable_ai_proctoring !== false}
+                      onChange={e => setEditExamFormData({
+                        ...editExamFormData,
+                        enable_proctoring: e.target.checked ? true : editExamFormData.enable_proctoring,
+                        enable_ai_proctoring: e.target.checked
+                      })}
+                      className="rounded accent-emerald-500"
+                    />
+                    <span className="text-xs font-medium text-slate-300">
+                      Enable AI Vision &amp; Acoustic Detection Engine
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editExamFormData.strict_mode !== false}
+                      onChange={e => setEditExamFormData({ ...editExamFormData, strict_mode: e.target.checked })}
+                      className="rounded accent-amber-500"
+                    />
+                    <span className="text-xs font-bold text-slate-200">
+                      Strict Lock &amp; Tab Shield (Fullscreen Lockdown + UFM Alerts)
+                    </span>
                   </label>
                 </div>
               </div>

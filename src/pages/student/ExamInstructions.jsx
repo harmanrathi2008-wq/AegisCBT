@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { apiClient } from '../../lib/api';
 import { resolveSessionTerminalNodeId } from '../../lib/clientNodeIdentity';
+import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
 import SystemCheckGate from '../../components/proctoring/SystemCheckGate';
 import { ShieldCheck, Info, CheckSquare, Square, Check, User, Monitor, AlertTriangle } from 'lucide-react';
 
@@ -51,16 +52,7 @@ const ExamInstructions = () => {
           throw new Error('Exam details unavailable.');
         }
 
-        const isExamProctored = Boolean(
-          fetchedExam.enable_proctoring !== false &&
-          fetchedExam.enable_proctoring !== 'false' &&
-          fetchedExam.enable_ai_proctoring !== false &&
-          fetchedExam.enable_ai_proctoring !== 'false' &&
-          fetchedExam.is_proctored !== false &&
-          fetchedExam.is_proctored !== 'false' &&
-          fetchedExam.proctored !== false &&
-          fetchedExam.proctored !== 'false'
-        );
+        const isExamProctored = resolveExamProctoringFlags(fetchedExam).proctoringEnabled;
 
         const facePending = sessionStorage.getItem('face_verification_pending') === 'true';
         const examToken = sessionStorage.getItem('examSessionToken') || '';
@@ -103,19 +95,11 @@ const ExamInstructions = () => {
   const durationMins = exam?.duration_minutes || exam?.duration || 180;
   const verifiedPhoto = sessionStorage.getItem('capturedFaceUrl') || student?.photo_url || student?.snapshot_url;
 
-  const cachedProctoring = sessionStorage.getItem(`exam_proctoring_active_${examId}`);
-  const isProctoringActive = Boolean(
-    cachedProctoring !== 'false' &&
-    exam &&
-    exam.enable_proctoring !== false &&
-    exam.enable_proctoring !== 'false' &&
-    exam.enable_ai_proctoring !== false &&
-    exam.enable_ai_proctoring !== 'false' &&
-    exam.is_proctored !== false &&
-    exam.is_proctored !== 'false' &&
-    exam.proctored !== false &&
-    exam.proctored !== 'false'
-  );
+  // Never trust client-mutable sessionStorage flags to bypass proctoring checks
+  const proctorFlags = resolveExamProctoringFlags(exam);
+  const isProctoringActive = Boolean(exam && proctorFlags.proctoringEnabled);
+  const isAiProctoringActive = Boolean(exam && proctorFlags.aiProctoringEnabled);
+  const isStrictModeActive = Boolean(exam && proctorFlags.strictModeEnabled);
 
   const handleProceed = () => {
     if (!isChecked) return;
@@ -142,16 +126,23 @@ const ExamInstructions = () => {
       sessionStorage.removeItem(`exam_start_time_${examId}`);
     }
 
-    try {
-      if (document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      } else if (document.documentElement.webkitRequestFullscreen) {
-        document.documentElement.webkitRequestFullscreen().catch(() => {});
-      }
-    } catch (e) {}
+    if (isStrictModeActive || isProctoringActive) {
+      try {
+        if (document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else if (document.documentElement.webkitRequestFullscreen) {
+          document.documentElement.webkitRequestFullscreen().catch(() => {});
+        }
+      } catch (e) {}
+    }
 
     setShowSystemCheck(false);
-    navigate(`/student/exam/${examId}/start`);
+    navigate(`/student/exam/${examId}/start`, {
+      state: {
+        proctoringGatePassed: true,
+        strictMode: isStrictModeActive
+      }
+    });
   };
 
   if (loading) {
@@ -468,7 +459,7 @@ const ExamInstructions = () => {
                 <div>Candidate: <strong className="text-white">{student?.full_name || 'Candidate'}</strong></div>
                 <div>Application: <strong className="font-mono text-cyan-300">{student?.application_id || 'HRTA2026'}</strong></div>
                 <div>Biometric Face: <span className={isProctoringActive ? "text-emerald-400 font-bold" : "text-slate-400 font-mono"}>{isProctoringActive ? "✓ Validated" : "Bypassed (Off)"}</span></div>
-                <div>Proctoring Mode: <span className={isProctoringActive ? "text-cyan-300 font-bold" : "text-slate-400 font-mono"}>{isProctoringActive ? "AI Active" : "Disabled"}</span></div>
+                <div>Proctoring Mode: <span className={isProctoringActive ? "text-cyan-300 font-bold" : isStrictModeActive ? "text-amber-300 font-bold" : "text-slate-400 font-mono"}>{isProctoringActive ? (isAiProctoringActive ? "AI Active" : "Live Camera Only") : isStrictModeActive ? "Strict CBT" : "Standard"}</span></div>
                 <div>Hardware Node: <span className="font-mono font-bold text-slate-200">{systemNumber}</span></div>
               </div>
             </div>

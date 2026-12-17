@@ -14,6 +14,7 @@ import {
 import { apiClient } from '../../lib/api';
 import { resolveSessionTerminalNodeId } from '../../lib/clientNodeIdentity';
 import { useDynamicTabFavicon } from '../../lib/faviconManager';
+import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
 
 export default function ExamFaceVerification() {
   const { examId } = useParams();
@@ -114,17 +115,7 @@ export default function ExamFaceVerification() {
       const targetExam = data?.exam || data || {};
       if (targetExam?.title) setExamTitle(targetExam.title);
 
-      const isProctoringActive = Boolean(
-        targetExam &&
-        targetExam.enable_proctoring !== false &&
-        targetExam.enable_proctoring !== 'false' &&
-        targetExam.enable_ai_proctoring !== false &&
-        targetExam.enable_ai_proctoring !== 'false' &&
-        targetExam.is_proctored !== false &&
-        targetExam.is_proctored !== 'false' &&
-        targetExam.proctored !== false &&
-        targetExam.proctored !== 'false'
-      );
+      const isProctoringActive = resolveExamProctoringFlags(targetExam).proctoringEnabled;
 
       sessionStorage.setItem(`exam_proctoring_active_${examId}`, isProctoringActive ? 'true' : 'false');
 

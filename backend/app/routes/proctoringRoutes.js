@@ -26,6 +26,7 @@ import {
 } from '../../../middleware/proctoringNonceMiddleware.js';
 import { isEnrollmentCurrentlyActive } from '../../../services/paymentService.js';
 import { isRedisConfigured, acquireDistributedLease } from '../../../services/distributedStore.js';
+import { resolveExamProctoringFlags } from '../../../src/lib/proctoringPolicy.js';
 
 const router = express.Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -280,7 +281,7 @@ router.get('/policy/:examId', async (req, res) => {
       }
     }
 
-    // 1. Query dedicated exam-specific policy table when present
+    // 1. Query dedicated exam-specific policy table when present (use real schema columns only)
     const [policyRes, examRes] = await Promise.all([
       db
         .from('proctoring_policies')
@@ -289,7 +290,7 @@ router.get('/policy/:examId', async (req, res) => {
         .maybeSingle(),
       db
         .from('exams')
-        .select('id, enable_proctoring, enable_ai_proctoring, is_proctored, proctoring_config')
+        .select('id, enable_proctoring, enable_ai_proctoring, strict_mode, proctoring_settings')
         .eq('id', examId)
         .maybeSingle()
     ]);
@@ -303,46 +304,66 @@ router.get('/policy/:examId', async (req, res) => {
 
     const dbPolicy = policyRes.data && !policyRes.error ? policyRes.data : null;
     const examFlags = examRes.data || {};
-    const proctoringEnabled = Boolean(
-      examFlags.enable_proctoring !== false &&
-      examFlags.enable_proctoring !== 'false' &&
-      examFlags.enable_ai_proctoring !== false &&
-      examFlags.enable_ai_proctoring !== 'false' &&
-      examFlags.is_proctored !== false &&
-      examFlags.is_proctored !== 'false'
-    );
+    const resolvedFlags = resolveExamProctoringFlags(examFlags);
 
     const examConfigObj =
-      examFlags.proctoring_config && typeof examFlags.proctoring_config === 'object'
-        ? examFlags.proctoring_config
-        : {};
+      (examFlags.proctoring_settings && typeof examFlags.proctoring_settings === 'object'
+        ? examFlags.proctoring_settings
+        : (examFlags.proctoring_config && typeof examFlags.proctoring_config === 'object'
+          ? examFlags.proctoring_config
+          : {}));
+
+    const dbJsonPolicy =
+      dbPolicy?.policy && typeof dbPolicy.policy === 'object' ? dbPolicy.policy : {};
 
     const mergedPolicy = {
       ...defaultPolicy,
       ...examConfigObj,
+      ...dbJsonPolicy,
       ...(dbPolicy
         ? {
-            cameraRequired: dbPolicy.camera_required ?? defaultPolicy.cameraRequired,
-            microphoneRequired: dbPolicy.microphone_required ?? defaultPolicy.microphoneRequired,
-            screenRequired: dbPolicy.screen_required ?? defaultPolicy.screenRequired,
-            mobilePhoneDetection: dbPolicy.mobile_phone_detection ?? defaultPolicy.mobilePhoneDetection,
-            multiplePersonDetection: dbPolicy.multiple_person_detection ?? defaultPolicy.multiplePersonDetection,
-            headsetDetection: dbPolicy.headset_detection ?? defaultPolicy.headsetDetection,
-            objectDetection: dbPolicy.object_detection ?? defaultPolicy.objectDetection,
-            facePresence: dbPolicy.face_presence ?? defaultPolicy.facePresence,
-            attentionSignals: dbPolicy.attention_signals ?? defaultPolicy.attentionSignals,
-            fullscreenRequired: dbPolicy.fullscreen_required ?? defaultPolicy.fullscreenRequired,
-            tabMonitoring: dbPolicy.tab_monitoring ?? defaultPolicy.tabMonitoring,
-            clipboardMonitoring: dbPolicy.clipboard_monitoring ?? defaultPolicy.clipboardMonitoring,
-            audioSignals: dbPolicy.audio_signals ?? defaultPolicy.audioSignals,
-            automaticAdminAlert: dbPolicy.automatic_admin_alert ?? defaultPolicy.automaticAdminAlert,
-            humanReviewRequired: dbPolicy.human_review_required ?? defaultPolicy.humanReviewRequired,
-            dryRunEnabled: dbPolicy.dry_run_enabled ?? defaultPolicy.dryRunEnabled,
-            reviewThreshold: dbPolicy.review_threshold ?? defaultPolicy.reviewThreshold
+            cameraRequired: dbPolicy.camera_required ?? dbJsonPolicy.cameraRequired ?? defaultPolicy.cameraRequired,
+            microphoneRequired: dbPolicy.microphone_required ?? dbJsonPolicy.microphoneRequired ?? defaultPolicy.microphoneRequired,
+            screenRequired: dbPolicy.screen_required ?? dbJsonPolicy.screenRequired ?? defaultPolicy.screenRequired,
+            mobilePhoneDetection: dbPolicy.mobile_phone_detection ?? dbJsonPolicy.mobilePhoneDetection ?? defaultPolicy.mobilePhoneDetection,
+            multiplePersonDetection: dbPolicy.multiple_person_detection ?? dbJsonPolicy.multiplePersonDetection ?? defaultPolicy.multiplePersonDetection,
+            headsetDetection: dbPolicy.headset_detection ?? dbJsonPolicy.headsetDetection ?? defaultPolicy.headsetDetection,
+            objectDetection: dbPolicy.object_detection ?? dbJsonPolicy.objectDetection ?? defaultPolicy.objectDetection,
+            facePresence: dbPolicy.face_presence ?? dbJsonPolicy.facePresence ?? defaultPolicy.facePresence,
+            attentionSignals: dbPolicy.attention_signals ?? dbJsonPolicy.attentionSignals ?? defaultPolicy.attentionSignals,
+            fullscreenRequired: dbPolicy.fullscreen_required ?? dbJsonPolicy.fullscreenRequired ?? defaultPolicy.fullscreenRequired,
+            tabMonitoring: dbPolicy.tab_monitoring ?? dbJsonPolicy.tabMonitoring ?? defaultPolicy.tabMonitoring,
+            clipboardMonitoring: dbPolicy.clipboard_monitoring ?? dbJsonPolicy.clipboardMonitoring ?? defaultPolicy.clipboardMonitoring,
+            audioSignals: dbPolicy.audio_signals ?? dbJsonPolicy.audioSignals ?? defaultPolicy.audioSignals,
+            automaticAdminAlert: dbPolicy.automatic_admin_alert ?? dbJsonPolicy.automaticAdminAlert ?? defaultPolicy.automaticAdminAlert,
+            humanReviewRequired: dbPolicy.human_review_required ?? dbJsonPolicy.humanReviewRequired ?? defaultPolicy.humanReviewRequired,
+            dryRunEnabled: dbPolicy.dry_run_enabled ?? dbJsonPolicy.dryRunEnabled ?? defaultPolicy.dryRunEnabled,
+            reviewThreshold: dbPolicy.review_threshold ?? dbJsonPolicy.reviewThreshold ?? defaultPolicy.reviewThreshold
           }
         : {}),
-      enabled: proctoringEnabled
+      enabled: resolvedFlags.proctoringEnabled,
+      aiProctoringEnabled: resolvedFlags.aiProctoringEnabled,
+      strictMode: resolvedFlags.strictModeEnabled
     };
+
+    if (!resolvedFlags.proctoringEnabled) {
+      mergedPolicy.cameraRequired = false;
+      mergedPolicy.microphoneRequired = false;
+      mergedPolicy.screenRequired = false;
+      mergedPolicy.facePresence = false;
+      mergedPolicy.audioSignals = false;
+    }
+    if (!resolvedFlags.aiProctoringEnabled) {
+      mergedPolicy.mobilePhoneDetection = false;
+      mergedPolicy.multiplePersonDetection = false;
+      mergedPolicy.objectDetection = false;
+      mergedPolicy.attentionSignals = false;
+    }
+    if (!resolvedFlags.strictModeEnabled) {
+      mergedPolicy.fullscreenRequired = false;
+      mergedPolicy.tabMonitoring = false;
+      mergedPolicy.clipboardMonitoring = false;
+    }
 
     return res.json({
       success: true,
