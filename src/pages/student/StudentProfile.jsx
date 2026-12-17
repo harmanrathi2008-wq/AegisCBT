@@ -2,15 +2,13 @@ import { useState, useEffect } from 'react'
 import { apiClient } from '@/lib/api'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { User, Shield, Key, LogOut, Save, Eye, EyeOff, Award, ArrowLeft } from 'lucide-react'
+import { User, LogOut, Save, Award, ArrowLeft } from 'lucide-react'
 
 export default function StudentProfile() {
   const navigate = useNavigate()
   const [student, setStudent] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [parentPin, setParentPin] = useState('')
-  const [showPin, setShowPin] = useState(false)
   const [stats, setStats] = useState({
     totalExams: 0,
     averageScore: 0,
@@ -74,8 +72,7 @@ export default function StudentProfile() {
         method: 'POST',
         body: JSON.stringify({
           studentId: studentId,
-          phone: profile.phone,
-          category: profile.category
+          phone: profile.phone
         })
       });
       if (!response.ok) {
@@ -85,34 +82,6 @@ export default function StudentProfile() {
       toast.success('Profile updated successfully')
     } catch (err) {
       toast.error(err.message || 'Failed to update profile.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleSetParentPin = async () => {
-    if (parentPin.length !== 6 || !/^\d+$/.test(parentPin)) {
-      toast.error('PIN must be 6 digits')
-      return
-    }
-
-    setSaving(true)
-    try {
-      const response = await apiClient('/api/student/profile/update', {
-        method: 'POST',
-        body: JSON.stringify({
-          studentId: studentId,
-          parent_pin: parentPin
-        })
-      });
-      if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || 'Failed to set parent PIN.');
-      }
-      toast.success('Parent PIN set successfully')
-      setParentPin('')
-    } catch (err) {
-      toast.error(err.message || 'Failed to set parent PIN.')
     } finally {
       setSaving(false)
     }
@@ -200,11 +169,13 @@ export default function StudentProfile() {
             </div>
 
             <div>
-              <label className="text-xs font-medium text-slate-300 mb-1.5 block">Category</label>
+              <label className="text-xs font-medium text-slate-300 mb-1.5 block">
+                Category <span className="text-[11px] font-normal text-slate-500">(Administrator managed)</span>
+              </label>
               <select
                 value={profile.category}
-                onChange={(e) => setProfile({ ...profile, category: e.target.value })}
-                className="aegis-input"
+                disabled
+                className="aegis-input opacity-70 cursor-not-allowed"
               >
                 <option value="general" className="bg-[#0F141F]">General</option>
                 <option value="obc" className="bg-[#0F141F]">OBC</option>
@@ -251,44 +222,6 @@ export default function StudentProfile() {
                 <p className="text-[11px] text-slate-400">Answered</p>
                 <p className="text-2xl font-bold text-white mt-1 tabular-nums">{stats.totalCorrect + stats.totalWrong}</p>
               </div>
-            </div>
-          </section>
-
-          <section className="aegis-card p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-white">Parent Access PIN</h3>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Set a 6-digit PIN so parents can review your progress using your Application ID and this PIN.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="relative flex-1">
-                <input
-                  type={showPin ? 'text' : 'password'}
-                  value={parentPin}
-                  onChange={(e) => setParentPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="6-digit PIN"
-                  maxLength={6}
-                  className="aegis-input pr-10 font-mono tracking-widest tabular-nums"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPin(!showPin)}
-                  aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
-                >
-                  {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <button
-                onClick={handleSetParentPin}
-                disabled={saving || parentPin.length !== 6}
-                className="aegis-btn-secondary"
-              >
-                <Key className="w-3.5 h-3.5" />
-                <span>Set PIN</span>
-              </button>
             </div>
           </section>
         </div>

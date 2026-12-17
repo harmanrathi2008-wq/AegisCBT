@@ -2321,6 +2321,10 @@ async function resolveSessionToken(rawToken, reqContext = null) {
     for (const secret of candidateSecrets) {
       try {
         const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
+        const nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify']);
+        if (decoded?.purpose && nonSessionPurposes.has(String(decoded.purpose))) {
+          continue;
+        }
         const userId = decoded?.id || decoded?.userId || decoded?.sub;
         if (userId) {
           if (await isUserRevokedInStore(userId)) {
@@ -2435,7 +2439,7 @@ async function resolveSessionToken(rawToken, reqContext = null) {
             if (timingSafeStringEqual(sig, expectedSig)) {
               const parsedTime = parseInt(tStamp, 10);
               const nowMs = Date.now();
-              if (!isNaN(parsedTime) && (nowMs - parsedTime) < 48 * 60 * 60 * 1000 && parsedTime <= nowMs + 15 * 60 * 1000) {
+              if (!isNaN(parsedTime) && (nowMs - parsedTime) < 24 * 60 * 60 * 1000 && parsedTime <= nowMs + 15 * 60 * 1000) {
                 if (await isStudentSuspendedOrBanned(sId) || await isUserRevokedInStore(sId)) {
                   return null;
                 }
@@ -8363,7 +8367,8 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
   }
 
   try {
-    // 1. Fetch current draft from database using admin bypass client
+    return await withSubjectiveLock(`draft:${targetDraftId}`, async () => {
+    // 1. Fetch current draft inside per-draft lock so parallel autosave/subjective-upload commits settle first
     const { data: draft, error: draftErr } = await supabaseAdmin
       .from('exam_results')
       .select('*')
@@ -8413,7 +8418,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       const [examRes, qRes] = await Promise.all([
         supabaseAdmin
           .from('exams')
-          .select('id, title, duration_minutes, total_marks, correct_marks, negative_marks')
+          .select('id, title, duration_minutes, total_marks, correct_marks, negative_marks, start_datetime, end_datetime, lifetime_access')
           .eq('id', draft.exam_id)
           .single(),
         supabaseAdmin
@@ -8437,12 +8442,20 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
 
     const { exam, questions } = scoringBundle;
 
-    // 4. Timer Validation (authoritative duration_minutes)
-    const durationMin = parseFloat(exam.duration_minutes) || 180;
-    const startedAtTime = new Date(draft.started_at).getTime();
-    const expiresAtTime = startedAtTime + durationMin * 60 * 1000;
-    const gracePeriodMs = 5 * 60 * 1000; // 5 minutes grace period
-    const isExpired = Date.now() > (expiresAtTime + gracePeriodMs);
+    // 4. Timer Validation (authoritative duration_minutes + extra-time accommodations)
+    const windowCheck = validateExamAcceptanceWindow({
+      exam,
+      draft,
+      accommodations: draft.marks_adjustments?.accommodations || null,
+      nowMs: Date.now(),
+      hasPersonalOverride: true,
+      isLateApproved: true,
+      gracePeriodMs: 5 * 60 * 1000
+    });
+    const isExpired = !windowCheck.allowed && windowCheck.code === 'ATTEMPT_WINDOW_EXPIRED';
+    const expiresAtTime = windowCheck.hardDeadlineIso
+      ? Date.parse(windowCheck.hardDeadlineIso)
+      : (new Date(draft.started_at).getTime() + (parseFloat(exam.duration_minutes) || 180) * 60 * 1000);
 
     // 5. Merge incoming answers with already synced answers while preserving authoritative DB subjective images[]
     const dbAnswers = draft.answers || {};
@@ -8645,7 +8658,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
         message: 'Exam has already been submitted.',
         alreadySubmitted: true,
         data: latestRow || {
-          total_score: Math.max(0, totalScore),
+          total_score: clampedScore,
           correct_count: correctCount,
           wrong_count: wrongCount,
           unattempted_count: unattemptedCount
@@ -8747,7 +8760,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
             ip_address: ip, 
             user_agent: userAgentString,
             submitted_post_expiry: isExpired,
-            score: Math.max(0, totalScore)
+            score: clampedScore
           },
           ip_address: ip
         });
@@ -8766,7 +8779,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       examTitle: exam.title,
       studentId: authoritativeStudentId,
       resultId: targetDraftId,
-      totalScore: Math.max(0, totalScore),
+      totalScore: clampedScore,
       correctCount,
       wrongCount,
       unattemptedCount,
@@ -8774,16 +8787,17 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       submittedPostExpiry: Boolean(isExpired)
     }).catch(() => {});
 
-    res.json({
+    return res.json({
       success: true,
       data: {
-        total_score: Math.max(0, totalScore),
+        total_score: clampedScore,
         total_marks: finalTotalMarks,
         percentage,
         correct_count: correctCount,
         wrong_count: wrongCount,
         unattempted_count: unattemptedCount
       }
+    });
     });
 
   } catch (err) {
@@ -9429,7 +9443,8 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
           uploadOptions.upload_preset = uploadPreset;
         }
 
-        const cloudJson = await cloudinary.uploader.upload(imageData, uploadOptions);
+        const sanitizedUploadDataUri = `data:${validatedImage.mimeType};base64,${validatedImage.buffer.toString('base64')}`;
+        const cloudJson = await cloudinary.uploader.upload(sanitizedUploadDataUri, uploadOptions);
         if (cloudJson && (cloudJson.secure_url || cloudJson.url)) {
           snapshotUrl = cloudJson.secure_url || cloudJson.url;
         }
@@ -11363,8 +11378,8 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
   const studentId = req.user?.id;
   const { draftId, answers, currentIndex, timeLeft, question_statuses, revision, clientTimestamp } = req.body;
 
-  if (!draftId) {
-    return res.status(400).json({ error: 'draftId is required.' });
+  if (!UUID_RE.test(String(examId || '').trim()) || !UUID_RE.test(String(draftId || '').trim())) {
+    return res.status(400).json({ error: 'Valid examId and draftId are required.' });
   }
 
   try {
@@ -11410,6 +11425,34 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
               code: 'EXAM_TIMER_EXPIRED'
             }
           };
+        }
+        if (!windowCheck.allowed && windowCheck.code === 'EXAM_SCHEDULE_CLOSED') {
+          const [personalOverrideRes, lateApprovedRes] = await Promise.all([
+            supabaseAdmin
+              .from('personal_assignments')
+              .select('id')
+              .eq('student_id', studentId)
+              .eq('exam_id', examId)
+              .eq('status', 'active')
+              .limit(1),
+            supabaseAdmin
+              .from('exam_late_requests')
+              .select('id')
+              .eq('student_id', studentId)
+              .eq('exam_id', examId)
+              .eq('status', 'approved')
+              .limit(1)
+          ]);
+          const hasOverride = Boolean(personalOverrideRes?.data?.length || lateApprovedRes?.data?.length);
+          if (!hasOverride) {
+            return {
+              status: 409,
+              body: {
+                error: 'Examination schedule window has closed. Draft modifications are no longer accepted.',
+                code: 'EXAM_TIMER_EXPIRED'
+              }
+            };
+          }
         }
       }
 
@@ -11667,6 +11710,9 @@ function verifySubjectiveToken(token) {
       return null;
     }
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (payload.purpose !== 'subjective_upload') {
+      return null;
+    }
     if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
       return null; // Expired
     }
@@ -11745,6 +11791,7 @@ app.post('/api/student/exams/:examId/subjective-token', verifyUserJWT, async (re
     const exp = Math.floor(Date.now() / 1000) + 600; // 10 minutes TTL
 
     const payload = {
+      purpose: 'subjective_upload',
       aid: draft.id,
       eid: examId,
       sid: studentId,
@@ -11939,10 +11986,10 @@ app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'
         throw err;
       }
 
-      // 2. Authoritative check on draft (bound to claims.sid + claims.eid + server timer)
+      // 2. Authoritative check on draft (bound to claims.sid + claims.eid + server timer + accommodations)
       const { data: draft, error: draftErr } = await supabaseAdmin
         .from('exam_results')
-        .select('id, student_id, exam_id, status, answers, started_at')
+        .select('id, student_id, exam_id, status, answers, started_at, marks_adjustments')
         .eq('id', claims.aid)
         .eq('student_id', claims.sid)
         .eq('exam_id', claims.eid)
@@ -11958,14 +12005,21 @@ app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'
         const examMeta = await examMetaReadCache.getOrLoad(String(claims.eid), async () => {
           const { data: row } = await supabaseAdmin
             .from('exams')
-            .select('id, duration_minutes')
+            .select('id, duration_minutes, start_datetime, end_datetime, lifetime_access')
             .eq('id', claims.eid)
             .maybeSingle();
           return row || null;
         });
-        const durationMin = parseFloat(examMeta?.duration_minutes) || 180;
-        const startedAtMs = new Date(draft.started_at).getTime();
-        if (Number.isFinite(startedAtMs) && Date.now() > startedAtMs + durationMin * 60 * 1000 + 5 * 60 * 1000) {
+        const uploadWindow = validateExamAcceptanceWindow({
+          exam: examMeta || {},
+          draft,
+          accommodations: draft.marks_adjustments?.accommodations || null,
+          nowMs: Date.now(),
+          hasPersonalOverride: true,
+          isLateApproved: true,
+          gracePeriodMs: 5 * 60 * 1000
+        });
+        if (!uploadWindow.allowed && uploadWindow.code === 'ATTEMPT_WINDOW_EXPIRED') {
           const err = new Error('Examination time window has expired. Handwritten uploads are no longer accepted.');
           err.statusCode = 403;
           throw err;
@@ -18319,10 +18373,26 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
     let deliveredQuestions = scrubbedQuestions;
     let orderSeedFingerprint = null;
     if (!isAdminRole(req.role) && exam.randomize_questions !== false) {
+      let authoritativeAttemptNumber = 1;
+      try {
+        const { data: attemptRows } = await supabaseAdmin
+          .from('exam_results')
+          .select('id, status, attempt_number, started_at')
+          .eq('student_id', studentId)
+          .eq('exam_id', id)
+          .order('started_at', { ascending: false });
+        const rows = attemptRows || [];
+        const inProgressDraft = rows.find((r) => String(r.status || '').toLowerCase() === 'in_progress');
+        const completedCount = rows.filter((r) => isExamResultCompleted(r.status)).length;
+        authoritativeAttemptNumber = inProgressDraft
+          ? (Number(inProgressDraft.attempt_number) || (completedCount + 1))
+          : (completedCount + 1);
+      } catch (_) {}
+
       const randomized = randomizeQuestionsForCandidate(scrubbedQuestions, {
         examId: id,
         studentId,
-        attemptNumber: Number(req.query?.attemptNumber) || 1,
+        attemptNumber: authoritativeAttemptNumber,
         randomizeQuestions: exam.randomize_questions !== false,
         randomizeOptions: exam.randomize_options !== false,
         shuffleWithinSections: exam.shuffle_within_sections !== false

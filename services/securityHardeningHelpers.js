@@ -91,7 +91,15 @@ export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAns
   const merged = { ...safeDb };
 
   for (const [qid, incomingVal] of Object.entries(safeIncoming)) {
-    if (qid.startsWith('_')) continue; // Never allow client to overwrite internal server metadata keys
+    if (
+      !qid ||
+      qid.startsWith('_') ||
+      qid === '__proto__' ||
+      qid === 'constructor' ||
+      qid === 'prototype'
+    ) {
+      continue; // Never allow client to overwrite internal server metadata keys or prototype chain
+    }
     const existingVal = safeDb[qid];
 
     const isExistingSubj =
@@ -112,15 +120,13 @@ export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAns
         ? incomingVal.text
         : (typeof incomingVal === 'string' ? incomingVal : (existingVal?.text || ''));
 
-      // Authoritative server-side uploaded images ALWAYS win over empty/stale desktop payloads
+      // Authoritative server-side uploaded images ONLY — never accept arbitrary image URLs from draft/submit JSON
       merged[qid] = {
         ...(isExistingSubj ? existingVal : {}),
         ...(isIncomingSubj ? incomingVal : {}),
         type: 'subjective',
         text: incomingText,
-        images: existingImages.length > 0
-          ? existingImages
-          : (Array.isArray(incomingVal?.images) ? incomingVal.images : [])
+        images: existingImages
       };
     } else {
       merged[qid] = incomingVal;

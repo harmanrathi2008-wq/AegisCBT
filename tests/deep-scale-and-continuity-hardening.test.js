@@ -10,6 +10,7 @@ import path from 'node:path';
 import { NatAwareDualBucketLimiter } from '../services/natAwareRateLimit.js';
 import { hashVoucherCode } from '../services/paymentService.js';
 import { evaluateSoarPlaybook } from '../services/soarEngine.js';
+import { mergeExamAnswersPreservingSubjective } from '../services/securityHardeningHelpers.js';
 import {
   enqueueOfflineDraft,
   getQueuedOfflineDraft,
@@ -227,4 +228,44 @@ test('Codebase hygiene, CSP frameAncestors, public CSRF, and brand refactoring i
   const chatSrc = readRel('src/components/HRTAChat/HRTAChat.jsx');
   const cssSrc = readRel('src/index.css');
   assert.equal(/GeminiMidnightCanvas|GeminiStarMark|animate-gemini/i.test(chatSrc + cssSrc), false);
+});
+
+test('Reverse-engineered exam & auth exploits are blocked (subjective injection, submit crash, attemptNumber spoofing, token confusion)', () => {
+  // 1. Subjective answer injection bypass & prototype pollution must be rejected
+  const maliciousPayload = Object.create(null);
+  maliciousPayload.q_subj = {
+    type: 'subjective',
+    text: 'Student typed explanation',
+    images: [{ id: 'fake', secure_url: 'https://evil.example/cheat.png', public_id: 'fake' }]
+  };
+  maliciousPayload._internal_score = 999;
+  Object.defineProperty(maliciousPayload, 'constructor', {
+    value: { prototype: { admin: true } },
+    enumerable: true
+  });
+
+  const mergedNoExisting = mergeExamAnswersPreservingSubjective({}, maliciousPayload);
+  assert.equal(mergedNoExisting.q_subj.text, 'Student typed explanation');
+  assert.deepEqual(mergedNoExisting.q_subj.images, [], 'Untrusted client subjective images[] must be dropped even when DB has none');
+  assert.equal(mergedNoExisting._internal_score, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(mergedNoExisting, 'constructor'), false);
+
+  const serverExisting = {
+    q_subj: {
+      type: 'subjective',
+      text: 'Old text',
+      images: [{ id: 'real-1', secure_url: 'https://res.cloudinary.com/demo/image/upload/page1.jpg' }]
+    }
+  };
+  const mergedWithExisting = mergeExamAnswersPreservingSubjective(serverExisting, maliciousPayload);
+  assert.equal(mergedWithExisting.q_subj.images.length, 1);
+  assert.equal(mergedWithExisting.q_subj.images[0].id, 'real-1');
+
+  // 2. Server.js submit crash fix + locking + accommodations + token purpose separation
+  const srvSrc = readRel('server.js');
+  assert.equal(srvSrc.includes('Math.max(0, totalScore)'), false, 'Undefined totalScore ReferenceError in submit-exam must stay fixed');
+  assert.ok(srvSrc.includes("return await withSubjectiveLock(`draft:${targetDraftId}`, async () => {"), 'submit-exam must acquire per-draft mutex');
+  assert.ok(srvSrc.includes("purpose: 'subjective_upload'"), 'Subjective upload token must enforce dedicated purpose');
+  assert.ok(srvSrc.includes("const nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify'])"));
+  assert.equal(srvSrc.includes('Number(req.query?.attemptNumber)'), false, '/api/exams/:id/questions must compute authoritativeAttemptNumber from DB');
 });
