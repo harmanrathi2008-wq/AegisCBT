@@ -222,4 +222,68 @@ DROP POLICY IF EXISTS "Service Role Full Access - batch_students" ON public.batc
 CREATE POLICY "Service Role Full Access - batch_students"
   ON public.batch_students FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+-- 12. Ensure `public.login_logs` exists with heartbeat & geo columns + service_role RLS
+CREATE TABLE IF NOT EXISTS public.login_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT,
+  user_role TEXT,
+  display_name TEXT,
+  ip_address TEXT,
+  location TEXT,
+  login_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+  last_activity_at TIMESTAMPTZ DEFAULT NOW(),
+  session_duration_seconds INT DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
+);
+
+ALTER TABLE IF EXISTS public.login_logs
+  ADD COLUMN IF NOT EXISTS user_role TEXT,
+  ADD COLUMN IF NOT EXISTS display_name TEXT,
+  ADD COLUMN IF NOT EXISTS ip_address TEXT,
+  ADD COLUMN IF NOT EXISTS location TEXT,
+  ADD COLUMN IF NOT EXISTS login_at TIMESTAMPTZ DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMPTZ DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS session_duration_seconds INT DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+
+CREATE INDEX IF NOT EXISTS idx_login_logs_login_at ON public.login_logs (login_at DESC);
+ALTER TABLE IF EXISTS public.login_logs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.login_logs FROM PUBLIC, anon, authenticated;
+DROP POLICY IF EXISTS "Service Role Full Access - login_logs" ON public.login_logs;
+CREATE POLICY "Service Role Full Access - login_logs"
+  ON public.login_logs FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- 13. Ensure `public.mail_logs` exists with dispatch telemetry columns + service_role RLS
+CREATE TABLE IF NOT EXISTS public.mail_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  recipient TEXT NOT NULL,
+  subject TEXT,
+  status TEXT DEFAULT 'SENT',
+  provider TEXT,
+  error_details TEXT,
+  sent_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
+);
+
+ALTER TABLE IF EXISTS public.mail_logs
+  ADD COLUMN IF NOT EXISTS subject TEXT,
+  ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'SENT',
+  ADD COLUMN IF NOT EXISTS provider TEXT,
+  ADD COLUMN IF NOT EXISTS error_details TEXT,
+  ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+
+CREATE INDEX IF NOT EXISTS idx_mail_logs_sent_at ON public.mail_logs (sent_at DESC);
+ALTER TABLE IF EXISTS public.mail_logs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.mail_logs FROM PUBLIC, anon, authenticated;
+DROP POLICY IF EXISTS "Service Role Full Access - mail_logs" ON public.mail_logs;
+CREATE POLICY "Service Role Full Access - mail_logs"
+  ON public.mail_logs FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- 14. Reconcile `public.intrusion_alerts` resolution columns used by /api/admin/intrusion-alerts/resolve
+ALTER TABLE IF EXISTS public.intrusion_alerts
+  ADD COLUMN IF NOT EXISTS is_resolved BOOLEAN DEFAULT false,
+  ADD COLUMN IF NOT EXISTS resolved_by TEXT,
+  ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
+
 COMMIT;

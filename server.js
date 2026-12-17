@@ -3910,7 +3910,7 @@ async function resolveGeoLocationAndUpdate(logId, ip) {
       cleanIp.toLowerCase().startsWith('fe80:');
 
     if (isPrivateOrLocal) {
-      await supabase
+      await supabaseAdmin
         .from('login_logs')
         .update({ location: 'Local / Private Network' })
         .eq('id', logId);
@@ -3922,13 +3922,13 @@ async function resolveGeoLocationAndUpdate(logId, ip) {
       ? [geo.city, geo.country].filter(Boolean).join(', ')
       : 'Unknown Location';
 
-    await supabase
+    await supabaseAdmin
       .from('login_logs')
       .update({ location: locStr })
       .eq('id', logId);
   } catch (err) {
     console.error('Failed to resolve geo-IP:', err.message);
-    await supabase
+    await supabaseAdmin
       .from('login_logs')
       .update({ location: 'Unknown Location' })
       .eq('id', logId);

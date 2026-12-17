@@ -512,11 +512,16 @@ test('Migration 48 reconciles critical schema parity, ON CONFLICT unique constra
     'uq_proctor_locks_student_exam',
     'CREATE TABLE IF NOT EXISTS public.audit_logs',
     'CREATE TABLE IF NOT EXISTS public.batch_students',
+    'CREATE TABLE IF NOT EXISTS public.login_logs',
+    'CREATE TABLE IF NOT EXISTS public.mail_logs',
+    'ADD COLUMN IF NOT EXISTS is_resolved BOOLEAN DEFAULT false',
     'ADD COLUMN IF NOT EXISTS proctoring_strictness TEXT',
     'DROP VIEW IF EXISTS public.published_exams'
   ]) {
     assert.ok(m48.includes(requiredToken), `Migration 48 must include ${requiredToken}`);
   }
+
+  assert.equal(/\bsupabase\s*\.\s*from\(\s*['"`]login_logs['"`]\s*\)/.test(srvSrc), false, 'resolveGeoLocationAndUpdate must use supabaseAdmin instead of anon supabase client');
 });
 
 
