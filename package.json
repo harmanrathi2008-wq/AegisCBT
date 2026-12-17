@@ -41,7 +41,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.3.4",
-    "@capacitor/cli": "^8.3.4",
+    "@capacitor/cli": "^9.2.0",
     "@capacitor/core": "^8.3.4",
     "@libsql/client": "^0.17.4",
     "@supabase/supabase-js": "^2.38.0",
