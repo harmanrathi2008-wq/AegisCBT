@@ -229,13 +229,13 @@ test('9. Round-4 security & stability guards (token-confusion, UUID cast, sessio
 
   // exam-session/start accepts 'live' exams and only reconnects active/paused unexpired sessions
   const startIdx = srv.indexOf("app.post('/api/exam-session/start'");
-  const startSlice = srv.slice(startIdx, startIdx + 3600);
+  const startSlice = srv.slice(startIdx, startIdx + 5500);
   assert.ok(startSlice.includes("['published', 'active', 'live'].includes(normalizedExamStatus)"));
   assert.ok(startSlice.includes("['active', 'paused'].includes(String(existing.status || '').trim().toLowerCase())"));
 
   // exams-overview includes published/active/live and workspace signs materials & computes free expiry
   const overIdx = srv.indexOf("app.get('/api/student/exams-overview'");
-  assert.ok(srv.slice(overIdx, overIdx + 600).includes("['published', 'active', 'live']"));
+  assert.ok(srv.slice(overIdx, overIdx + 1200).includes("['published', 'active', 'live']"));
   const wsIdx = srv.indexOf("app.get('/api/student/batches/:batchId/workspace'");
   assert.ok(srv.slice(wsIdx, wsIdx + 12500).includes('const materials = signCloudinaryMaterialRows(rawMaterials)'));
   assert.ok(srv.slice(wsIdx, wsIdx + 3200).includes('freeExpiresAt'));

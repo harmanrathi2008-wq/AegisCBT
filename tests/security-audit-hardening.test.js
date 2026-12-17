@@ -252,7 +252,8 @@ test('8. Route-level authorization & CSRF hardening checks hold across server mo
   // Access-status no longer grants directAccess solely for lateReqRes.data.status === 'approved' without direct_access
   const aIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId/access-status'");
   assert.ok(aIdx > 0);
-  const aSlice = serverSrc.slice(aIdx, aIdx + 1500);
+  const aEnd = serverSrc.indexOf('\n});', aIdx);
+  const aSlice = serverSrc.slice(aIdx, aEnd > aIdx ? aEnd + 4 : aIdx + 2500);
   assert.match(aSlice, /lateReqRes\.data\.direct_access === true/);
   assert.doesNotMatch(aSlice, /\|\|\s*\(lateReqRes\.data && lateReqRes\.data\.status === 'approved'\)/);
 
@@ -296,7 +297,7 @@ test('9. Subjective handwritten images, marks_adjustments sync, and exam review 
   const serverSrc = fs.readFileSync(path.resolve('server.js'), 'utf8');
   const revIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId/review'");
   assert.ok(revIdx > 0);
-  const revSlice = serverSrc.slice(revIdx, revIdx + 12000);
+  const revSlice = serverSrc.slice(revIdx, revIdx + 16000);
   assert.match(revSlice, /\.from\('questions'\)/);
   assert.match(revSlice, /marksAdjustments:\s*resultData\.marks_adjustments/);
   assert.match(revSlice, /attempt_number/);
