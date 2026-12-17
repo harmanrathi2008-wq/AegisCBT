@@ -4,6 +4,7 @@
  */
 
 import crypto from 'crypto';
+import path from 'path';
 
 const ADMIN_ROLES = new Set(['admin', 'super_admin', 'superadmin', 'master']);
 
@@ -632,26 +633,64 @@ export function createBoundedConcurrencyLimiter({ maxConcurrent = 8, maxQueue = 
   };
 }
 
+export const DEFAULT_MAX_OBJECT_DEPTH = 24;
+
+function createPayloadGuardError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
 /**
- * Strips prototype-pollution and NoSQL operator keys (`__proto__`, `constructor`, `prototype`,
- * and `$`-prefixed keys) while preserving legitimate object keys containing dots (e.g. emails or filenames).
+ * Strips prototype-pollution, null-byte, and NoSQL operator keys (`__proto__`, `constructor`,
+ * `prototype`, and `$`-prefixed keys) while enforcing a recursion depth and cycle bound and
+ * preserving legitimate object keys containing dots (e.g. emails or filenames).
  */
-export function sanitizeObjectKeys(target) {
+export function sanitizeObjectKeys(
+  target,
+  { maxDepth = DEFAULT_MAX_OBJECT_DEPTH, _depth = 0, _ancestors = null } = {}
+) {
+  if (_depth > maxDepth) {
+    throw createPayloadGuardError(
+      `Payload nesting depth exceeded safe limit (${maxDepth}).`,
+      'PAYLOAD_DEPTH_EXCEEDED'
+    );
+  }
   if (!target || typeof target !== 'object' || Buffer.isBuffer(target)) return target;
-  if (Array.isArray(target)) {
-    return target.map(sanitizeObjectKeys);
+
+  const ancestors = _ancestors || new Set();
+  if (ancestors.has(target)) {
+    throw createPayloadGuardError('Circular object reference is not allowed.', 'CIRCULAR_PAYLOAD');
   }
-  const clean = {};
-  for (const [key, value] of Object.entries(target)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-      continue;
+  ancestors.add(target);
+
+  try {
+    if (Array.isArray(target)) {
+      return target.map((item) =>
+        sanitizeObjectKeys(item, { maxDepth, _depth: _depth + 1, _ancestors: ancestors })
+      );
     }
-    if (key.startsWith('$')) {
-      continue;
+    const clean = {};
+    for (const [key, value] of Object.entries(target)) {
+      if (
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype' ||
+        key.startsWith('$') ||
+        key.includes('\0')
+      ) {
+        continue;
+      }
+      clean[key] = sanitizeObjectKeys(value, {
+        maxDepth,
+        _depth: _depth + 1,
+        _ancestors: ancestors
+      });
     }
-    clean[key] = sanitizeObjectKeys(value);
+    return clean;
+  } finally {
+    ancestors.delete(target);
   }
-  return clean;
 }
 
 /**
@@ -1094,4 +1133,123 @@ export function sanitizeExamSessionForCandidate(session) {
   if (!session || typeof session !== 'object') return session;
   const { reconnect_token: _hiddenReconnect, ...safeSession } = session;
   return safeSession;
+}
+
+function decodeBoundedUrl(str) {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    // Fallback decodes dot/slash/percent sequences even if an unrelated malformed %ZZ token is appended
+    return str.replace(/%(?:2[ef]|5c|25)/gi, (hex) => {
+      try {
+        return decodeURIComponent(hex);
+      } catch {
+        return hex;
+      }
+    });
+  }
+}
+
+/**
+ * Canonicalizes request URLs across pre-parser security gates to neutralize double-slashes,
+ * backslash tricks, percent-encoded dot-segments, and null-byte path evasion.
+ */
+export function normalizeCanonicalUrlPath(rawUrl) {
+  let cleaned = String(rawUrl || '/')
+    .split('#')[0]
+    .split('?')[0]
+    .replace(/\0/g, '')
+    .replace(/\\/g, '/');
+
+  for (let pass = 0; pass < 2 && /%[0-9a-f]{2}/i.test(cleaned); pass++) {
+    const decoded = decodeBoundedUrl(cleaned);
+    if (decoded === cleaned) break;
+    cleaned = decoded;
+  }
+
+  cleaned = cleaned.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  if (!cleaned.startsWith('/')) {
+    cleaned = `/${cleaned}`;
+  }
+  return path.posix.normalize(cleaned).replace(/\/{2,}/g, '/').toLowerCase();
+}
+
+export const CANARY_TRAP_PATHS = [
+  '/.env',
+  '/.env.local',
+  '/.env.production',
+  '/.git',
+  '/.git/config',
+  '/.git/HEAD',
+  '/secret-admin',
+  '/backup.zip',
+  '/backup.sql',
+  '/database.sql',
+  '/db_dump.sql',
+  '/admin-login.php',
+  '/wp-login.php',
+  '/wp-login',
+  '/wp-admin',
+  '/wp-config',
+  '/phpmyadmin',
+  '/config.json',
+  '/server-status',
+  '/api/v1/admin/dump',
+  '/actuator',
+  '/actuator/env',
+  '/swagger-ui.html',
+  '/console'
+];
+
+export const PROBING_PATHS = [
+  '/.env',
+  '/.git',
+  '/.aws',
+  '/config',
+  '/phpmyadmin',
+  '/wp-admin',
+  '/wp-login',
+  '/wp-config',
+  '/xmlrpc.php',
+  '/actuator',
+  '/swagger',
+  '/v2/',
+  '/api/test',
+  '/random',
+  '/shell',
+  '/eval',
+  '/console',
+  '/server-status',
+  '/database',
+  '/db',
+  '/index.php',
+  '/setup.php',
+  '/.htaccess'
+];
+
+/**
+ * Shared canonical security path matcher used across canary, probing, and stealth shields.
+ */
+export function matchSecurityPathPrefix(rawUrl, targets) {
+  const canonical = normalizeCanonicalUrlPath(rawUrl);
+  for (const rawTarget of targets) {
+    const target = String(rawTarget).toLowerCase();
+    if (target.endsWith('/')) {
+      if (canonical.startsWith(target)) return rawTarget;
+    } else if (canonical === target || canonical.startsWith(`${target}/`)) {
+      return rawTarget;
+    }
+  }
+  return null;
+}
+
+export function matchCanaryTrapPath(rawUrl) {
+  const canonical = normalizeCanonicalUrlPath(rawUrl);
+  if (canonical.startsWith('/.env.')) return '/.env';
+  return matchSecurityPathPrefix(canonical, CANARY_TRAP_PATHS);
+}
+
+export function isProbingAttemptPath(rawUrl) {
+  const canonical = normalizeCanonicalUrlPath(rawUrl);
+  return canonical.startsWith('/.env.') || matchSecurityPathPrefix(canonical, PROBING_PATHS) !== null;
 }

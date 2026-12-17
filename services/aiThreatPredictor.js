@@ -11,24 +11,27 @@
 
 import { BoundedTtlCache, distributedIncrWithWindow, isRedisConfigured } from './distributedStore.js';
 import { pushSecurityEvent } from './securityEventQueue.js';
+import {
+  isHighSensitivityTarget,
+  computePayloadObfuscationHeuristic,
+  validateClassifierVerdict,
+  scoreCrossSignalCorrelation,
+  shouldTriggerSecondPass,
+  reconcileMultiPassVerdicts
+} from './aiThreatConsensus.js';
+
+export {
+  isHighSensitivityTarget,
+  computePayloadObfuscationHeuristic,
+  validateClassifierVerdict,
+  scoreCrossSignalCorrelation,
+  shouldTriggerSecondPass,
+  reconcileMultiPassVerdicts
+};
 
 const MAX_DEEP_QUEUE = 100;
 const MAX_ROUTES_PER_IP = 100;
 const MAX_ACCOUNTS_PER_IP = 50;
-const ALLOWED_ATTACK_TYPES = new Set([
-  'SQL_INJECTION',
-  'XSS',
-  'COMMAND_INJECTION',
-  'PATH_TRAVERSAL',
-  'SSRF',
-  'TEMPLATE_INJECTION',
-  'PROTOTYPE_POLLUTION',
-  'CREDENTIAL_STUFFING',
-  'BOT_ABUSE',
-  'ZERO_DAY_EXPLOIT',
-  'BENIGN',
-  'UNKNOWN'
-]);
 
 const deepInspectQueue = [];
 let deepWorkerRunning = false;
@@ -51,6 +54,8 @@ const aiPredictorTelemetry = {
   queueMaxObservedAgeMs: 0,
   queueFailures: 0,
   schemaValidationRejects: 0,
+  multiPassEscalations: 0,
+  multiPassDisagreements: 0,
   velocityCheckCalls: 0,
   velocityCheckFailures: 0,
   velocityCheckTotalLatencyMs: 0,
@@ -62,10 +67,16 @@ const aiPredictorTelemetry = {
 
 let adaptiveRuleRegistrar = null;
 let aiClassifierFn = null;
+let aiSecondPassVerifierFn = null;
 
-export function registerAiPredictorHooks({ onAdaptiveSignature = null, classifyPayloadFn = null } = {}) {
+export function registerAiPredictorHooks({
+  onAdaptiveSignature = null,
+  classifyPayloadFn = null,
+  verifySecondPassFn = null
+} = {}) {
   adaptiveRuleRegistrar = typeof onAdaptiveSignature === 'function' ? onAdaptiveSignature : null;
   aiClassifierFn = typeof classifyPayloadFn === 'function' ? classifyPayloadFn : null;
+  aiSecondPassVerifierFn = typeof verifySecondPassFn === 'function' ? verifySecondPassFn : null;
 }
 
 function recordPrediction(entry) {
@@ -109,79 +120,7 @@ export function recordAuthOutcome({ ip, account = '', success = false } = {}) {
   }
 }
 
-function computeShannonEntropy(str) {
-  if (!str || str.length === 0) return 0;
-  const freq = new Map();
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    freq.set(ch, (freq.get(ch) || 0) + 1);
-  }
-  let entropy = 0;
-  const len = str.length;
-  for (const count of freq.values()) {
-    const p = count / len;
-    entropy -= p * Math.log2(p);
-  }
-  return entropy;
-}
-
-/**
- * Heuristic payload obfuscation scorer (combines special-char density, encoding escapes,
- * template/eval markers, and Shannon entropy).
- */
-export function computePayloadObfuscationHeuristic(payloadStr) {
-  if (!payloadStr || typeof payloadStr !== 'string' || payloadStr.length < 20) return 0;
-  const sample = payloadStr.slice(0, 4096);
-  let specialCount = 0;
-  let encodedHits = 0;
-
-  // Exclude normal JSON structural punctuation ({}[]"[:,]) so exam answers and API JSON never false-positive
-  for (let i = 0; i < sample.length; i++) {
-    const ch = sample[i];
-    if ("<>'`;$\\|%".includes(ch)) specialCount += 1;
-  }
-
-  const pctMatches = sample.match(/%[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}/g);
-  if (pctMatches) encodedHits = pctMatches.length;
-
-  const specialRatio = specialCount / sample.length;
-  const entropy = computeShannonEntropy(sample);
-  let score = 0;
-  if (specialRatio > 0.25 && sample.length > 60) score += 25;
-  if (encodedHits >= 8) score += 20;
-  if (entropy > 5.4 && sample.length > 120) score += 15;
-  if (/(\$\{.*\}|\{\{.*\}\}|__import__|eval\(|Function\(|fromCharCode)/i.test(sample)) score += 30;
-  return Math.min(75, score);
-}
-
 export const computePayloadObfuscationScore = computePayloadObfuscationHeuristic;
-
-/**
- * Validates the JSON object returned by the AI classifier against strict schema bounds.
- */
-export function validateClassifierVerdict(rawVerdict) {
-  if (!rawVerdict || typeof rawVerdict !== 'object' || Array.isArray(rawVerdict)) {
-    return null;
-  }
-  if (typeof rawVerdict.isAttack !== 'boolean') return null;
-
-  const confidence = Number(rawVerdict.confidence);
-  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) return null;
-
-  const normalizedType = String(rawVerdict.attackType || 'UNKNOWN').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
-  const attackType = ALLOWED_ATTACK_TYPES.has(normalizedType) ? normalizedType : 'UNKNOWN';
-  const reasoning = typeof rawVerdict.reasoning === 'string' ? rawVerdict.reasoning.slice(0, 240) : 'AI classifier verdict';
-  const rawSuggestedRegex = typeof rawVerdict.suggestedRegex === 'string' ? rawVerdict.suggestedRegex.trim().slice(0, 120) : '';
-  const suggestedRegex = (!rawVerdict.isAttack || attackType === 'BENIGN') ? '' : rawSuggestedRegex;
-
-  return {
-    isAttack: rawVerdict.isAttack,
-    confidence,
-    attackType,
-    reasoning,
-    suggestedRegex
-  };
-}
 
 /**
  * Tier 5A: Behavioral risk scoring (bounded memory + measured Redis velocity checks).
@@ -276,11 +215,19 @@ export async function evaluateBehavioralRisk({
     }
   }
 
-  // 5. Payload obfuscation heuristic
-  const obfuscationScore = computePayloadObfuscationHeuristic(rawBodyString);
-  if (obfuscationScore > 0) {
-    score += obfuscationScore;
-    reasons.push(`PAYLOAD_OBFUSCATION_HEURISTIC(${obfuscationScore})`);
+  // 5-6. Payload obfuscation & cross-signal campaign/reachability correlation
+  const routeCount = cleanIp !== 'unknown' ? (ipRouteHistory.get(cleanIp)?.size || 0) : 0;
+  const failedCount = cleanIp !== 'unknown' ? (ipAuthFailures.get(cleanIp)?.failedCount || 0) : 0;
+  const crossSignal = scoreCrossSignalCorrelation({
+    cleanPath,
+    rawBodyString,
+    routeCount,
+    failedCount,
+    skipCorrelation: skipRemoteVelocity || cleanIp === 'unknown'
+  });
+  if (crossSignal.totalDelta > 0) {
+    score += crossSignal.totalDelta;
+    reasons.push(...crossSignal.reasons);
   }
 
   score = Math.max(0, Math.min(100, score));
@@ -351,19 +298,38 @@ async function processDeepInspectionQueue() {
     const rawVerdict = await aiClassifierFn(item);
     if (!rawVerdict) return;
 
-    const verdict = validateClassifierVerdict(rawVerdict);
-    if (!verdict) {
+    const pass1Verdict = validateClassifierVerdict(rawVerdict);
+    if (!pass1Verdict) {
       aiPredictorTelemetry.schemaValidationRejects += 1;
       return;
     }
 
-    if (verdict.isAttack && verdict.confidence >= 0.85) {
+    let pass2Verdict = null;
+    if (typeof aiSecondPassVerifierFn === 'function' && shouldTriggerSecondPass(pass1Verdict, item)) {
+      aiPredictorTelemetry.multiPassEscalations += 1;
+      const rawSecond = await aiSecondPassVerifierFn(item).catch(() => null);
+      if (rawSecond) {
+        pass2Verdict = validateClassifierVerdict(rawSecond);
+        if (!pass2Verdict) {
+          aiPredictorTelemetry.schemaValidationRejects += 1;
+        }
+      }
+    }
+
+    const reconciled = reconcileMultiPassVerdicts(pass1Verdict, pass2Verdict, item);
+    if (reconciled?.disagreed) {
+      aiPredictorTelemetry.multiPassDisagreements += 1;
+    }
+
+    const verdict = reconciled?.verdict || pass1Verdict;
+    if (reconciled?.confirmedAttack) {
       aiPredictorTelemetry.zeroDaysConfirmed += 1;
       recordPrediction({
         ip: item.ip,
         path: item.path,
         score: Math.round(verdict.confidence * 100),
         level: 'zero_day_confirmed',
+        verificationMode: reconciled.verificationMode,
         reasons: [verdict.attackType, verdict.reasoning]
       });
 
@@ -385,12 +351,13 @@ async function processDeepInspectionQueue() {
         severity: 'critical',
         alert_type: 'AI_ZERO_DAY_DETECTED',
         threat_score: 94,
-        description: `AI Predict Layer confirmed ${verdict.attackType} (${Math.round(verdict.confidence * 100)}% confidence) on ${item.path}`,
+        description: `AI Predict Layer confirmed ${verdict.attackType} (${Math.round(verdict.confidence * 100)}% via ${reconciled.verificationMode}) on ${item.path}`,
         ip_address: item.ip,
         metadata: {
           path: item.path,
           attackType: verdict.attackType,
           confidence: verdict.confidence,
+          verificationMode: reconciled.verificationMode,
           reasoning: verdict.reasoning
         }
       });

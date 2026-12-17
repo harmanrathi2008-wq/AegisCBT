@@ -37,3 +37,11 @@ jobs:
 
       - name: Verify DB migration order (dry-run)
         run: npm run setup:db -- --dry-run
+
+      - name: Verify all backend & security module syntax
+        run: |
+          node --check server.js
+          for f in middleware/*.js services/*.js backend/app/routes/*.js; do node --check "$f"; done
+
+      - name: Production dependency vulnerability audit
+        run: npm audit --omit=dev --audit-level=critical

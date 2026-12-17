@@ -10,34 +10,9 @@
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { banIpAddress, extractRealClientIp } from './blockManager.js';
 import { buildForbiddenHtmlPage } from './errorTemplates.js';
+import { normalizeCanonicalUrlPath, matchCanaryTrapPath } from '../services/securityUtils.js';
 
-// Decoy Honeypot Routes — trigger instant ban
-const CANARY_TRAP_PATHS = [
-  '/.env',
-  '/.env.local',
-  '/.env.production',
-  '/.git',
-  '/.git/config',
-  '/.git/HEAD',
-  '/secret-admin',
-  '/backup.zip',
-  '/backup.sql',
-  '/database.sql',
-  '/db_dump.sql',
-  '/admin-login.php',
-  '/wp-login.php',
-  '/wp-login',
-  '/wp-admin',
-  '/wp-config',
-  '/phpmyadmin',
-  '/config.json',
-  '/server-status',
-  '/api/v1/admin/dump',
-  '/actuator',
-  '/actuator/env',
-  '/swagger-ui.html',
-  '/console'
-];
+// Decoy Honeypot Routes live in services/securityUtils.js (`CANARY_TRAP_PATHS`)
 
 // AI Labyrinth — fake content maze for unwanted AI scrapers/crawlers.
 // These URLs are hidden (not linked publicly). Only bots blindly following
@@ -106,11 +81,11 @@ export function hrtaCanaryTrapMiddleware(req, res, next) {
     return next();
   }
 
-  const reqPath = (req.originalUrl || req.url || '').toLowerCase().split('?')[0];
+  const reqPath = normalizeCanonicalUrlPath(req.originalUrl || req.url || req.path || '/');
   const ua = req.headers['user-agent'] || '';
 
   // ── 1. Canary Trap: Instant ban for scanner honeypot routes ──────────────────
-  const matchedCanary = CANARY_TRAP_PATHS.find(path => reqPath === path || reqPath.startsWith(path + '/'));
+  const matchedCanary = matchCanaryTrapPath(reqPath);
 
   if (matchedCanary) {
     const clientIp = req.realIp || extractRealClientIp(req) || 'unknown';

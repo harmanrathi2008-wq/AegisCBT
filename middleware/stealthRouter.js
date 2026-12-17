@@ -5,13 +5,9 @@
  */
 
 import { buildForbiddenHtmlPage } from './errorTemplates.js';
+import { normalizeCanonicalUrlPath, matchSecurityPathPrefix, PROBING_PATHS } from '../services/securityUtils.js';
 
-const PROBING_PATHS = [
-  '/.env', '/.git', '/.aws', '/config', '/phpmyadmin',
-  '/wp-admin', '/wp-login', '/wp-config', '/xmlrpc.php', '/actuator',
-  '/swagger', '/v2/', '/shell', '/eval', '/console', '/server-status',
-  '/database', '/db', '/index.php', '/setup.php', '/.htaccess'
-];
+// Probing paths imported from single-source services/securityUtils.js (`PROBING_PATHS`)
 
 export function stealthRouterMiddleware(req, res, next) {
   // Allow preflight OPTIONS requests to pass to CORS handler
@@ -19,7 +15,7 @@ export function stealthRouterMiddleware(req, res, next) {
     return next();
   }
 
-  const path = req.path.toLowerCase();
+  const path = normalizeCanonicalUrlPath(req.path || req.originalUrl || '/');
   const acceptHeader = (req.headers['accept'] || '').toLowerCase();
   const fetchMode = req.headers['sec-fetch-mode'];
   const fetchDest = req.headers['sec-fetch-dest'];
@@ -31,7 +27,7 @@ export function stealthRouterMiddleware(req, res, next) {
   );
 
   // 1. Probing paths -> Render 404 HTML Security Gate
-  const isProbingPath = PROBING_PATHS.some(probPath => path === probPath || path.startsWith(probPath + '/'));
+  const isProbingPath = path.startsWith('/.env.') || matchSecurityPathPrefix(path, PROBING_PATHS) !== null;
   if (isProbingPath) {
     console.warn(`[Stealth Router] Probing attempt blocked from IP ${req.realIp || req.ip}: ${req.method} ${req.originalUrl}`);
     return res.status(404).type('html').send(buildForbiddenHtmlPage(req, 'Access Restricted by Edge Security Policy'));

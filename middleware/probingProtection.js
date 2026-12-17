@@ -6,47 +6,19 @@
 
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { extractRealClientIp } from './blockManager.js';
+import { normalizeCanonicalUrlPath, isProbingAttemptPath } from '../services/securityUtils.js';
 
-const PROBING_PATHS = [
-  '/.env',
-  '/.git',
-  '/.aws',
-  '/config',
-  '/phpmyadmin',
-  '/wp-admin',
-  '/wp-login',
-  '/wp-config',
-  '/xmlrpc.php',
-  '/actuator',
-  '/swagger',
-  '/v2/',
-  '/api/test',
-  '/random',
-  '/shell',
-  '/eval',
-  '/console',
-  '/server-status',
-  '/database',
-  '/db',
-  '/index.php',
-  '/setup.php',
-  '/.htaccess'
-];
+// Reconnaissance probing routes live in services/securityUtils.js (`PROBING_PATHS`)
 
 export function probingProtectionMiddleware(req, res, next) {
   if (req.method === 'OPTIONS') {
     return next();
   }
 
-  const path = (req.path || '').toLowerCase();
+  const path = normalizeCanonicalUrlPath(req.path || req.originalUrl || '/');
 
   // Check exact matches, prefixes, or dotted .env variants (/.env.local, /.env.production, etc.)
-  const isProbingAttempt = path.startsWith('/.env.') || PROBING_PATHS.some(probingPath => {
-    if (probingPath.endsWith('/')) {
-      return path.startsWith(probingPath);
-    }
-    return path === probingPath || path.startsWith(probingPath + '/');
-  });
+  const isProbingAttempt = isProbingAttemptPath(path);
 
   if (isProbingAttempt) {
     const clientIp = req.realIp || extractRealClientIp(req) || 'unknown';
