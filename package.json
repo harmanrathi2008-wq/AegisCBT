@@ -59,7 +59,7 @@
     "express-validator": "^7.3.2",
     "geoip-lite": "^2.0.3",
     "groq-sdk": "^0.34.0",
-    "helmet": "^8.2.0",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "katex": "^0.18.4",
     "livekit-client": "^2.22.3",
