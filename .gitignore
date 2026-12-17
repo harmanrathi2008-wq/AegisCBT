@@ -35,8 +35,7 @@ yarn-error.log*
 # Testing
 coverage/
 
-# Local scratch scripts, platform folders, and debug files
-.aistudio/
+# Local scratch files and debug outputs
 .playwright-cli/
 scratch/
 *.pdf

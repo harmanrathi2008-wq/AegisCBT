@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
  * AegisCBT — Proctoring Evidence Retention Purge CLI
- * ==================================================
  * Deletes raw proctoring_events older than PROCTORING_EVIDENCE_RETENTION_DAYS (default: 30)
  * so schools and coaching institutes meet student-data minimization obligations (DPDP/GDPR/FERPA).
  *

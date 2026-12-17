@@ -120,10 +120,10 @@ img, video, svg {
     transition: none;
   }
   .aegis-wave-stroke,
-  .animate-gemini-drift-primary,
-  .animate-gemini-drift-secondary,
-  .animate-gemini-drift-tertiary,
-  .animate-gemini-pulse-glow {
+  .animate-prism-drift-primary,
+  .animate-prism-drift-secondary,
+  .animate-prism-drift-tertiary,
+  .animate-prism-pulse-glow {
     animation: none !important;
   }
 }
@@ -591,11 +591,8 @@ img, video, svg {
   }
 }
 
-/* ==========================================================================
-   HRTA AI CHAT - GEMINI MIDNIGHT DYNAMIC GRADIENT AESTHETIC ENGINE
-   High-performance GPU-accelerated moving radial navy/indigo nebulas on pitch-black
-   ========================================================================== */
-@keyframes gemini-aurora-drift {
+/* HRTA AI Chat - Prism Midnight Background Motion */
+@keyframes prism-aurora-drift {
   0% {
     transform: translate3d(-50%, 0, 0) scale(1) rotate(0deg);
     opacity: 0.85;
@@ -614,7 +611,7 @@ img, video, svg {
   }
 }
 
-@keyframes gemini-orb-drift-secondary {
+@keyframes prism-orb-drift-secondary {
   0% {
     transform: translate3d(0, 0, 0) scale(1);
     opacity: 0.55;
@@ -629,7 +626,7 @@ img, video, svg {
   }
 }
 
-@keyframes gemini-orb-drift-tertiary {
+@keyframes prism-orb-drift-tertiary {
   0% {
     transform: translate3d(0, 0, 0) scale(1);
     opacity: 0.45;
@@ -644,7 +641,7 @@ img, video, svg {
   }
 }
 
-@keyframes gemini-pulse-glow {
+@keyframes prism-pulse-glow {
   0%, 100% {
     opacity: 0.55;
     transform: translate3d(-50%, 0, 0) scale(1);
@@ -655,23 +652,23 @@ img, video, svg {
   }
 }
 
-.animate-gemini-drift-primary {
-  animation: gemini-aurora-drift 20s ease-in-out infinite;
+.animate-prism-drift-primary {
+  animation: prism-aurora-drift 20s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
-.animate-gemini-drift-secondary {
-  animation: gemini-orb-drift-secondary 26s ease-in-out infinite;
+.animate-prism-drift-secondary {
+  animation: prism-orb-drift-secondary 26s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
-.animate-gemini-drift-tertiary {
-  animation: gemini-orb-drift-tertiary 22s ease-in-out infinite;
+.animate-prism-drift-tertiary {
+  animation: prism-orb-drift-tertiary 22s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
-.animate-gemini-pulse-glow {
-  animation: gemini-pulse-glow 14s ease-in-out infinite;
+.animate-prism-pulse-glow {
+  animation: prism-pulse-glow 14s ease-in-out infinite;
   will-change: transform, opacity;
 }
 

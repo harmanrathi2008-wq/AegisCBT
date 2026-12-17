@@ -303,7 +303,7 @@ export default function StudentBatchView() {
           <button
             onClick={() => navigate(`/student/batch/${batchId}/ai`)}
             className="px-3.5 py-2 bg-gradient-to-r from-blue-500/15 via-emerald-500/15 to-transparent hover:from-blue-500/25 hover:via-emerald-500/25 text-white border border-white/15 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-[0_0_15px_rgba(59,130,246,0.15)] group"
-            title="Launch Dedicated Gemini AI Doubt Solver"
+            title="Launch AI Doubt Solver"
           >
             <Sparkles className="w-3.5 h-3.5 text-blue-400 group-hover:rotate-12 transition-transform" />
             <span className="hidden md:inline font-sans font-semibold">AI Doubt Solver</span>

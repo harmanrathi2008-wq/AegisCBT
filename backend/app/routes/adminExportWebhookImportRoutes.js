@@ -29,7 +29,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
 
   const router = express.Router();
 
-  // ============ INSTITUTIONAL DATA EXPORT & BACKUP SNAPSHOT ROUTES ============
+  // INSTITUTIONAL DATA EXPORT & BACKUP SNAPSHOT ROUTES
   router.get('/admin/export/snapshot', verifyAdminJWT, requireSuperAdmin, heavyRequestLimiter, async (req, res) => {
     if (!isSupabaseConfigured) {
       return res.status(503).json({ error: 'Database is not configured.' });
@@ -127,7 +127,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     }
   });
 
-  // ============ WHITE-LABEL INSTITUTIONAL BRANDING (PUBLIC, SANITIZED) ============
+  // WHITE-LABEL INSTITUTIONAL BRANDING (PUBLIC, SANITIZED)
   router.get('/public/branding', (_req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300');
     return res.status(200).json({
@@ -136,7 +136,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     });
   });
 
-  // ============ SSRF-PROTECTED PERSISTENT OUTBOUND WEBHOOKS ============
+  // SSRF-PROTECTED PERSISTENT OUTBOUND WEBHOOKS
   router.get('/admin/webhooks', verifyAdminJWT, (_req, res) => {
     return res.status(200).json({
       success: true,
@@ -228,7 +228,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     }
   });
 
-  // ============ SECURE BULK CSV IMPORTER ============
+  // SECURE BULK CSV IMPORTER
   router.post('/admin/import/preview', verifyAdminJWT, (req, res) => {
     try {
       const type = String(req.body?.type || '').trim().toLowerCase();

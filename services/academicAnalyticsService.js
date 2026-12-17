@@ -1,6 +1,5 @@
 /**
  * Pure Academic Analytics & Real-Math Engine (Zero-Fake Guarantees)
- * ============================================================================
  * Shared server/test domain logic for:
  *   - True objective accuracy: correct / (correct + wrong) * 100 (null if 0 attempted)
  *   - Competition ranking (1, 1, 3) with tie-breakers (percentage, raw score, duration, timestamp)

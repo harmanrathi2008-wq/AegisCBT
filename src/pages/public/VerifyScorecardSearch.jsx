@@ -156,9 +156,8 @@ const VerifyScorecardSearch = () => {
     setVerificationResult(null);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/public/verify-scorecard`, {
+      const response = await apiClient('/api/public/verify-scorecard', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
 

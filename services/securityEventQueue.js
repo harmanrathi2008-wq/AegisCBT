@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — Asynchronous Threat Event Batch Queue
- * ====================================================
  * Collects security threat events and flushes them to the Dedicated Security Database
  * asynchronously in background batches without blocking active web/API traffic.
  */

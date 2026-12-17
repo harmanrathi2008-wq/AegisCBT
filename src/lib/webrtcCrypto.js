@@ -1,6 +1,5 @@
 /**
  * HRTA WebRTC End-to-End Encryption Utility
- * ==========================================
  * Uses ECDH P-256 for key exchange + AES-256-GCM for payload encryption.
  * The relay server (and any network observer) only ever sees:
  *   - Public keys (safe by design in ECDH)

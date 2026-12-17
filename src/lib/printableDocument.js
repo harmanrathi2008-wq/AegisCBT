@@ -1,6 +1,5 @@
 /**
  * AegisCBT — XSS-Safe QR-Verified Printable Admit Card, Scorecard & Fee Receipt Generator
- * =======================================================================================
  * Prints clean A4 institutional Admit Cards, Verified Scorecards, and Payment Fee Receipts
  * using an isolated hidden iframe (`contentWindow.print()`), never `window.open()`.
  * All dynamic strings are strictly HTML-escaped before interpolation.

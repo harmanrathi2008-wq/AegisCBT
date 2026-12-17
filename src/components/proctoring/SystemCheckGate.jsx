@@ -131,17 +131,17 @@ export default function SystemCheckGate({
     };
   }, [isProctoringActive]);
 
-  // =========================================================================
+  // =
   // AUTOMATED DIAGNOSTIC PIPELINE WITH REAL NETWORK LATENCY PROBES
-  // =========================================================================
+  // =
   useEffect(() => {
     if (!isProctoringActive) return;
     let isCancelled = false;
 
     const runAutomatedDiagnostics = async () => {
-      // ---------------------------------------------------------------------
+      // -
       // STAGE 1: REAL INTERNET CONNECTIVITY CHECK
-      // ---------------------------------------------------------------------
+      // -
       setDiagnosticStage(1);
       setScanProgress(15);
       setScanLabel('Deep Network Testing: Measuring Roundtrip Latency & Packet Jitter...');
@@ -211,9 +211,9 @@ export default function SystemCheckGate({
         setScanLabel('Network Verified ✓ | Initializing Camera Optical Feed...');
       }
 
-      // ---------------------------------------------------------------------
+      // -
       // STAGE 2: AUTOMATED CAMERA OPTICAL SENSOR CHECK
-      // ---------------------------------------------------------------------
+      // -
       setDiagnosticStage(2);
       await new Promise(r => setTimeout(r, 400));
       if (isCancelled) return;
@@ -243,9 +243,9 @@ export default function SystemCheckGate({
         setScanLabel('Camera access requires permission. Please click "Allow Camera" below.');
       }
 
-      // ---------------------------------------------------------------------
+      // -
       // STAGE 3: AUTOMATED MICROPHONE AUDIO SENSOR CHECK
-      // ---------------------------------------------------------------------
+      // -
       setDiagnosticStage(3);
       await new Promise(r => setTimeout(r, 400));
       if (isCancelled) return;
@@ -291,9 +291,9 @@ export default function SystemCheckGate({
         setMicStatus('denied');
       }
 
-      // ---------------------------------------------------------------------
+      // -
       // STAGE 4: DISPLAY ENVIRONMENT & ANTI-TAMPER CHECK
-      // ---------------------------------------------------------------------
+      // -
       setDiagnosticStage(4);
       await new Promise(r => setTimeout(r, 400));
       if (isCancelled) return;
@@ -332,9 +332,9 @@ export default function SystemCheckGate({
     };
   }, [isProctoringActive]);
 
-  // -------------------------------------------------------------------------
+  // -
   // MANUAL PERMISSION RETRY HANDLERS (IF PREVIOUSLY BLOCKED BY BROWSER)
-  // -------------------------------------------------------------------------
+  // -
   const handleManualCamera = async () => {
     try {
       setCameraStatus('testing');

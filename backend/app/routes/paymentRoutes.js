@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Modular Batch Payment & Student Checkout Router
- * ============================================================================
  * Public config/receipt verification & authenticated student checkout/verify
  * endpoints. Webhooks & Super-Admin voucher/ledger management live in
  * `paymentWebhookAdminRoutes.js`.

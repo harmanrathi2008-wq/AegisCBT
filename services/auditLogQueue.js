@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — Serialized Cryptographic Audit Log Queue
- * =======================================================
  * Strictly serializes audit log writes to ensure linear, monotonic
  * blockchain signature chaining without race conditions or parent hash forking.
  */

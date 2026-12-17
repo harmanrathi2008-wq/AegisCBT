@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Optional Multi-Gateway Batch Payment, Hashed Voucher & Verification Engine
- * ====================================================================================
  * Modular, optional payment security layer:
  *   - Supports Razorpay (UPI / Google Pay / Paytm / Cards / NetBanking), Cashfree, and Stripe.
  *   - Institutions without gateway API keys continue using manual enrollment / free / passcode batches seamlessly.
@@ -76,13 +75,18 @@ export function generateServerReceiptNumber(prefix = 'AEGIS-REC') {
  * to block lookalike domain prefix attacks and unsafe protocols.
  */
 export function sanitizePaymentReturnUrl(returnUrl, canonicalOrigin, fallbackPath = '/student/dashboard') {
-  let baseOrigin = 'https://localhost:3000';
-  try {
-    const parsedBase = new URL(String(canonicalOrigin || '').trim());
-    if (parsedBase.protocol === 'https:' || parsedBase.protocol === 'http:') {
-      baseOrigin = parsedBase.origin;
-    }
-  } catch (_) {}
+  const envOrigin = String(process.env.PRIMARY_DOMAIN || process.env.FRONTEND_URL || '').trim();
+  let baseOrigin = 'http://localhost:3000';
+  for (const candidate of [canonicalOrigin, envOrigin]) {
+    if (!candidate) continue;
+    try {
+      const parsedBase = new URL(String(candidate).trim());
+      if (parsedBase.protocol === 'https:' || parsedBase.protocol === 'http:') {
+        baseOrigin = parsedBase.origin;
+        break;
+      }
+    } catch (_) {}
+  }
 
   const fallback = `${baseOrigin}${fallbackPath.startsWith('/') ? fallbackPath : `/${fallbackPath}`}`;
   if (!returnUrl || typeof returnUrl !== 'string') return fallback;

@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Offline-Resilient Exam Draft Auto-Save Queue (IndexedDB + Fallback)
- * ==============================================================================
  * Protects candidates against mid-exam Wi-Fi dropouts in schools and coaching halls.
  * Buffers answer drafts locally with monotonic revisions and replays them cleanly
  * once connectivity returns, while respecting server-authoritative expiry (`409`).

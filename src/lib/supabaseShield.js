@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — Dedicated Frontend Supabase Security Client
- * ========================================================
  * Strictly reads credentials from build environment variables (zero hardcoded keys).
  */
 

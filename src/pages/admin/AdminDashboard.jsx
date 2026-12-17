@@ -798,7 +798,7 @@ HRTA AEGIS`);
             if (participant && studentId && !isTargetStudentParticipant(participant)) {
               return; // Media belongs to another candidate in the same canonical exam room
             }
-            console.log(`[HRTA LiveKit] 🎥 Subscribed remote track: ${track.kind} (${publication?.trackName || 'media'})`);
+            console.log(`[HRTA LiveKit] Subscribed remote track: ${track.kind} (${publication?.trackName || 'media'})`);
             if (track.kind === Track.Kind.Video) {
               const trackName = (publication?.trackName || '').toLowerCase();
               const isScreen = trackName.includes('screen') || publication?.source === Track.Source.ScreenShare;
@@ -880,7 +880,7 @@ HRTA AEGIS`);
           }
           livekitRoomRef.current = lkRoom;
           livekitConnected = true;
-          console.log("[HRTA LiveKit] ✅ Successfully joined LiveKit room (selective subscribe):", lkData.room);
+          console.log("[HRTA LiveKit] Connected to LiveKit room (selective subscribe):", lkData.room);
 
           // Subscribe ONLY to the target student's tracks
           for (const participant of lkRoom.remoteParticipants.values()) {
@@ -974,10 +974,10 @@ HRTA AEGIS`);
         }
         const pc = new RTCPeerConnection({ iceServers });
         peerConnectionRef.current = pc;
-        console.log("[HRTA Proctor] ✅ Admin RTCPeerConnection created with WebRTC config.");
+        console.log("[HRTA Proctor] Admin RTCPeerConnection created with WebRTC config.");
 
         pc.ontrack = (event) => {
-          console.log(`[HRTA Proctor] 🎥 Remote track received! Kind: ${event.track?.kind}, Label: ${event.track?.label}`);
+          console.log(`[HRTA Proctor] Remote track received (${event.track?.kind}, label=${event.track?.label})`);
 
           if (event.track?.kind === 'video') {
             const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
@@ -986,7 +986,7 @@ HRTA AEGIS`);
             const isScreen = label.includes('screen') || label.includes('window') || label.includes('display') || label.includes('desktop') || streamId.includes('screen');
 
             if (isScreen) {
-              console.log("[HRTA Proctor] 🖥️ Entire Screen stream attached to screen monitor");
+              console.log("[HRTA Proctor] Screen stream attached to monitor");
               setRemoteScreenStream(stream);
               setHasLiveScreen(true);
               if (screenVideoRef.current) {
@@ -994,7 +994,7 @@ HRTA AEGIS`);
                 screenVideoRef.current.play().catch(() => {});
               }
             } else {
-              console.log("[HRTA Proctor] 📷 Webcam stream attached to camera monitor");
+              console.log("[HRTA Proctor] Webcam stream attached to monitor");
               setRemoteStream(stream);
               setHasLiveCamera(true);
               if (videoRef.current) {
@@ -1003,7 +1003,7 @@ HRTA AEGIS`);
               }
             }
           } else if (event.track?.kind === 'audio') {
-            console.log("[HRTA Proctor] 🎙️ Audio stream attached to dedicated audio player");
+            console.log("[HRTA Proctor] Audio stream attached to player");
             const aStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
             setRemoteAudioStream(aStream);
             setHasLiveAudio(true);
@@ -1117,7 +1117,7 @@ HRTA AEGIS`);
           // Self-healing: Check if student public key changed (indicates student reloaded page or resumed)
           const currentStudentPubStr = pollData.studentPubkey ? (typeof pollData.studentPubkey === 'string' ? pollData.studentPubkey : JSON.stringify(pollData.studentPubkey)) : null;
           if (currentStudentPubStr && currentStudentPubStr !== lastStudentPubkeyRef.current) {
-            console.log("[HRTA Proctor] 🔄 Student public key changed (student reload/reconnect). Recreating PeerConnection...");
+            console.log("[HRTA Proctor] Student public key changed on reconnect; resetting PeerConnection.");
             lastStudentPubkeyRef.current = currentStudentPubStr;
             iceCandidateQueue.length = 0;
 
@@ -1137,15 +1137,15 @@ HRTA AEGIS`);
           if (pollData.offer && peerConnectionRef.current && sharedKeyRef.current) {
             if (!peerConnectionRef.current.remoteDescription) {
               const decryptedOffer = await decryptPayload(pollData.offer, sharedKeyRef.current);
-              console.log(`[HRTA Proctor] 📥 Decrypted SDP_OFFER received from student.`);
+              console.log(`[HRTA Proctor] Decrypted SDP_OFFER received from student.`);
               setMonitorStatus("Connecting...");
               await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(decryptedOffer));
 
-              console.log("[HRTA Proctor] ⏳ Creating SDP_ANSWER...");
+              console.log("[HRTA Proctor] Creating SDP_ANSWER...");
               const answer = await peerConnectionRef.current.createAnswer();
               await peerConnectionRef.current.setLocalDescription(answer);
 
-              console.log("[HRTA Proctor] 📤 Sending encrypted SDP_ANSWER to student...");
+              console.log("[HRTA Proctor] Sending encrypted SDP_ANSWER to student...");
               const encryptedAns = await encryptPayload(answer, sharedKeyRef.current);
               await fetch(`${API_BASE_URL}/api/webrtc-signal/answer`, {
                 method: 'POST',
@@ -2780,7 +2780,7 @@ HRTA AEGIS`);
     }
   };
 
-  // ===================== FIREWALL HANDLERS =====================
+  // FIREWALL HANDLERS
   const loadFirewallRules = async () => {
     setFirewallLoading(true);
     try {
@@ -2834,7 +2834,7 @@ HRTA AEGIS`);
     });
   };
 
-  // ===================== MAIL SYSTEM HANDLERS =====================
+  // MAIL SYSTEM HANDLERS
   const handleMailAttachment = async (e) => {
     const files = Array.from(e.target.files);
     if (!files.length) return;
@@ -2896,7 +2896,7 @@ HRTA AEGIS`);
     } catch (e) { console.error('Failed to load mail logs:', e); }
   };
 
-  // ===================== ASSIGN EXAM HANDLER =====================
+  // ASSIGN EXAM HANDLER
   const handleAssignExam = async () => {
     if (!assignExamStudent || !assignExamId) { toast.error('Select a student and exam.'); return; }
     setAssigningExam(true);
@@ -2921,7 +2921,7 @@ HRTA AEGIS`);
     finally { setAssigningExam(false); }
   };
 
-  // ===================== TOKEN GENERATION =====================
+  // TOKEN GENERATION
   const handleGenerateToken = async () => {
     setGeneratingToken(true);
     try {

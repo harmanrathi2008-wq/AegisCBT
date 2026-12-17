@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Modular Batch Payment & Voucher Flow Service
- * ============================================================================
  * Encapsulates database-level student resolution, anti-enumeration voucher
  * lookup, atomic per-student/global voucher reservation & release (Migration 43
  * with Migration 41 fallback), payment finalization, and revocation.

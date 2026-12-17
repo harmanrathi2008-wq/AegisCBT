@@ -1,6 +1,5 @@
 /**
  * AegisCBT — SSRF-Safe Signed Outbound Webhook Engine
- * ====================================================
  * Enables schools and coaching institutes to integrate AegisCBT with Moodle/LMS,
  * ERP/SIS, Slack, or custom notification pipelines via HMAC-SHA256 signed webhooks.
  *

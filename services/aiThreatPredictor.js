@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Layer 5: Predict (AI Base Behavioral & Zero-Day Anomaly Layer)
- * ============================================================================
  * Two-tier predictive security architecture:
  *   Tier 5A (Behavioral Risk Scorer): Combines sliding-window velocity (with real
  *     Redis latency/failure tracking), bounded route-diversity sets, auth-failure-aware

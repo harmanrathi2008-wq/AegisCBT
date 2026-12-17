@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Cloudflare Edge Firewall Sync (True CDN-Edge Blocking)
- * ====================================================================
  * Synchronizes critical SOAR / IPS IP bans directly to Cloudflare's global edge
  * via IP Access Rules API when CLOUDFLARE_API_TOKEN & CLOUDFLARE_ZONE_ID are set.
  * Fails gracefully when unconfigured so local/dev environments work seamlessly.

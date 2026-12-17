@@ -1,11 +1,11 @@
 import React from 'react';
-import { GeminiStarMark } from './ChatHeader';
+import { PrismStarMark } from './ChatHeader';
 
 export default function TypingIndicator() {
   return (
     <div className="w-full mb-8 flex items-start gap-3.5 sm:gap-4" aria-live="polite" aria-label="HRTA AI is thinking">
       <div className="mt-0.5 shrink-0">
-        <GeminiStarMark className="w-6 h-6" spinning />
+        <PrismStarMark className="w-6 h-6" spinning />
       </div>
 
       <div className="flex-1 max-w-xl space-y-2.5 pt-1">

@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Layer 3: Protect Data (DLP Egress "Exit Bag Check" Shield)
- * =========================================================================
  * Outbound response interceptor enforcing zero-bypass Data Loss Prevention:
  *  1. Secret & Credential Leak Prevention (env keys, PEM private keys, DB URIs)
  *  2. Sensitive DB Field Stripping (mfa_secret, password_hash, otp_hash, refresh_token_hash)

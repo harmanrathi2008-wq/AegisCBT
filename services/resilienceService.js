@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — High-Concurrency Resilience & Read-Coalescing Service
- * ===================================================================
  * Protects Node workers and PostgreSQL/Supabase under 100,000 concurrent requests:
  * 1. CircuitBreaker: fast-fails degraded external dependencies (Resend, Cloudinary, LiveKit, Groq).
  * 2. ConcurrencyBulkhead: bounds simultaneous outbound calls + queue depth so slow third-party APIs

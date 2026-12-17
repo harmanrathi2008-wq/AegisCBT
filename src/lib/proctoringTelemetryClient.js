@@ -1,6 +1,5 @@
 /**
  * Unified Replay-Protected Proctoring Telemetry Client
- * ====================================================
  * - Never embeds a global shared HMAC key in the browser bundle.
  * - Requests a server-issued per-session `{ sessionId, nonce, ephemeralKey }` from
  *   `POST /api/proctoring/session-nonce` scoped strictly to one student attempt.

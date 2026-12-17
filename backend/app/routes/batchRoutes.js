@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Modular Batch Catalog, Governance & Enrollment Router
- * ============================================================================
  * Extracted from server.js into a focused ~740-line module covering:
  *   - Public / Admin batch catalog listing (GET /api/batches)
  *   - Super-Admin batch creation, policy/price updates, deletion & email invites

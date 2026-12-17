@@ -83,7 +83,7 @@ npm run dev
 
 ## Attribution, Dual License & Zero-Liability Disclaimer
 
-- **Origin & Development:** Original idea, architecture, and ecosystem conceived by **Harman Rathi (HRTA AEGIS)**, with AI assistance also used while building this project.
+- **Author:** Developed by **Harman Rathi (HRTA AEGIS)**.
 - **Open-Source Requirement (`AGPL-3.0-or-later`):** Anyone may use, modify, fork, deploy, or host this software **for free ONLY if** you open-source the **complete source code and all files** of your modified work and integrated online examination system under the **[GNU AGPL v3.0+](./LICENSE)**.
 - **Commercial / Closed-Source Option (`support@hrtacbt.in`):** Want to keep your code or exam platform **closed-source**? You **must** email **`support@hrtacbt.in`** sending your code/modifications for review and receive **explicit written approval** from **Harman Rathi (HRTA AEGIS)** *before* closed-source deployment. Otherwise, mandatory open-source rules apply strictly.
 - **Mandatory Attribution:** If you use, modify, or deploy this software, you **must** keep the **[NOTICE](./NOTICE)** file and visibly credit:

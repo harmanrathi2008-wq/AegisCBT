@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Live Exam-Hall Operations Service
- * ============================================
  * Manages server-authoritative real-time invigilator actions:
  *  - Exam-wide errata/announcements (plain-text sanitized, distributed via Redis or local TTL ring)
  *  - Bounded candidate time-extension calculation (enforced server-side via accommodations)

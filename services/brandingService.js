@@ -1,6 +1,5 @@
 /**
  * AegisCBT — White-Label Institutional Branding Service
- * =====================================================
  * Allows any school, university, or coaching institute to rebrand their self-hosted
  * deployment via environment variables without editing frontend source code.
  *

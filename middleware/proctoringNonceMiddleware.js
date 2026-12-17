@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Server-Side Cryptographic Nonce Generation & Validation Middleware
- * =============================================================================
  * Reusable Express middleware for proctoring telemetry streams (`/events`, `/event`,
  * `/log-incident`, `/heartbeat`, `/session-nonce`) to prevent event replay attacks:
  *

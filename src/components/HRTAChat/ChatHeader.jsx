@@ -1,7 +1,7 @@
 import React from 'react';
 import { PanelLeft, ArrowLeft, Lock, ShieldAlert, Zap, Edit } from 'lucide-react';
 
-export function GeminiStarMark({ className = 'w-5 h-5', spinning = false }) {
+export function PrismStarMark({ className = 'w-5 h-5', spinning = false }) {
   return (
     <svg
       className={`${className} ${spinning ? 'animate-spin' : ''}`}
@@ -11,7 +11,7 @@ export function GeminiStarMark({ className = 'w-5 h-5', spinning = false }) {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="hrta-gemini-star" x1="0%" y1="0%" x2="100%" y2="100%">
+        <linearGradient id="hrta-prism-star" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#4285F4" />
           <stop offset="45%" stopColor="#60A5FA" />
           <stop offset="75%" stopColor="#34D399" />
@@ -20,7 +20,7 @@ export function GeminiStarMark({ className = 'w-5 h-5', spinning = false }) {
       </defs>
       <path
         d="M12 2C12.35 7.1 16.9 11.65 22 12C16.9 12.35 12.35 16.9 12 22C11.65 16.9 7.1 12.35 2 12C7.1 11.65 11.65 7.1 12 2Z"
-        fill="url(#hrta-gemini-star)"
+        fill="url(#hrta-prism-star)"
       />
     </svg>
   );
@@ -65,7 +65,7 @@ export default function ChatHeader({
 
         <div className="flex items-center gap-2 min-w-0">
           <div className={`flex items-center gap-2 shrink-0 ${sidebarOpen ? 'lg:hidden' : ''}`}>
-            <GeminiStarMark className="w-5 h-5 shrink-0" />
+            <PrismStarMark className="w-5 h-5 shrink-0" />
             <span className="font-medium text-[#ECEEF2] text-[15px] tracking-tight whitespace-nowrap shrink-0">
               HRTA AI
             </span>

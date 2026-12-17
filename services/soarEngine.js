@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Layer 4: Manage (Autonomous SOC / SOAR Playbook Engine)
- * =====================================================================
  * Central Security Orchestration, Automation & Response dispatcher.
  * Tracks dispatched actions separately from verified completions (bans,
  * session revocations, durable audit persistence, and alert deliveries)

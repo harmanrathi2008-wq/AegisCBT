@@ -68,7 +68,7 @@ const ManageStudents = () => {
     }
   };
 
-  // --- Image Upload Logic ---
+  // Image Upload Logic
   const handleImageChange = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -109,7 +109,7 @@ const ManageStudents = () => {
     }
   };
 
-  // --- Student Creation Logic ---
+  // Student Creation Logic
   const generateApplicationId = () => {
     if (students.length === 0) return 'HRTA001';
     
@@ -198,7 +198,7 @@ const ManageStudents = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // --- Actions ---
+  // Actions
   const toggleStudentStatus = async (id, currentStatus) => {
     const newStatus = currentStatus === 'active' ? 'disabled' : 'active';
     try {

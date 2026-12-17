@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — Canary Trap System (Honeypot Middleware)
- * ======================================================
  * Decoy endpoints that trap automated scanners and malicious reconnaissance.
  * Any request to these honeypot paths triggers an instant IP ban and critical threat alert.
  *

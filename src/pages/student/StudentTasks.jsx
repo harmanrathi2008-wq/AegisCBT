@@ -3,7 +3,7 @@ import { apiClient } from '@/lib/api'
 import { toast } from 'sonner'
 import { Plus, Trash2, Clock, Flame, Timer, Share2, Send, CheckCircle2, ChevronRight } from 'lucide-react'
 
-// --- Animated Cosmic Particle Wave Background Component ---
+// Animated Cosmic Particle Wave Background Component
 const CosmicBackground = () => {
   const canvasRef = useRef(null);
 

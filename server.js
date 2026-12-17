@@ -528,7 +528,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// ─── PRE-BODY-PARSER EDGE, IDS & BLOCKLIST SHIELDS ───────────────────────────
+// PRE-BODY-PARSER EDGE, IDS & BLOCKLIST SHIELDS
 // Reject direct-to-origin bypasses, banned IPs, canary traps, probes, and floods
 // BEFORE buffering/parsing multi-megabyte JSON bodies into heap memory.
 
@@ -1313,9 +1313,9 @@ function requireSuperAdmin(req, res, next) {
   next();
 }
 
-// ============================================
+// =
 // HRTA AEGIS 5-LAYER ORCHESTRATION HOOKS (Edge Sync, SOAR & AI Predict)
-// ============================================
+// =
 registerEdgeBanHooks({
   onBan: (ip, reason) => pushCloudflareEdgeBan(ip, reason),
   onUnban: (ip) => removeCloudflareEdgeBan(ip)
@@ -1501,9 +1501,9 @@ registerAiPredictorHooks({
   }
 });
 
-// ============================================
+// =
 // HRTA SHIELD SECURITY COMMAND CENTER API
-// ============================================
+// =
 app.get('/api/admin/security/stats', verifyAdminJWT, (req, res) => {
   try {
     const startNs = process.hrtime.bigint();
@@ -1718,9 +1718,9 @@ app.get('/api/admin/ai/health', verifyAdminJWT, (req, res) => {
   }
 });
 
-// ==============================================================================
+// =
 // REAL-TIME SYSTEM STATUS & API HEALTH MONITORING (Supabase, LiveKit, Turnstile)
-// ==============================================================================
+// =
 async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
   const startedAt = Date.now();
   const checkedAt = new Date().toISOString();
@@ -2663,7 +2663,9 @@ function verifyCSRF(req, res, next) {
     path === '/api/verify-otp' || relPath === '/verify-otp' ||
     path === '/api/verify-mfa' || relPath === '/verify-mfa' ||
     path === '/api/verify-recaptcha' || relPath === '/verify-recaptcha' ||
-    path === '/api/verify-scorecard-token' || relPath === '/verify-scorecard-token'
+    path === '/api/verify-scorecard-token' || relPath === '/verify-scorecard-token' ||
+    path === '/api/public/verify-scorecard' || relPath === '/public/verify-scorecard' ||
+    path === '/api/contact' || relPath === '/contact'
   );
 
   const isPublicTelemetryRoute = (
@@ -3925,7 +3927,7 @@ async function resolveGeoLocationAndUpdate(logId, ip) {
   }
 }
 
-// ============ SECURITY & MFA HELPERS ============
+// SECURITY & MFA HELPERS
 
 // Temporary store for active MFA login challenges (valid for 5 minutes)
 const mfaStore = new BoundedMap(200_000);
@@ -4118,7 +4120,7 @@ app.post(['/api/verify-turnstile', '/api/verify-recaptcha'], authLimiter, async 
   }
 });
 
-// ============ CRYPTOGRAPHIC SERVER-SIDE CAPTCHA SYSTEM ============
+// CRYPTOGRAPHIC SERVER-SIDE CAPTCHA SYSTEM
 // Bounded local cache + Redis distributed backing for 2-minute CAPTCHA challenges (multi-pod safe)
 const _activeCaptchas = new BoundedMap(200_000);
 setInterval(() => {
@@ -4496,7 +4498,7 @@ async function revokeMfaTempToken(tempToken, tokenHash) {
   } catch (_) {}
 }
 
-// ============ VERIFY MFA ============
+// VERIFY MFA
 app.post('/api/verify-mfa', authLimiter, [
   body('tempToken').isString().notEmpty().withMessage('Session token is required'),
   body('code').isString().isLength({ min: 6, max: 6 }).isNumeric().withMessage('Please enter a valid authenticator code.'),
@@ -4684,7 +4686,7 @@ app.post('/api/setup-mfa', authLimiter, (req, res) => {
   });
 });
 
-// ============ ADMIN OTP ============
+// ADMIN OTP
 app.post('/api/send-admin-otp', authLimiter, verifyRecaptchaToken, verifyCaptchaMiddleware, validateEmailInput, async (req, res) => {
   try {
     const { email } = req.body
@@ -4873,7 +4875,7 @@ app.post('/api/send-admin-otp', authLimiter, verifyRecaptchaToken, verifyCaptcha
   }
 });
 
-// ============ AEGIS SOVEREIGN PERIMETER DIAGNOSTIC ============
+// AEGIS PERIMETER DIAGNOSTIC
 app.get('/api/aegis/perimeter-check', authLimiter, async (req, res) => {
   try {
     const geo = await resolveClientGeo(req);
@@ -4892,7 +4894,7 @@ app.get('/api/aegis/perimeter-check', authLimiter, async (req, res) => {
   }
 });
 
-// ============ SUPER ADMIN OTP ============
+// SUPER ADMIN OTP
 app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
   try {
     const { email, secretKey, captchaId, captchaInput } = req.body;
@@ -4900,9 +4902,9 @@ app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
     const ip = req.realIp || extractRealClientIp(req) || 'Unknown';
     const deviceFingerprint = req.headers['x-device-fingerprint'] || req.headers['x-client-fingerprint'] || '';
 
-    // =========================================================================
+    // =
     // 0. SOVEREIGN JAIL & PERIMETER GUARD
-    // =========================================================================
+    // =
     const jailCheck = await checkAegisJail({ ip, deviceFingerprint, identifier: email });
     if (jailCheck.locked) {
       return res.status(423).json({
@@ -4933,9 +4935,9 @@ app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
       });
     }
 
-    // =========================================================================
+    // =
     // STEP 1: EXECUTIVE INPUT VALIDATION & DUAL-LAYER RATE LIMITING
-    // =========================================================================
+    // =
     if (!email || String(email).trim() === '') {
       return res.status(400).json({ error: 'Executive email address is required.' });
     }
@@ -4969,9 +4971,9 @@ app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
       });
     }
 
-    // =========================================================================
+    // =
     // STEP 2: ANTI-BOT CHALLENGES BEFORE SECRET CHECK (Prevents Offline Secret Brute-Force)
-    // =========================================================================
+    // =
     const captchaResult = await verifyCaptchaServerSide(captchaId, captchaInput);
     if (!captchaResult.success) {
       return res.status(400).json({ error: captchaResult.error, code: 'CAPTCHA_FAILED' });
@@ -4986,9 +4988,9 @@ app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
       });
     }
 
-    // =========================================================================
+    // =
     // STEP 3: SOVEREIGN MASTER SECRET KEY & EXECUTIVE ROLE CHECK
-    // =========================================================================
+    // =
     const incomingKey = String(secretKey || '').trim();
     const cleanIncoming = incomingKey.replace(/^["']|["']$/g, '').trim();
     const rawEnvSecret = String(process.env.SUPER_ADMIN_SECRET || SUPER_ADMIN_SECRET || '').trim();
@@ -5063,9 +5065,9 @@ app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Unauthorized executive credentials.' });
     }
 
-    // =========================================================================
+    // =
     // STEP 4: SECURE OTP GENERATION, DATABASE STORAGE & EMAIL DISPATCH
-    // =========================================================================
+    // =
     const otp = generateSecureOtp();
     const expiresAt = Date.now() + 5 * 60 * 1000;
     const normalizedKey = cleanEmail;
@@ -5141,7 +5143,7 @@ app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
   }
 });
 
-// ============ STUDENT OTP ============
+// STUDENT OTP
 app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptchaMiddleware, async (req, res) => {
   const { applicationId, dateOfBirth } = req.body
 
@@ -5374,7 +5376,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
   });
 })
 
-// ============ VERIFY OTP (BULLETPROOF) ============
+// VERIFY OTP ()
 app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => {
   // Support both 'identifier' and legacy 'email' from frontend payload
   const incomingIdentifier = req.body.identifier || req.body.email;
@@ -5703,7 +5705,7 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
 
 // Duplicate logout handler removed — consolidated into the primary /api/logout, /api/admin/logout, /api/student/logout route above.
 
-// ============ SESSION HEARTBEAT ============
+// SESSION HEARTBEAT
 app.post('/api/session-heartbeat', verifyUserJWT, async (req, res) => {
   const { logId } = req.body || {};
   const cleanLogId = String(logId || '').trim();
@@ -5746,7 +5748,7 @@ app.post('/api/session-heartbeat', verifyUserJWT, async (req, res) => {
   }
 })
 
-// ============ EXAM LIVENESS MONITOR & HEARTBEAT ============
+// EXAM LIVENESS MONITOR & HEARTBEAT
 const activeExamSessions = new BoundedMap(200_000);
 
 app.post('/api/exam-heartbeat', verifyUserJWT, async (req, res) => {
@@ -5828,7 +5830,7 @@ setInterval(() => {
   });
 }, 10000).unref();
 
-// ============ CLOUDINARY IMAGE UPLOAD ============
+// CLOUDINARY IMAGE UPLOAD
 app.post('/api/upload-image', heavyRequestLimiter, verifyAdminJWT, validateUploadImage, async (req, res) => {
   const { image } = req.body
 
@@ -5860,7 +5862,7 @@ app.post('/api/upload-image', heavyRequestLimiter, verifyAdminJWT, validateUploa
   }
 })
 
-// ============ DELETE IMAGE ============
+// DELETE IMAGE
 app.post('/api/delete-image', verifyAdminJWT, validateDeleteImage, async (req, res) => {
   const { public_id } = req.body
 
@@ -5877,7 +5879,7 @@ app.post('/api/delete-image', verifyAdminJWT, validateDeleteImage, async (req, r
   }
 });
 
-// ============ VISUAL PAPER STUDIO ENDPOINTS ============
+// VISUAL PAPER STUDIO ENDPOINTS
 
 // 1. Upload Source PDF to Cloudinary (raw resource) & link to exam
 app.post('/api/admin/exams/:examId/upload-source-pdf', verifyAdminJWT, async (req, res) => {
@@ -6141,7 +6143,7 @@ app.get('/api/admin/exams/:examId/studio-state', verifyAdminJWT, async (req, res
   }
 });
 
-// ============ GET SIGNED UPLOAD URL FOR STORAGE ============
+// GET SIGNED UPLOAD URL FOR STORAGE
 app.post('/api/get-upload-url', verifyAdminJWT, validateGetUploadUrl, async (req, res) => {
   try {
     const { fileName } = req.body;
@@ -6179,7 +6181,7 @@ app.post('/api/get-upload-url', verifyAdminJWT, validateGetUploadUrl, async (req
   }
 })
 
-// ============ COMPREHENSIVE AUDIT LOGGING ============
+// COMPREHENSIVE AUDIT LOGGING
 const MAX_SERVER_AUDIT_QUEUE = 5000;
 const serverAuditQueue = [];
 let lastKnownHash = null;
@@ -6364,7 +6366,7 @@ app.post('/api/audit-log/batch', verifyUserJWT, async (req, res) => {
 
 // Note: POST /api/proctoring/events and /event are authoritatively handled by proctoringRoutes (mounted at /api/proctoring with verifyUserJWT)
 
-// ============ SIGN CLOUDINARY DELIVERY URL ============
+// SIGN CLOUDINARY DELIVERY URL
 app.post('/api/sign-url', verifyUserJWT, async (req, res) => {
   try {
     const { url } = req.body;
@@ -6561,7 +6563,7 @@ app.post('/api/sign-url', verifyUserJWT, async (req, res) => {
   }
 });
 
-// ============ SECURE ASSET STREAM (BLOB PROXY) ============
+// SECURE ASSET STREAM (BLOB PROXY)
 // Proxies images & videos so raw Cloudinary CDN URLs are NEVER exposed in browser network tab
 // Hardened with strict authentication, anti-SSRF, no-redirect, origin whitelisting, and content-type isolation
 app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
@@ -6769,7 +6771,7 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
   }
 });
 
-// ============ RESULT NOTIFICATION SENDER ============
+// RESULT NOTIFICATION SENDER
 app.post('/api/send-result-published-email', verifyAdminJWT, async (req, res) => {
   const { submissionId } = req.body;
   if (!submissionId) {
@@ -6985,7 +6987,7 @@ Copyright ${new Date().getFullYear()} HRTA. All Rights Reserved.`;
   }
 });
 
-// ============ SUPERADMIN MAIL SYSTEM ENDPOINTS ============
+// SUPERADMIN MAIL SYSTEM ENDPOINTS
 
 // 1. Compose & Send Broadcast/Individual Emails
 app.post('/api/admin/mail/compose', verifyAdminJWT, async (req, res) => {
@@ -7154,7 +7156,7 @@ app.post('/api/admin/mail/upload-attachment', verifyAdminJWT, async (req, res) =
   }
 });
 
-// ============ PUBLIC CONTACT / SUPPORT INQUIRY ============
+// PUBLIC CONTACT / SUPPORT INQUIRY
 app.post('/api/contact', appSubmitLimiter, verifyTurnstileToken, async (req, res) => {
   try {
     const { name, email, subject, message, honeypot, hp_website_url } = req.body || {};
@@ -7235,7 +7237,7 @@ app.post('/api/contact', appSubmitLimiter, verifyTurnstileToken, async (req, res
   }
 });
 
-// ============ REPLY TO SUPPORT TICKET ============
+// REPLY TO SUPPORT TICKET
 
 app.post('/api/reply-support-ticket', verifyAdminJWT, async (req, res) => {
   const { ticketId, replyMessage } = req.body;
@@ -7351,7 +7353,7 @@ Please do not reply directly to this mail.`;
   }
 });
 
-// ============ VERIFY SCORECARD TOKEN ============
+// VERIFY SCORECARD TOKEN
 app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
   const { resultId, token } = req.query;
   if (!resultId || resultId === 'undefined' || resultId === 'null') {
@@ -7534,7 +7536,7 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
   }
 });
 
-// ============ POST-RESULT EXAM PAPER & SOLUTION REVIEW (CBT TERMINAL) ============
+// POST-RESULT EXAM PAPER & SOLUTION REVIEW (CBT TERMINAL)
 app.get('/api/student/exams/:examId/review', async (req, res) => {
   const { examId } = req.params;
   const { resultId, token } = req.query;
@@ -7820,7 +7822,7 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
   }
 });
 
-// ============ PUBLIC SCORECARD SEARCH VERIFICATION ============
+// PUBLIC SCORECARD SEARCH VERIFICATION
 app.use('/api/public', advancedRateLimiter({ windowMs: 60 * 1000, max: 60, ipMax: 10000, blockDurationMs: 2 * 60 * 1000 }));
 app.post('/api/public/verify-scorecard', async (req, res) => {
   try {
@@ -8042,7 +8044,7 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
   }
 });
 
-// ============ ADMIN MESSAGE SENDER ============
+// ADMIN MESSAGE SENDER
 app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
   try {
     const { students, subject, message, pdfUrl, pdfFileName } = req.body;
@@ -8180,7 +8182,7 @@ app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
   }
 });
 
-// ============ SECURE SERVER-SIDE GRADING UTILITIES ============
+// SECURE SERVER-SIDE GRADING UTILITIES
 const parseOption = (opt) => {
   if (opt === null || opt === undefined) return { text: '', image_url: '', image_public_id: '' };
   if (typeof opt !== 'string') {
@@ -8305,7 +8307,7 @@ async function areStudentIdentitiesMatching(idA, idB) {
   return false;
 }
 
-// ============ SECURE EXAM SUBMISSION ENDPOINT ============
+// SECURE EXAM SUBMISSION ENDPOINT
 app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) => {
   const { draftId, answers: incomingAnswers, examId, exam_id } = req.body || {};
   const user = req.user;
@@ -8795,7 +8797,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
 
 // Global error handler moved to the end of route registrations before app.listen() so all routes are covered.
 
-// ============ PERSISTENT SESSION & PROCTORING STATE (DATABASE-BACKED) ============
+// PERSISTENT SESSION & PROCTORING STATE (DATABASE-BACKED)
 // Replaces in-memory Map with Supabase-backed exam sessions and WebRTC signaling
 
 // Verify proctoring tables provisioned by migrations (no exec_sql RPC backdoor)
@@ -9043,7 +9045,7 @@ const webrtcCleanupTimer = setInterval(async () => {
 }, 5 * 60 * 1000);
 if (typeof webrtcCleanupTimer.unref === 'function') webrtcCleanupTimer.unref();
 
-// ============ WEBRTC SIGNALING RELAY (DATABASE-BACKED) ============
+// WEBRTC SIGNALING RELAY (DATABASE-BACKED)
 // All WebRTC state is now persisted in database, not in-memory Map
 // This supports server restarts, multiple instances, and horizontal scaling
 
@@ -10155,7 +10157,7 @@ app.post('/api/webrtc-signal/clear', verifyAdminJWT, async (req, res) => {
   }
 });
 
-// ============ ADVANCED SECURITY ENDPOINTS & PROXIES ============
+// ADVANCED SECURITY ENDPOINTS & PROXIES
 
 // Daily trigger to check for 120-day key rotation schedule (leader-leased across pods)
 const keyRotationTimer = setInterval(async () => {
@@ -10657,7 +10659,7 @@ app.get('/api/student/exams/:examId', (req, res, next) => {
   }
 });
 
-// ============ EXAM TERMINAL SESSION VALIDATION (SEC-05) ============
+// EXAM TERMINAL SESSION VALIDATION (SEC-05)
 function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
   if (!token || typeof token !== 'string') return false;
   const parts = token.split('.');
@@ -11608,9 +11610,9 @@ app.post('/api/student/exams/:examId/complete-assignment', verifyUserJWT, async 
   }
 });
 
-// ==============================================================================
+// =
 // HRTA UNIFIED SUBJECTIVE ANSWER ENGINE & ZERO-TRUST QR UPLOAD ENDPOINTS
-// ==============================================================================
+// =
 
 const SUBJECTIVE_SECRET = process.env.JWT_SECRET || process.env.SUPER_ADMIN_SECRET;
 // Queued Promise-chain mutex to eliminate spin-lock polling and event loop starvation under high concurrency
@@ -12458,9 +12460,9 @@ app.delete('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
   }
 });
 
-// ============================================================
+// =
 // HRTA STUDENT APPLICATION & ACCESS CONTROL WORKFLOW ENGINE
-// ============================================================
+// =
 
 function maskApplicantEmail(email) {
   return maskEmailStrict(email);
@@ -15197,7 +15199,7 @@ app.post('/api/admin/proctor-locks/reject', verifyAdminJWT, async (req, res) => 
 // Note: /api/proctoring/report/:examId and /api/proctoring/review are served exclusively
 // by the mounted modular proctoringRoutes router (no shadowed duplicate handlers).
 
-// ============ AUTHENTICATED ADMIN RESOURCE APIS (Replaces direct browser anon Supabase calls) ============
+// AUTHENTICATED ADMIN RESOURCE APIS (Replaces direct browser anon Supabase calls)
 app.get('/api/admin/announcements', verifyAdminJWT, async (req, res) => {
   try {
     const { data, error } = await supabaseAdmin
@@ -16652,9 +16654,9 @@ app.delete('/api/student/tasks/:id', verifyUserJWT, async (req, res) => {
 
 
 
-// ============ END ADVANCED SECURITY ENDPOINTS & PROXIES ============
+// END ADVANCED SECURITY ENDPOINTS & PROXIES
 
-// ============ Real-time Server Telemetry ============
+// Real-time Server Telemetry
 let lastCpuSnapshot = null;
 
 app.get('/api/admin/telemetry', verifyAdminJWT, async (req, res) => {
@@ -16744,10 +16746,10 @@ app.get('/api/admin/telemetry', verifyAdminJWT, async (req, res) => {
   }
 });
 
-// ============ 100% AUTHENTIC SOVEREIGN GEOIP & ACTIVE PRESENCE ENGINE ============
+// 100% AUTHENTIC GEOIP & ACTIVE PRESENCE ENGINE
 const geoIpLookupCache = new Map();
 const GEO_CACHE_MAX = 100_000;
-// Ultra-fast Sub-Millisecond Production GeoIP Resolver (Zero External HTTP Latency)
+// Production GeoIP Resolver (Zero External HTTP Latency)
 async function resolveClientGeo(req) {
   let clientIp = String(req.realIp || extractRealClientIp(req) || '127.0.0.1')
     .replace(/^::ffff:/, '')
@@ -17361,7 +17363,7 @@ app.get(['/api/admin/telemetry/active-sessions', '/api/admin/live-telemetry-stre
   }
 });
 
-// ============ UNIVERSAL FORENSIC WATERMARK & LEAK AUDIT ENGINE ============
+// UNIVERSAL FORENSIC WATERMARK & LEAK AUDIT ENGINE
 // 1. Generate HMAC-signed forensic token and persist to database (strictly authenticated)
 app.post('/api/forensic/generate-token', verifyUserJWT, async (req, res) => {
   try {
@@ -17719,7 +17721,7 @@ app.post('/api/forensic/decode-image', verifyAdminJWT, async (req, res) => {
 
 
 
-// ============ NEW: Generate Admin Test Token ============
+// NEW: Generate Admin Test Token
 app.post('/api/admin/generate-test-token', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
   // Disable in production to prevent test token minting
   if (process.env.NODE_ENV === 'production') {
@@ -17748,7 +17750,7 @@ app.post('/api/admin/generate-test-token', verifyAdminJWT, requireSuperAdmin, as
   }
 });
 
-// ============ NEW: Firewall Rules API (SuperAdmin RBAC Enforced) ============
+// NEW: Firewall Rules API (SuperAdmin RBAC Enforced)
 app.get('/api/admin/firewall/rules', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
   try {
     const { data, error } = await supabaseAdmin
@@ -17832,7 +17834,7 @@ app.post('/api/admin/firewall/unblock', verifyAdminJWT, requireSuperAdmin, async
 
 // Note: Mail system handlers (/api/admin/mail/compose, /api/admin/mail/upload-attachment, /api/admin/mail/logs) are defined above.
 
-// ============ NEW: Assign Exam to Student (Personal Assignment) ============
+// NEW: Assign Exam to Student (Personal Assignment)
 app.post('/api/admin/students/:id/assign-exam', verifyAdminJWT, async (req, res) => {
   const { id: studentId } = req.params;
   const targetExamId = extractAssignExamId(req.body);
@@ -18190,9 +18192,9 @@ function renderHtmlErrorGate({ status = 403, title = "That's an error.", message
 </html>`;
 }
 
-// ==============================================================================
+// =
 // HRTA SHIELD — STUDENT BATCHES & GATED EXAMS API SUITE
-// ==============================================================================
+// =
 
 // Modularized Batch Catalog, CRUD, Email Invite, Banner Upload & Enrollment Routes mounted on /api via:
 //   - backend/app/routes/batchRoutes.js
@@ -18341,7 +18343,7 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
 // Institutional Data Export, Branding, Webhooks & Bulk Import routes are mounted cleanly
 // via createAdminExportWebhookImportRoutes() in backend/app/routes/adminExportWebhookImportRoutes.js
 
-// ============ LIVE INVIGILATOR EXAM-HALL CONTROL PLANE ============
+// LIVE INVIGILATOR EXAM-HALL CONTROL PLANE
 app.post('/api/admin/exams/:examId/broadcast', verifyAdminJWT, async (req, res) => {
   try {
     const examId = String(req.params.examId || '').trim();
@@ -19369,9 +19371,9 @@ async function seedGenesisAuditLog() {
 
 
 
-// ==============================================================================
+// =
 // HRTA SHIELD — SIGNED SCORECARD PUBLIC VERIFICATION SYSTEM
-// ==============================================================================
+// =
 
 // 10. POST /api/send-scorecard-email — Generates signed token link and dispatches scorecard email via outbox
 app.post('/api/send-scorecard-email', verifyUserJWT, async (req, res) => {
@@ -19576,9 +19578,9 @@ app.get('/api/scorecard/public-verify', authLimiter, async (req, res) => {
 
 // SuperAdmin Console routes are mounted cleanly via createSuperAdminRoutes() in backend/app/routes/superAdminRoutes.js
 
-// ============================================================
+// =
 // HRTA — ACCESS POLICY MANAGEMENT APIS
-// ============================================================
+// =
 
 // GET /api/admin/policies/system — Get global system policy
 app.get('/api/admin/policies/system', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
@@ -19618,7 +19620,7 @@ app.get('/api/admin/policies/student/:studentId', verifyAdminJWT, requireSuperAd
 // PUT /api/admin/policies/student/:studentId — Unified alias to canonical student override handler
 app.put('/api/admin/policies/student/:studentId', verifyAdminJWT, requireSuperAdmin, handleUpdateStudentPolicyOverride);
 
-// ============ API 404 & FRONTEND SPA SERVING ============
+// API 404 & FRONTEND SPA SERVING
 app.all('/api/*', (req, res) => {
   return res.status(404).json({
     error: "Not Found — Endpoint Not Found",
@@ -19671,12 +19673,10 @@ app.use((err, req, res, next) => {
   });
 });
 
-// ============ START SERVER ============
+// Start server
 export const server = app.listen(PORT, '0.0.0.0', async () => {
   const storeStats = getDistributedStoreStats();
-  console.log(`========================================`);
-  console.log(`🚀 Server running on http://0.0.0.0:${PORT} (instance=${storeStats.instanceId}, redis=${storeStats.redisConfigured}, workers=${storeStats.backgroundWorkersEnabled})`);
-  console.log(`========================================`);
+  console.log(`Server running on http://0.0.0.0:${PORT} (instance=${storeStats.instanceId}, redis=${storeStats.redisConfigured}, workers=${storeStats.backgroundWorkersEnabled})`);
 
   // Initialize Turso SQLite Edge database schema and indexes
   try {

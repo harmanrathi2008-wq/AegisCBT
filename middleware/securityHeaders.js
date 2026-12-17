@@ -101,7 +101,7 @@ const helmetMiddleware = helmet({
       mediaSrc: ["'self'", "blob:", "data:"],
       workerSrc: ["'self'", "blob:"],
       manifestSrc: ["'self'"],
-      frameAncestors: ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.usercontent.goog", "https://*.run.app"],
+      frameAncestors: ["'self'"],
       baseUri: ["'self'"],
       formAction: ["'self'", "https://api.razorpay.com", "https://checkout.razorpay.com", "https://payments.cashfree.com", "https://checkout.stripe.com"],
       objectSrc: ["'none'"],

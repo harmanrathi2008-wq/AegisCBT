@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import { getAuthToken } from '@/lib/authToken'
 import { apiClient } from '@/lib/api'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -36,18 +35,7 @@ export default function StudentProfile() {
 
   const loadStudentData = async () => {
     try {
-      // Self-healing fallback: if studentSessionToken is missing, attempt to recover from Supabase session
-      let token = sessionStorage.getItem("studentSessionToken") || '';
-      if (!token) {
-        token = await getAuthToken();
-      }
-      const apiBaseUrl = (import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : ''));
-      
-      const response = await fetch(`${apiBaseUrl}/api/student/profile?studentId=${studentId}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
+      const response = await apiClient(`/api/student/profile?studentId=${encodeURIComponent(studentId || '')}`);
       if (!response.ok) {
         throw new Error('Failed to fetch candidate details');
       }
@@ -82,18 +70,8 @@ export default function StudentProfile() {
   const handleUpdateProfile = async () => {
     setSaving(true)
     try {
-      let token = sessionStorage.getItem("studentSessionToken") || '';
-      if (!token) {
-        token = await getAuthToken();
-      }
-      const apiBaseUrl = (import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : ''));
-
-      const response = await fetch(`${apiBaseUrl}/api/student/profile/update`, {
+      const response = await apiClient('/api/student/profile/update', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
         body: JSON.stringify({
           studentId: studentId,
           phone: profile.phone,
@@ -120,18 +98,8 @@ export default function StudentProfile() {
 
     setSaving(true)
     try {
-      let token = sessionStorage.getItem("studentSessionToken") || '';
-      if (!token) {
-        token = await getAuthToken();
-      }
-      const apiBaseUrl = (import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : ''));
-
-      const response = await fetch(`${apiBaseUrl}/api/student/profile/update`, {
+      const response = await apiClient('/api/student/profile/update', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
         body: JSON.stringify({
           studentId: studentId,
           parent_pin: parentPin

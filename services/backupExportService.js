@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Institutional Backup, Export & Restore Verification Service
- * ======================================================================
  * Provides schools and coaching institutes with:
  *  - Deterministic JSON backup snapshots with SHA-256 integrity manifests
  *  - Safe CSV export for exam results & proctoring review summaries (with formula-injection neutralization)

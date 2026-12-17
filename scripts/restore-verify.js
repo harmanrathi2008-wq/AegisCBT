@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
  * AegisCBT — Backup Verification & Restore Dry-Run CLI
- * ====================================================
  * Verifies a backup snapshot's SHA-256 manifest, per-table checksums, and audit log
  * hash-chain integrity, then prints an ordered foreign-key-safe restore plan.
  *

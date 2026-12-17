@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
  * AegisCBT — Institutional Backup & Export CLI
- * ============================================
  * Exports a verified JSON snapshot (with SHA-256 table checksums + manifest hash)
  * and optional RFC-4180 CSV exam result sheets from Supabase.
  *

@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — High-Speed Block Manager & RAM Cache Middleware
- * =============================================================
  * Provides sub-millisecond (~0.01ms) IP block enforcement using an in-memory
  * RAM Cache synchronized automatically every 30 seconds with the Dedicated Security Database.
  */

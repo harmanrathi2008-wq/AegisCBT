@@ -1,6 +1,5 @@
 /**
  * HRTA Portal — Pure & Distributed AI Quota Policy Service
- * ========================================================
  * Centralizes deterministic AI quota resolution (daily/hourly/minute),
  * IST calendar-day window boundaries, reset-window timestamp extraction,
  * distributed Redis cache/lockout synchronization, and burst/hourly guards

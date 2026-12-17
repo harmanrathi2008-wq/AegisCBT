@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Super-Admin Real-Time Webhook, Voucher & Storage/API Analytics Router
- * ================================================================================
  * Strictly server-authoritative & zero-mock telemetry endpoints:
  *   - GET /api/admin/payments/webhook-logs
  *   - GET /api/admin/vouchers/analytics

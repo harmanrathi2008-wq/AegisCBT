@@ -1,6 +1,5 @@
 /**
  * HRTA Portal — Enterprise IP Firewall Middleware (Unified Blocklist)
- * ====================================================================
  * Blocks requests from banned IPs using the unified blockManager RAM cache.
  * Eliminates the previous dual-blocklist gap (was 60s lag; now instant via
  * blockManager's 30-second sync cycle).

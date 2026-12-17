@@ -28,7 +28,7 @@
  * Position in pipeline: immediately after verifyCloudflareSecret (Layer 1).
  */
 
-// ─── Paths that are allowed to bypass the CF header requirement ──────────────
+// Paths that are allowed to bypass the CF header requirement
 // These are endpoints hit directly by monitoring services (UptimeRobot, cron)
 // that do NOT route through Cloudflare but must always respond with 200.
 import crypto from 'crypto';

@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — Threat Scorer & MITRE ATT&CK Mapping Engine
- * ========================================================
  * Evaluates security events, calculates a quantitative 0-100 threat score,
  * and maps events to MITRE ATT&CK tactics, techniques, and categories.
  */

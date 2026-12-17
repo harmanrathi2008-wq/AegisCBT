@@ -100,7 +100,7 @@ export const apiLimiter = rateLimit({
   skip: isExamOrTelemetryRoute,
 });
 
-// ─── Auth / Onboarding Route Rate Limiter (Exam-Hall NAT-Safe) ────────────────
+// Auth / Onboarding Route Rate Limiter (Exam-Hall NAT-Safe)
 // Applies to: /api/student/login, /api/admin/login, /api/send-*-otp,
 //             /api/verify-otp, /api/verify-mfa, /api/setup-mfa,
 //             /api/logout, /api/verify-turnstile, /api/verify-recaptcha
@@ -193,7 +193,7 @@ export const wakeupLimiter = rateLimit({
   skip: (req) => req.method === 'OPTIONS',
 });
 
-// ─── Public Student Application & OTP Limiters (Durable, Horizontal-Scale) ─────
+// Public Student Application & OTP Limiters (Durable, Horizontal-Scale)
 import { createDurableRateLimiter, hashRateLimitIdentifier } from '../services/rateLimiterService.js';
 
 // Application submission & OTP request security limiter: 5 requests per 1 minute (60s) per IP

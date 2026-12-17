@@ -1,6 +1,5 @@
 /**
  * Real-Time Payment Webhook, Idempotency Replay, Voucher & Storage/API Telemetry Engine
- * ====================================================================================
  * Pure aggregation functions + bounded in-memory runtime collectors.
  * Zero mock baselines: every metric starts at 0 and reflects live requests or DB state.
  */

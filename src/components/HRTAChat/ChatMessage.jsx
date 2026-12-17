@@ -7,7 +7,7 @@ import 'katex/dist/katex.min.css';
 import MermaidDiagram from './MermaidDiagram';
 import PhysicsDiagramRenderer from './PhysicsDiagramRenderer';
 import { Copy, Check } from 'lucide-react';
-import { GeminiStarMark } from './ChatHeader';
+import { PrismStarMark } from './ChatHeader';
 
 /**
  * Normalizes LaTeX brackets and escapes so KaTeX renders cleanly
@@ -61,9 +61,7 @@ function CodeBlock({ lang, codeString }) {
   );
 }
 
-/**
- * Borderless Gemini Web Markdown + KaTeX Renderer
- */
+/* Borderless Markdown + KaTeX Renderer */
 function MarkdownKatexRenderer({ content, isTypingActive }) {
   const normalized = normalizeEducationalContent(content);
 
@@ -232,7 +230,7 @@ export default function ChatMessage({ message }) {
   return (
     <div className="w-full mb-9 flex items-start gap-3.5 sm:gap-4">
       <div className="mt-1 shrink-0">
-        <GeminiStarMark className="w-6 h-6" spinning={isTyping} />
+        <PrismStarMark className="w-6 h-6" spinning={isTyping} />
       </div>
 
       <div className="flex-1 min-w-0">

@@ -16,11 +16,8 @@ import {
   extractSuccessQuotaUpdate
 } from './chatStateUtils';
 
-/**
- * Gemini Midnight Radial Canvas (matching reference screenshot)
- * Deep pitch-charcoal #0C0D10 canvas with a soft centered midnight-sapphire halo
- */
-const GeminiMidnightCanvas = React.memo(() => (
+// Soft centered radial canvas backdrop
+const PrismMidnightCanvas = React.memo(() => (
   <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-[#080A0F]">
     {/* Centered Crystal Emblem Prism Radial Bloom behind hero & composer */}
     <div
@@ -559,7 +556,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
 
   return (
     <div className="relative h-full min-h-screen w-full text-[#ECEEF2] flex flex-col font-sans selection:bg-[#7CA8FF]/30 selection:text-white overflow-hidden bg-[#0C0D10]">
-      <GeminiMidnightCanvas />
+      <PrismMidnightCanvas />
 
       {/* Sleek Left Sidebar */}
       <AISidebar
@@ -599,7 +596,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
         />
 
         {!hasMessages ? (
-          /* CENTERED HERO LAYOUT — Exact Gemini Reference Composition */
+          /* Centered Empty-State Hero Layout */
           <main className="flex-1 w-full overflow-y-auto flex flex-col items-center justify-center px-4 sm:px-6 pb-14 pt-4">
             <div className="w-full max-w-[680px] mx-auto flex flex-col items-center">
               <h1 className="text-[28px] sm:text-[34px] font-normal tracking-tight text-[#ECEEF2] text-center mb-7 text-balance">
@@ -609,7 +606,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
               {/* Centered Floating Composer Pill */}
               {renderComposerOrGuard()}
 
-              {/* Clean Borderless Starter Suggestions (matching reference screenshot) */}
+              {/* Starter Prompt Suggestions */}
               {!isAccessDenied && !aiLockout && (
                 <div className="w-full max-w-[540px] mt-8 space-y-1">
                   {STARTER_PROMPTS.map((starter) => (

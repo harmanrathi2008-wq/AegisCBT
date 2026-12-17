@@ -207,3 +207,24 @@ test('SOAR engine never IP-bans shared school NAT routers on student exam/login 
   assert.ok(idsSrc.includes('isStudentNatAuthPath'));
   assert.ok(idsSrc.includes('autoBanExempt: isStudentNatAuthPath'));
 });
+
+test('Codebase hygiene, CSP frameAncestors, public CSRF, and brand refactoring invariants hold', () => {
+  assert.equal(fs.existsSync(path.join(ROOT, 'public/assets/aistudio')), false, 'Orphan aistudio assets folder must be deleted');
+
+  const secHdrSrc = readRel('middleware/securityHeaders.js');
+  assert.equal(secHdrSrc.includes('aistudio.google.com'), false, 'CSP frameAncestors must not trust aistudio.google.com');
+
+  const srvSrc = readRel('server.js');
+  assert.ok(srvSrc.includes("'/api/public/verify-scorecard'"), 'Public scorecard verification must bypass CSRF block when unauthenticated');
+  assert.ok(srvSrc.includes("'/api/contact'"), 'Public contact form must bypass CSRF block when unauthenticated');
+
+  const verifyViewSrc = readRel('src/pages/public/VerifyScorecardSearch.jsx');
+  assert.ok(verifyViewSrc.includes("apiClient('/api/public/verify-scorecard'"));
+
+  const profileSrc = readRel('src/pages/student/StudentProfile.jsx');
+  assert.equal(/\bfetch\s*\(/.test(profileSrc), false, 'StudentProfile should use centralized apiClient with credentials/CSRF');
+
+  const chatSrc = readRel('src/components/HRTAChat/HRTAChat.jsx');
+  const cssSrc = readRel('src/index.css');
+  assert.equal(/GeminiMidnightCanvas|GeminiStarMark|animate-gemini/i.test(chatSrc + cssSrc), false);
+});

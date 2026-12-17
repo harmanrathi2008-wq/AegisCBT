@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Server-Authoritative Exam Integrity & Telemetry Replay Guard
- * =======================================================================
  * Pure, decoupled logic for:
  *  1. Deterministic per-candidate question & option randomization from a server-side seed
  *     (so leaked screenshots are far less useful, while reloads keep identical order).

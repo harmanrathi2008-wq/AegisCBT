@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — DB-Driven Rule Inspection Engine (WAF)
- * ====================================================
  * Inspects incoming HTTP request headers, query strings, and body payloads
  * for SQL Injection (SQLi), XSS, Path Traversal, Command Injection, PowerShell/CMD scripts,
  * and automated bot scanner signatures.

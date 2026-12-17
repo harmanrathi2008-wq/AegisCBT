@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Layer 5 Middleware: AI Predictive Anomaly Shield
- * ==============================================================
  * Wraps Tier 5A (fast local heuristics + awaited distributed velocity check)
  * and Tier 5B (async Groq deep inspection).
  */

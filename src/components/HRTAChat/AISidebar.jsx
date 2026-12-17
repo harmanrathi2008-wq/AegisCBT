@@ -13,7 +13,7 @@ import {
   ClipboardCheck,
   CheckSquare
 } from 'lucide-react';
-import { GeminiStarMark } from './ChatHeader';
+import { PrismStarMark } from './ChatHeader';
 import { resolveStudentIdentity } from './chatStateUtils';
 
 const QUICK_NAV_ITEMS = [
@@ -92,7 +92,7 @@ export default function AISidebar({
         />
       )}
 
-      {/* Sleek Dark Sidebar matching Gemini Reference */}
+      {/* Collapsible Dark Navigation Sidebar */}
       <aside
         aria-label="Conversation history and navigation"
         className={`fixed top-0 bottom-0 left-0 z-50 w-[264px] bg-[#141518] border-r border-white/[0.06] flex flex-col transition-transform duration-200 ease-out shadow-2xl lg:shadow-none ${
@@ -102,7 +102,7 @@ export default function AISidebar({
         {/* Top Row: Brand Left, Search + Collapse Right */}
         <div className="h-14 px-3.5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 pl-1">
-            <GeminiStarMark className="w-5 h-5" />
+            <PrismStarMark className="w-5 h-5" />
             <span className="font-medium text-[#ECEEF2] text-[15px] tracking-tight">
               HRTA AI
             </span>

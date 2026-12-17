@@ -177,7 +177,7 @@ export default function ResultsManagement() {
     }
   }
 
-  // --- Personal Assignments Actions ---
+  // Personal Assignments Actions
   const handleAssignPersonally = async (e) => {
     e.preventDefault()
     if (!selectedStudent || !selectedExam) {

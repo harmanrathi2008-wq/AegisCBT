@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Distributed State Store (Upstash Redis REST + Bounded Local LRU)
- * ==============================================================================
  * Provides horizontally scalable shared state across Node instances without
  * requiring extra native socket drivers. Automatically uses Upstash Redis REST
  * when configured (UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN) and falls

@@ -1,6 +1,5 @@
 /**
  * HRTA Shield — Dedicated Security Database Client Module
- * =======================================================
  * Manages connections to the isolated HRTA Shield Security Database (`security` schema).
  * Interacts exclusively via service_role to ensure zero REST exposure to public clients.
  */

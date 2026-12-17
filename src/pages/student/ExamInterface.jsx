@@ -147,7 +147,7 @@ export default function ExamInterface() {
           source: Track.Source.Microphone
         }).catch(err => console.warn("[HRTA LiveKit] Failed to republish microphone track:", err));
       }
-      console.log("[HRTA LiveKit] ♻️ Republished recovered camera & microphone tracks.");
+      console.log("[HRTA LiveKit] Republished recovered camera & microphone tracks.");
     } catch (err) {
       console.warn("[HRTA LiveKit] Error during track republish:", err);
     }
@@ -1084,14 +1084,14 @@ export default function ExamInterface() {
     );
 
     if (!isProctoringActive) {
-      console.log("[HRTA Proctor] ℹ️ Proctoring is disabled for this exam by SuperAdmin. Skipping camera & proctoring initialization.");
+      console.log("[HRTA Proctor] Proctoring disabled for this exam; skipping camera initialization.");
       return;
     }
 
     let stream = null;
     let pollingInterval = null;
     const channelName = `exam_proctor_${userId}`;
-    console.log(`[HRTA Proctor] 📡 Student joining signaling channel: "${channelName}"`);
+    console.log(`[HRTA Proctor] Student joining signaling channel: "${channelName}"`);
     const channel = supabase.channel(channelName, {
       config: {
         broadcast: { self: false, ack: false },
@@ -1196,7 +1196,7 @@ export default function ExamInterface() {
         await room.connect(data.url, data.token);
         livekitRoomRef.current = room;
         livekitNextRetryAtRef.current = 0;
-        console.log("[HRTA LiveKit] ✅ Successfully connected to LiveKit room:", data.room);
+        console.log("[HRTA LiveKit] Connected to LiveKit room:", data.room);
 
         // If a P2P fallback connection was active while SFU was recovering, tear it down to avoid double encoding
         if (peerConnectionRef.current) {
@@ -1215,7 +1215,7 @@ export default function ExamInterface() {
                 source: Track.Source.Camera,
                 simulcast: true
               });
-              console.log("[HRTA LiveKit] 📹 Camera video track published (simulcast enabled).");
+              console.log("[HRTA LiveKit] Camera video track published (simulcast enabled).");
             } catch (e) {
               console.warn("[HRTA LiveKit] Failed to publish camera video track:", e);
             }
@@ -1227,7 +1227,7 @@ export default function ExamInterface() {
                 name: 'microphone',
                 source: Track.Source.Microphone
               });
-              console.log("[HRTA LiveKit] 🎙️ Microphone audio track published.");
+              console.log("[HRTA LiveKit] Microphone audio track published.");
             } catch (e) {
               console.warn("[HRTA LiveKit] Failed to publish audio track:", e);
             }
@@ -1245,7 +1245,7 @@ export default function ExamInterface() {
                 source: Track.Source.ScreenShare,
                 simulcast: false
               });
-              console.log("[HRTA LiveKit] 🖥️ Screen share track published.");
+              console.log("[HRTA LiveKit] Screen share track published.");
             } catch (e) {
               console.warn("[HRTA LiveKit] Failed to publish screen share track:", e);
             }
@@ -1304,7 +1304,7 @@ export default function ExamInterface() {
 
       const pc = new RTCPeerConnection({ iceServers });
       peerConnectionRef.current = pc;
-      console.log("[HRTA Proctor] ✅ RTCPeerConnection created with WebRTC config.");
+      console.log("[HRTA Proctor] RTCPeerConnection created with WebRTC config.");
 
       pc.onconnectionstatechange = () => {
         console.log("[HRTA Proctor] WebRTC Connection State Changed:", pc.connectionState);
@@ -1362,7 +1362,7 @@ export default function ExamInterface() {
         }
       };
 
-      console.log("[HRTA Proctor] ⏳ Creating SDP offer...");
+      console.log("[HRTA Proctor] Creating SDP offer...");
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
@@ -1373,7 +1373,7 @@ export default function ExamInterface() {
         headers: getHeaders(),
         body: JSON.stringify({ offer: encryptedOffer })
       });
-      console.log("[HRTA Proctor] ✅ E2E Encrypted SDP offer sent to backend.");
+      console.log("[HRTA Proctor] Encrypted SDP offer sent to backend.");
       isConnectingRef.current = false;
     }
 
@@ -1783,7 +1783,7 @@ export default function ExamInterface() {
             // Self-healing: Check if admin public key changed (admin refreshed or new admin session)
             const currentAdminPubStr = pollData.adminPubkey ? (typeof pollData.adminPubkey === 'string' ? pollData.adminPubkey : JSON.stringify(pollData.adminPubkey)) : null;
             if (currentAdminPubStr && currentAdminPubStr !== lastAdminPubkeyRef.current) {
-              console.log("[HRTA Proctor] 🔄 Admin public key changed (admin reload/reconnect). Resetting P2P WebRTC...");
+              console.log("[HRTA Proctor] Admin public key changed on reconnect; resetting P2P WebRTC.");
               lastAdminPubkeyRef.current = currentAdminPubStr;
 
               if (peerConnectionRef.current) {
@@ -1803,7 +1803,7 @@ export default function ExamInterface() {
 
             // Self-healing: if P2P connection failed or disconnected, clear it to trigger a new offer
             if (peerConnectionRef.current && (peerConnectionRef.current.connectionState === "failed" || peerConnectionRef.current.connectionState === "disconnected")) {
-              console.log("[HRTA Proctor] ⚠️ WebRTC P2P connection failed/disconnected. Clearing peer connection to retry...");
+              console.log("[HRTA Proctor] WebRTC P2P disconnected; clearing peer connection to retry.");
               try { peerConnectionRef.current.close(); } catch (e) {}
               peerConnectionRef.current = null;
               isConnectingRef.current = false;
@@ -1820,7 +1820,7 @@ export default function ExamInterface() {
             if (pollData.answer && peerConnectionRef.current && sharedKeyRef.current) {
               if (peerConnectionRef.current.signalingState !== "stable") {
                 const decryptedAns = await decryptPayload(pollData.answer, sharedKeyRef.current);
-                console.log("[HRTA Proctor] 📥 Decrypted SDP_ANSWER received from admin.");
+                console.log("[HRTA Proctor] Decrypted SDP_ANSWER received from admin.");
                 await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(decryptedAns));
 
                 // Flush queued student candidates
@@ -2176,7 +2176,7 @@ export default function ExamInterface() {
               source: Track.Source.ScreenShare,
               simulcast: false
             });
-            console.log("[HRTA LiveKit] 🖥️ Screen share track dynamically published to room.");
+            console.log("[HRTA LiveKit] Screen share track dynamically published to room.");
           } catch (lkErr) {
             console.warn("[HRTA LiveKit] Failed to dynamically publish screen track:", lkErr);
           }

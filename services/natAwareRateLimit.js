@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Exam-Hall NAT-Aware Rate Limiting Helper
- * ====================================================
  * Real schools and coaching institutes routinely put 100–500 candidates behind a single
  * campus NAT IP. Pure IP-based rate limits lock out legitimate exam halls at exam start
  * and simultaneous auto-submission.

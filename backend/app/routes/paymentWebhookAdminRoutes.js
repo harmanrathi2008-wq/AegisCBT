@@ -1,6 +1,5 @@
 /**
  * AegisCBT — Modular Payment Webhook & Super-Admin Voucher/Ledger Router
- * ============================================================================
  * Extracted from server.js into a dedicated ~430-line module handling:
  *   - Fail-closed raw-bytes payment webhook handlers (Razorpay, Cashfree, Stripe)
  *   - Super-Admin hashed voucher creation/listing/toggling (with per_student_limit)

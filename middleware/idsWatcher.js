@@ -1,6 +1,5 @@
 /**
  * HRTA AEGIS — Layer 1: Watch (IDS Passive Telemetry Camera)
- * ============================================================
  * Non-blocking HTTP sensor attached to request/response lifecycle.
  * Spots unauthorized probes, 401/403 spikes, 404 route enumeration, and 5xx anomalies
  * and streams structured telemetry into the IDS security event queue.
