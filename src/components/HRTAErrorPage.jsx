@@ -74,7 +74,7 @@ export default function HRTAErrorPage({
   }, [status, title, subtitle, message]);
 
   return (
-    <div className="min-h-screen w-full bg-[#080A0F] text-white font-sans flex flex-col justify-between relative overflow-hidden selection:bg-cyan-300 selection:text-[#080A0F]">
+    <div className="aegis-error-page min-h-screen w-full bg-[#080A0F] text-white font-sans flex flex-col justify-between relative overflow-hidden selection:bg-cyan-300 selection:text-[#080A0F]">
       
       {/* Prism Radial Atmospheric Glow */}
       <div className="aegis-ambient-glow" />
@@ -82,14 +82,16 @@ export default function HRTAErrorPage({
 
       {/* TOP HEADER */}
       <header className="w-full max-w-7xl mx-auto px-6 sm:px-12 py-6 flex items-center justify-between relative z-10">
-        <div 
+        <button
+          type="button"
           onClick={() => navigate('/')}
-          className="flex items-center gap-3.5 cursor-pointer group transition-transform duration-200 hover:scale-[1.01]"
+          className="flex items-center gap-3.5 cursor-pointer group transition-transform duration-200 hover:scale-[1.01] text-left"
+          aria-label="Return to HRTA Aegis home"
         >
           <img
             src="/assets/brand/aegis-emblem.png"
             alt="HRTA Aegis"
-            className="h-12 w-12 rounded-2xl object-cover bg-black border border-cyan-400/25 shadow-[0_0_20px_rgba(6,182,212,0.22)]"
+            className="h-12 w-12 rounded-full object-contain p-0.5 bg-black border border-cyan-400/25 shadow-[0_0_20px_rgba(6,182,212,0.22)]"
           />
           <div className="flex flex-col">
             <span className="text-2xl font-black text-white tracking-tight leading-none group-hover:text-zinc-300 transition-colors">
@@ -99,7 +101,7 @@ export default function HRTAErrorPage({
               HRTA AEGIS
             </span>
           </div>
-        </div>
+        </button>
       </header>
 
       {/* MAIN CONTENT CONTAINER */}
@@ -282,7 +284,7 @@ export default function HRTAErrorPage({
             <img
               src="/assets/brand/aegis-emblem.png"
               alt="HRTA Aegis"
-              className="h-8 w-8 rounded-full object-cover bg-black border border-cyan-400/25"
+              className="h-8 w-8 rounded-full object-contain p-0.5 bg-black border border-cyan-400/25"
             />
             <div className="flex flex-col text-left">
               <span className="font-extrabold text-white text-sm leading-none">HRTA</span>

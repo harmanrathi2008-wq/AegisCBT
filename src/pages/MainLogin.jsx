@@ -366,7 +366,7 @@ const MainLogin = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-slate-100 font-sans flex flex-col relative overflow-x-clip selection:bg-cyan-500/30 selection:text-white">
+    <div className="aegis-login-page min-h-screen bg-[#080A0F] text-slate-100 font-sans flex flex-col relative overflow-x-clip selection:bg-cyan-500/30 selection:text-white">
       <div className="aegis-ambient-glow" />
       <HRTACosmicBackground />
 
@@ -377,7 +377,7 @@ const MainLogin = () => {
             <img
               src="/assets/brand/aegis-emblem.png"
               alt="HRTA Aegis"
-              className="h-9 w-9 rounded-xl object-cover bg-[#0E131D] border border-white/[0.12] shrink-0"
+              className="h-9 w-9 rounded-full object-contain p-0.5 bg-[#0E131D] border border-white/[0.12] shrink-0"
             />
             <div className="min-w-0">
               <div className="text-white font-bold text-sm sm:text-base tracking-tight leading-none">

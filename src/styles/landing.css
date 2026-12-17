@@ -317,6 +317,381 @@ img, video, canvas, svg {
     inset 0 1px 3px rgba(0, 0, 0, 0.55);
 }
 
+/* Crystal Observatory: shared public-page art direction */
+:root {
+  --aegis-ink: #06090f;
+  --aegis-panel: #0d131d;
+  --aegis-blue: #58a6ff;
+  --aegis-cyan: #76e7f7;
+  --aegis-teal: #75e0bd;
+  --aegis-line: rgba(205, 225, 255, 0.12);
+  --aegis-copy: #aab7c7;
+}
+
+.landing-scroll {
+  background:
+    radial-gradient(ellipse 68% 34% at 50% 0%, rgba(22, 93, 174, 0.14), transparent 72%),
+    var(--aegis-ink) !important;
+}
+
+.landing-scroll .aegis-ambient-glow {
+  background:
+    radial-gradient(ellipse 60% 32% at 50% 0%, rgba(24, 102, 196, 0.12), transparent 78%),
+    var(--aegis-ink) !important;
+}
+
+.landing-scroll .aurora-border-card,
+.landing-scroll .aurora-border-card-active {
+  background: linear-gradient(155deg, rgba(17, 27, 41, 0.92), rgba(9, 14, 23, 0.96));
+  border: 1px solid var(--aegis-line);
+  border-radius: 1.125rem;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.24), inset 0 1px rgba(255, 255, 255, 0.045);
+  backdrop-filter: blur(14px);
+}
+
+.landing-scroll .aurora-border-card::before,
+.landing-scroll .aurora-border-card-active::before {
+  animation: none;
+  opacity: 0.12;
+}
+
+.landing-scroll .aurora-border-card::after,
+.landing-scroll .aurora-border-card-active::after {
+  box-shadow: none;
+  opacity: 0.35;
+}
+
+.landing-scroll .aurora-border-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(118, 231, 247, 0.3);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.3), 0 0 24px rgba(32, 140, 203, 0.08);
+}
+
+.landing-scroll .apple-pill-btn,
+.aegis-login-page .apple-pill-btn {
+  min-height: 44px;
+  padding: 0.65rem 1.25rem;
+  color: #07111c;
+  background: linear-gradient(120deg, #e7f7ff, #a9e8f3);
+  border: 1px solid rgba(223, 246, 255, 0.82);
+  box-shadow: 0 5px 18px rgba(63, 172, 222, 0.12), inset 0 1px rgba(255, 255, 255, 0.82);
+  transform: none;
+}
+
+.landing-scroll .apple-pill-btn:hover,
+.aegis-login-page .apple-pill-btn:hover {
+  background: linear-gradient(120deg, #f4fbff, #c1f0f6);
+  box-shadow: 0 8px 24px rgba(63, 172, 222, 0.2), inset 0 1px rgba(255, 255, 255, 0.95);
+  transform: translateY(-1px);
+}
+
+.landing-scroll .apple-pill-btn-outline,
+.aegis-login-page .apple-pill-btn-outline {
+  min-height: 44px;
+  padding: 0.65rem 1.25rem;
+  color: #e7f0fa;
+  background: rgba(15, 24, 36, 0.74);
+  border-color: rgba(193, 218, 244, 0.17);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.035);
+  transform: none;
+}
+
+.landing-scroll .apple-pill-btn-outline:hover,
+.aegis-login-page .apple-pill-btn-outline:hover {
+  color: white;
+  background: rgba(27, 46, 64, 0.86);
+  border-color: rgba(118, 231, 247, 0.34);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  transform: translateY(-1px);
+}
+
+.aegis-hero {
+  min-height: min(790px, calc(100svh - 74px));
+  color: #f4f8fc;
+  background:
+    radial-gradient(ellipse 36% 54% at 76% 48%, rgba(0, 105, 210, 0.13), transparent 76%),
+    linear-gradient(180deg, rgba(7, 12, 21, 0.2), rgba(6, 9, 15, 0.08));
+}
+
+.aegis-hero-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.19;
+  background-image: linear-gradient(rgba(146, 187, 226, 0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(146, 187, 226, 0.07) 1px, transparent 1px);
+  background-size: 76px 76px;
+  mask-image: linear-gradient(to bottom, black, transparent 88%);
+}
+
+.aegis-hero-content { min-height: inherit; }
+
+.aegis-eyebrow {
+  color: #c2d1df;
+  font: 600 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.19em;
+}
+
+.aegis-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aegis-teal);
+  box-shadow: 0 0 12px rgba(117, 224, 189, 0.62);
+}
+
+.aegis-hero-title {
+  max-width: 12ch;
+  font-size: clamp(3.2rem, 7vw, 6.25rem);
+  font-weight: 600;
+  line-height: 0.99;
+  letter-spacing: -0.065em;
+  text-wrap: balance;
+}
+
+.aegis-hero-title span {
+  display: block;
+  color: transparent;
+  background: linear-gradient(110deg, #fff 8%, #b7dfff 53%, #68d9e8 86%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.aegis-hero-primary,
+.aegis-hero-secondary {
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  border-radius: 999px;
+  padding: 0 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+  transition: transform 180ms ease, background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.aegis-hero-primary {
+  color: #04101d;
+  background: linear-gradient(120deg, #d8f6ff, #83ddf1 72%, #92efd0);
+  box-shadow: 0 8px 26px rgba(69, 190, 229, 0.16), inset 0 1px rgba(255, 255, 255, 0.8);
+}
+
+.aegis-hero-secondary {
+  color: #e7eef6;
+  border: 1px solid rgba(206, 224, 245, 0.18);
+  background: rgba(14, 22, 33, 0.58);
+}
+
+.aegis-hero-primary:hover,
+.aegis-hero-secondary:hover { transform: translateY(-2px); }
+.aegis-hero-secondary:hover { border-color: rgba(118, 231, 247, 0.38); background: rgba(22, 41, 59, 0.78); }
+.aegis-hero-primary:active,
+.aegis-hero-secondary:active { transform: translateY(0) scale(0.985); }
+
+.aegis-crystal-stage {
+  isolation: isolate;
+  min-width: 0;
+  perspective: 1000px;
+}
+
+.aegis-stage-halo {
+  position: absolute;
+  inset: 17%;
+  z-index: -2;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(31, 158, 233, 0.2), rgba(11, 89, 179, 0.08) 42%, transparent 72%);
+  filter: blur(30px);
+  animation: aegis-halo-breathe 8s ease-in-out infinite alternate;
+}
+
+.aegis-crystal-frame {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: min(76%, 410px);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid rgba(177, 224, 255, 0.11);
+  border-radius: 50%;
+  background: radial-gradient(circle at 46% 40%, rgba(17, 31, 47, 0.2), rgba(5, 9, 15, 0.58) 68%);
+  box-shadow: inset 0 0 48px rgba(57, 156, 223, 0.08), 0 30px 100px rgba(0, 0, 0, 0.35);
+  transform: rotateX(5deg);
+}
+
+.aegis-crystal-image {
+  display: block;
+  width: 90%;
+  height: 90%;
+  object-fit: contain;
+  border-radius: 50%;
+  filter: drop-shadow(0 0 24px rgba(39, 177, 255, 0.18));
+  animation: aegis-crystal-float 7s ease-in-out infinite;
+}
+
+.aegis-orbit {
+  position: absolute;
+  z-index: 0;
+  width: 92%;
+  height: 37%;
+  border: 1px solid rgba(98, 206, 247, 0.26);
+  border-radius: 50%;
+  box-shadow: 0 0 20px rgba(39, 157, 222, 0.07), inset 0 0 16px rgba(39, 157, 222, 0.04);
+}
+
+.aegis-orbit span {
+  position: absolute;
+  top: 7%;
+  left: 17%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #8deaff;
+  box-shadow: 0 0 12px #48cfff;
+}
+
+.aegis-orbit-one { transform: rotate(-27deg); animation: aegis-orbit-turn 26s linear infinite; }
+.aegis-orbit-two { width: 82%; height: 30%; transform: rotate(31deg); border-color: rgba(92, 239, 197, 0.24); animation: aegis-orbit-turn 34s linear infinite reverse; }
+.aegis-orbit-three { width: 104%; height: 45%; transform: rotate(72deg); border-color: rgba(117, 172, 255, 0.12); }
+.aegis-orbit-two span { background: #82edc8; box-shadow: 0 0 12px #3cebb4; }
+.aegis-orbit-three span { display: none; }
+
+.aegis-orbit-caption {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgba(207, 226, 244, 0.74);
+  font: 600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.14em;
+}
+
+.aegis-caption-top { top: 14%; right: 0; }
+.aegis-caption-top svg { color: #7fe5d1; }
+.aegis-caption-bottom { bottom: 13%; left: 5%; }
+.aegis-caption-bottom span { color: #66d8ef; }
+.aegis-stage-crosshair { position: absolute; width: 22px; height: 22px; opacity: 0.55; }
+.aegis-stage-crosshair::before,
+.aegis-stage-crosshair::after { content: ''; position: absolute; background: rgba(147, 209, 241, 0.68); }
+.aegis-stage-crosshair::before { top: 10px; width: 22px; height: 1px; }
+.aegis-stage-crosshair::after { left: 10px; height: 22px; width: 1px; }
+.aegis-crosshair-left { top: 27%; left: 1%; }
+.aegis-crosshair-right { right: 2%; bottom: 28%; }
+
+.aegis-hero-bottom {
+  color: rgba(164, 183, 202, 0.58);
+  font: 600 9px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.17em;
+}
+
+@keyframes aegis-crystal-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes aegis-halo-breathe { from { opacity: 0.65; transform: scale(0.96); } to { opacity: 1; transform: scale(1.04); } }
+@keyframes aegis-orbit-turn { to { rotate: 360deg; } }
+
+@media (max-width: 1023px) {
+  .aegis-hero { min-height: auto; }
+  .aegis-hero-content { min-height: auto; }
+  .aegis-hero-content > div:first-child { padding-bottom: 0; }
+  .aegis-crystal-stage { width: min(82vw, 480px); margin-top: -0.5rem; margin-bottom: 1.5rem; }
+  .aegis-hero-bottom { padding-bottom: 1rem; }
+}
+
+@media (max-width: 640px) {
+  .aegis-hero-title { font-size: clamp(3rem, 14vw, 4.5rem); }
+  .aegis-crystal-stage { width: min(92vw, 390px); }
+  .aegis-orbit-caption { font-size: 8px; letter-spacing: 0.1em; }
+  .aegis-caption-top { right: 2%; }
+  .aegis-caption-bottom { left: 1%; }
+  .aegis-hero-primary, .aegis-hero-secondary { width: 100%; }
+}
+
+.aegis-nav {
+  background: rgba(9, 15, 24, 0.9) !important;
+  border-color: rgba(198, 222, 245, 0.13) !important;
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.3), inset 0 1px rgba(255, 255, 255, 0.04) !important;
+}
+
+.aegis-login-page main {
+  max-width: 72rem;
+  min-height: min(790px, calc(100svh - 64px));
+  align-items: center;
+}
+
+.aegis-login-page main > div > section:first-child {
+  position: relative;
+  isolation: isolate;
+}
+
+.aegis-login-page main > div > section:first-child::after {
+  content: '';
+  position: absolute;
+  right: -2.5rem;
+  bottom: -2.5rem;
+  z-index: -1;
+  width: clamp(130px, 23vw, 250px);
+  aspect-ratio: 1;
+  opacity: 0.11;
+  background: url('/assets/brand/aegis-emblem.png') center / contain no-repeat;
+  filter: drop-shadow(0 0 26px rgba(57, 173, 255, 0.35));
+  pointer-events: none;
+}
+
+.aegis-login-page .aurora-border-card,
+.aegis-login-page .aurora-border-card-active {
+  border-radius: 1.25rem;
+  border-color: rgba(203, 222, 245, 0.14);
+  background: linear-gradient(155deg, rgba(16, 25, 38, 0.97), rgba(8, 13, 22, 0.98));
+  box-shadow: 0 22px 65px rgba(0, 0, 0, 0.32), inset 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.aegis-login-page .aurora-border-card-active::before,
+.aegis-login-page .aurora-border-card::before { animation: none; opacity: 0.12; }
+
+.landing-scroll h1,
+.landing-scroll h2 {
+  text-transform: none !important;
+  letter-spacing: -0.035em;
+}
+
+.landing-scroll h1 { line-height: 1.08; }
+
+.landing-scroll p {
+  text-wrap: pretty;
+}
+
+.landing-scroll section[id],
+.landing-scroll main[id] { scroll-margin-top: 6rem; }
+
+.aegis-public-status {
+  background:
+    radial-gradient(ellipse 72% 42% at 50% 0%, rgba(26, 105, 193, 0.16), transparent 74%),
+    var(--aegis-ink, #06090f) !important;
+}
+
+.aegis-public-status .aegis-ambient-glow,
+.aegis-error-page .aegis-ambient-glow {
+  background:
+    radial-gradient(ellipse 62% 40% at 50% 0%, rgba(20, 123, 208, 0.14), transparent 76%),
+    var(--aegis-ink, #06090f) !important;
+}
+
+.aegis-public-status h1,
+.aegis-error-page h1,
+.aegis-error-page h2 {
+  letter-spacing: -0.04em;
+}
+
+:is(.landing-scroll, .aegis-login-page, .aegis-public-status, .aegis-error-page)
+  :is(a, button, [role='button']):focus-visible {
+  outline: 2px solid #76e7f7;
+  outline-offset: 4px;
+  border-radius: 0.35rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-crystal-image, .aegis-stage-halo, .aegis-orbit { animation: none !important; }
+}
+
 /* Universal Spinning Halo Ring for Preloader */
 @keyframes spinHaloRing {
   0% { transform: rotate(0deg); }

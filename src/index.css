@@ -672,3 +672,65 @@ img, video, svg {
   will-change: transform, opacity;
 }
 
+/* Aegis portal-wide visual layer */
+:root {
+  --aegis-canvas: #070b12;
+  --aegis-surface: #0d131d;
+  --aegis-surface-raised: #111b29;
+  --aegis-hairline: rgba(195, 220, 245, 0.12);
+  --aegis-glow-blue: rgba(65, 156, 255, 0.26);
+  --aegis-glow-cyan: rgba(70, 220, 241, 0.24);
+  --aegis-glow-mint: rgba(110, 238, 196, 0.2);
+}
+
+.aegis-portal-motion {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  max-width: none;
+  pointer-events: none;
+  opacity: 0.46;
+  mix-blend-mode: screen;
+  contain: strict;
+}
+
+.aegis-portal-page {
+  background-image:
+    radial-gradient(ellipse 42% 32% at 96% 8%, rgba(30, 111, 206, 0.075), transparent 76%),
+    radial-gradient(ellipse 36% 28% at 5% 94%, rgba(28, 163, 166, 0.045), transparent 74%);
+  background-repeat: no-repeat;
+}
+
+::selection {
+  color: #f5fbff;
+  background: rgba(44, 156, 231, 0.48);
+}
+
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid rgba(117, 225, 255, 0.96);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px rgba(55, 183, 231, 0.12);
+}
+
+:where(input, select, textarea) {
+  accent-color: #57c9ee;
+}
+
+:where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive) {
+  border-color: var(--aegis-hairline);
+  backface-visibility: hidden;
+}
+
+:where(.aurora-border-card, .aegis-card-interactive):hover {
+  border-color: rgba(106, 222, 248, 0.32);
+}
+
+@media (max-width: 640px) {
+  .aegis-portal-motion { opacity: 0.34; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-portal-motion { display: none; }
+}
+

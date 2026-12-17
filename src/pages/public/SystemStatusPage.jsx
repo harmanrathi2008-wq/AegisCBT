@@ -2,10 +2,11 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Shield } from 'lucide-react';
 import SystemHealthMonitor from '@/components/admin/SystemHealthMonitor';
+import '../../styles/landing.css';
 
 export default function SystemStatusPage() {
   return (
-    <div className="min-h-screen bg-[#080A0F] text-slate-100 px-4 sm:px-6 lg:px-8 py-8 sm:py-12 relative overflow-x-clip">
+    <div className="aegis-public-status min-h-screen bg-[#080A0F] text-slate-100 px-4 sm:px-6 lg:px-8 py-8 sm:py-12 relative overflow-x-clip">
       <div className="aegis-ambient-glow" />
       <div className="relative z-10 max-w-6xl mx-auto space-y-6">
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-5">

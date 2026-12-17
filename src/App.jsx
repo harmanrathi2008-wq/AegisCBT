@@ -192,6 +192,7 @@ import SEOHead from './components/SEOHead'
 import ScrollToTop from './components/ScrollToTop'
 import UniversalPreloader from './components/UniversalPreloader'
 import AegisCardWaveEngine from './components/AegisCardWaveEngine'
+import PortalMotionField from './components/PortalMotionField'
 import OfflineIndicator from './components/OfflineIndicator'
 
 const queryClient = new QueryClient()
@@ -250,6 +251,7 @@ function App() {
               <SEOHead />
               <TelemetryObserver />
               <AegisCardWaveEngine />
+              <PortalMotionField />
               <Routes>
                 {/* Public visitors see the institutional landing page. */}
                 <Route path="/" element={<LandingPage />} />

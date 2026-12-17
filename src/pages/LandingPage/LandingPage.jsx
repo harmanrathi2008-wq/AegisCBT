@@ -96,7 +96,7 @@ const LandingPage = () => {
 
       {/* Main Content Sections */}
       <main ref={mainRef} className="flex-grow z-10 relative">
-        {/* 1. Upper Hero & Crystal Bento Grid Spotlight (immediately visible) */}
+        {/* 1. Hero statement and crystal brand artwork */}
         <HeroSection />
         
         {/* 2. Core Features Showcase Cards */}

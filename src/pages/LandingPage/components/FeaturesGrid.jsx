@@ -73,10 +73,12 @@ const FeaturesGrid = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {features.map((feat) => {
             return (
-              <div
+              <button
                 key={feat.id}
+                type="button"
                 onClick={() => navigate(feat.route)}
-                className="aurora-border-card p-7 cursor-pointer group flex flex-col justify-between"
+                className="aurora-border-card w-full p-7 text-left cursor-pointer group flex flex-col justify-between"
+                aria-label={`Explore ${feat.subtitle}`}
               >
                 <div>
                   {/* Clean Header Kicker & Prism Accent */}
@@ -121,7 +123,7 @@ const FeaturesGrid = () => {
                   </div>
                 </div>
 
-              </div>
+              </button>
             );
           })}
         </div>

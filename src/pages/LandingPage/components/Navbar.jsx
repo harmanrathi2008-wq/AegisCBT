@@ -98,7 +98,7 @@ const Navbar = () => {
     <header className="sticky top-3 sm:top-5 z-50 w-full px-3 sm:px-6 flex justify-center pointer-events-none">
       <nav 
         aria-label="Primary Navigation"
-        className={`pointer-events-auto w-full max-w-6xl ${mobileMenuOpen ? 'rounded-3xl' : 'rounded-full'} bg-[#141518]/95 backdrop-blur-2xl border border-white/[0.1] shadow-[0_20px_50px_rgba(0,0,0,0.75)] px-3 sm:px-5 py-2.5 transition-all duration-300`}
+        className={`aegis-nav pointer-events-auto w-full max-w-6xl ${mobileMenuOpen ? 'rounded-3xl' : 'rounded-full'} bg-[#141518]/95 backdrop-blur-2xl border border-white/[0.1] shadow-[0_20px_50px_rgba(0,0,0,0.75)] px-3 sm:px-5 py-2.5 transition-all duration-300`}
         style={{
           boxShadow: '0 20px 50px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06)'
         }}
@@ -119,7 +119,7 @@ const Navbar = () => {
               <img
                 src={branding.logoUrl || '/assets/brand/aegis-emblem.png'}
                 alt={`${branding.name} Logo`}
-                className="relative h-9 w-9 sm:h-10 sm:w-10 object-cover bg-black rounded-full border border-cyan-400/30 shadow-[0_0_16px_rgba(6,182,212,0.25)] group-hover:scale-105 transition-transform duration-300"
+                className="relative h-9 w-9 sm:h-10 sm:w-10 object-contain p-0.5 bg-black rounded-full border border-cyan-400/25 group-hover:scale-105 transition-transform duration-300"
               />
             </div>
             <div>
