@@ -2,6 +2,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { createExpressRateLimitRedisStore, distributedIncrWithWindow } from '../services/distributedStore.js';
 import { extractRealClientIp } from './blockManager.js';
 import { buildIdentityWeightedRateLimitKey, extractCandidateIdentityKey, NatAwareDualBucketLimiter } from '../services/natAwareRateLimit.js';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 /**
  * Normalizes client IP address using verified edge/socket extraction to prevent
@@ -72,7 +73,8 @@ function withNatIpCeiling(limiter, { prefix, windowMs = 60_000, getIpMax, status
 export function isExamOrTelemetryRoute(req) {
   if (req && typeof req === 'object' && (req.method === 'OPTIONS' || req.method === 'HEAD')) return true;
   const rawUrl = typeof req === 'string' ? req : (req?.originalUrl || req?.path || '');
-  const url = String(rawUrl).split('?')[0].toLowerCase();
+  if (!String(rawUrl).trim()) return false;
+  const url = normalizeCanonicalUrlPath(rawUrl);
 
   // Public non-API web pages, assets, and manifests only (never exempt /api/... paths ending in .js/.png/.svg)
   if (
@@ -134,8 +136,8 @@ export function isExamOrTelemetryRoute(req) {
 const baseApiLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
   max: (req) => {
-    const rawPath = String(req?.originalUrl || req?.path || '').toLowerCase();
-    if (rawPath.startsWith('/api/admin/')) {
+    const cleanPath = normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/');
+    if (cleanPath.startsWith('/api/admin/')) {
       return req.user?.id ? 600 : 120;
     }
     const hasIdentity = Boolean(extractCandidateIdentityKey(req));
@@ -235,7 +237,8 @@ export const adminAuthLimiter = withNatIpCeiling(baseAdminAuthLimiter, {
 const baseHeavyRequestLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
   max: (req) => {
-    if (req.path && req.path.startsWith('/api/admin/')) return 300;
+    const cleanPath = normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/');
+    if (cleanPath.startsWith('/api/admin/')) return 300;
     return extractCandidateIdentityKey(req) ? 40 : 250;
   },
   store: createExpressRateLimitRedisStore({ prefix: 'heavy', windowMs: 60 * 1000 }),
@@ -251,7 +254,7 @@ export const heavyRequestLimiter = withNatIpCeiling(baseHeavyRequestLimiter, {
   prefix: 'heavy',
   windowMs: 60 * 1000,
   skipFn: (req) => req.method === 'OPTIONS',
-  getIpMax: (req) => (req?.path?.startsWith('/api/admin/') ? 600 : (Number(process.env.HEAVY_NAT_IP_MAX_PER_MIN) || 1000)),
+  getIpMax: (req) => (normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/').startsWith('/api/admin/') ? 600 : (Number(process.env.HEAVY_NAT_IP_MAX_PER_MIN) || 1000)),
   buildErrorBody: () => ({ error: 'Rate limit exceeded for heavy operations. Please slow down.' })
 });
 

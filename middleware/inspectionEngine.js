@@ -10,6 +10,7 @@
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { banIpAddress, extractRealClientIp } from './blockManager.js';
 import { fetchSecurityRules } from '../services/securityDbClient.js';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 // WAF Attack Detection Patterns (Precise signatures to avoid false positives on legitimate text/exam data)
 const SQLI_PATTERN = /((\bUNION\s+(ALL\s+)?SELECT\b)|(\bSELECT\s+[\w\s,*`"']+\s+FROM\s+[\w.`"']+\s+(WHERE|ORDER|GROUP|LIMIT|JOIN|HAVING)\b)|(\bDROP\s+(TABLE|DATABASE|VIEW)\b)|(\bTRUNCATE\s+TABLE\b)|(\bINSERT\s+INTO\b[\s\S]*?\bVALUES\b)|(\bDELETE\s+FROM\b)|(' OR '1'='1|' OR 1=1|(?:'|"|\bOR\b|\bAND\b|\bUNION\b)\s*(?:--\s|#|\/\*[\s\S]*?\*\/)|;\s*(DROP|ALTER|DELETE|TRUNCATE)\b))/i;
@@ -366,10 +367,10 @@ export function hrtaWafInspectionMiddleware(req, res, next) {
     .trim();
 
   const userAgent = req.headers['user-agent'] || '';
-  const cleanPath = (req.path || '').toLowerCase();
+  const cleanPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
   const isHealthCheck = [
     '/api/keepalive', '/api/health', '/api/wakeup', '/internal/system/ping'
-  ].some(p => cleanPath === p || cleanPath.startsWith(p));
+  ].some(p => cleanPath === p);
 
   if (isHealthCheck && (!userAgent || !MALICIOUS_SCANNER_USER_AGENTS.test(userAgent))) {
     return next();

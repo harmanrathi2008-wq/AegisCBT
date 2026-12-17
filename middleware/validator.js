@@ -13,17 +13,3 @@ export const validateEmailInput = [
     next();
   }
 ];
-
-// Sanitization rules for general text inputs (preventing XSS scripts)
-export const sanitizeTextInput = (fieldName) => [
-  body(fieldName)
-    .trim()
-    .escape(),
-  (req, res, next) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ error: `Invalid input characters detected in ${fieldName}.` });
-    }
-    next();
-  }
-];

@@ -6,6 +6,7 @@
  */
 
 import express from 'express';
+import { withDistributedLock } from '../../../services/distributedStore.js';
 import {
   UNIFORM_VOUCHER_ERROR,
   sha256Hex,
@@ -52,7 +53,6 @@ export function createPaymentRoutes(deps) {
   } = paymentFlow;
 
   const router = express.Router();
-  const checkoutOrderMutexTails = new Map();
 
   function collectCandidateStudentUuids(authId, student) {
     return Array.from(new Set(
@@ -71,15 +71,11 @@ export function createPaymentRoutes(deps) {
   }
 
   async function serializeCheckoutOp(key, fn) {
-    const prev = checkoutOrderMutexTails.get(key) || Promise.resolve();
-    const run = prev.catch(() => {}).then(fn);
-    const cleanup = run.finally(() => {
-      if (checkoutOrderMutexTails.get(key) === cleanup) {
-        checkoutOrderMutexTails.delete(key);
-      }
+    return withDistributedLock(`checkout:${String(key)}`, fn, {
+      ttlSeconds: 20,
+      waitTimeoutMs: 5000,
+      failOpenOnRedisError: true
     });
-    checkoutOrderMutexTails.set(key, cleanup);
-    return run;
   }
 
   function getClientIp(req) {

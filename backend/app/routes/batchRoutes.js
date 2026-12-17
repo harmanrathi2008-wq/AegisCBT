@@ -557,16 +557,22 @@ export function createBatchRoutes(deps) {
 
       const studentRecord = isAdmin ? null : await paymentFlow.resolveStudentRecordForCheckout(sId, req.user?.email);
       const effectiveStudentId = studentRecord?.id || sId;
+      const aliasIds = Array.from(new Set([effectiveStudentId, sId].filter(Boolean)));
       const existingEnrRes = await supabaseAdmin
         .from('student_batch_enrollments')
         .select('id, status, access_source, expires_at')
-        .eq('student_id', effectiveStudentId)
+        .in('student_id', aliasIds)
         .eq('batch_id', bData.id)
-        .maybeSingle();
+        .limit(10);
+      const enrList = Array.isArray(existingEnrRes?.data) ? existingEnrRes.data : [];
+      const priorEnrollment =
+        enrList.find((e) => ['suspended', 'revoked'].includes(String(e.status || '').toLowerCase())) ||
+        enrList[0] ||
+        null;
 
       const guard = evaluateEnrollMutationGuard({
         batch: bData,
-        existingEnrollment: existingEnrRes?.data || null,
+        existingEnrollment: priorEnrollment,
         student: studentRecord,
         isAdmin
       });
@@ -691,16 +697,22 @@ export function createBatchRoutes(deps) {
       const isAdmin = isAdminRole(req.role);
       const studentRecord = isAdmin ? null : await paymentFlow.resolveStudentRecordForCheckout(sId, req.user?.email);
       const effectiveStudentId = studentRecord?.id || sId;
+      const aliasIds = Array.from(new Set([effectiveStudentId, sId].filter(Boolean)));
       const existingEnrRes = await supabaseAdmin
         .from('student_batch_enrollments')
         .select('id, status, access_source, expires_at')
-        .eq('student_id', effectiveStudentId)
+        .in('student_id', aliasIds)
         .eq('batch_id', bData.id)
-        .maybeSingle();
+        .limit(10);
+      const enrList = Array.isArray(existingEnrRes?.data) ? existingEnrRes.data : [];
+      const priorEnrollment =
+        enrList.find((e) => ['suspended', 'revoked'].includes(String(e.status || '').toLowerCase())) ||
+        enrList[0] ||
+        null;
 
       const guard = evaluateEnrollMutationGuard({
         batch: bData,
-        existingEnrollment: existingEnrRes?.data || null,
+        existingEnrollment: priorEnrollment,
         student: studentRecord,
         isAdmin
       });

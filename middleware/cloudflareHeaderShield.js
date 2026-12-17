@@ -32,6 +32,8 @@
 // These are endpoints hit directly by monitoring services (UptimeRobot, cron)
 // that do NOT route through Cloudflare but must always respond with 200.
 import crypto from 'crypto';
+import net from 'net';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 const EXEMPT_PING_PATHS = [
   '/api/health',
@@ -68,18 +70,20 @@ function ipToLong(ip) {
 export function isCloudflareIpv4(ip) {
   if (!ip || typeof ip !== 'string') return false;
   const cleanIp = ip.startsWith('::ffff:') ? ip.replace('::ffff:', '') : ip;
-  if (!/^\d+\.\d+\.\d+\.\d+$/.test(cleanIp)) return false;
+  if (!net.isIPv4(cleanIp)) return false;
   const targetLong = ipToLong(cleanIp);
   for (const cidr of CLOUDFLARE_IPV4_BLOCKS) {
-    const [range, bits] = cidr.split('/');
-    const mask = ~((1 << (32 - +bits)) - 1) >>> 0;
+    const [range, bitsStr] = cidr.split('/');
+    const bits = Number(bitsStr);
+    if (!Number.isInteger(bits) || bits < 0 || bits > 32) continue;
+    const mask = bits === 0 ? 0 : (~((1 << (32 - bits)) - 1) >>> 0);
     if ((targetLong & mask) === (ipToLong(range) & mask)) return true;
   }
   return false;
 }
 
 export function isCloudflareIpv6(ip) {
-  if (!ip || typeof ip !== 'string') return false;
+  if (!ip || typeof ip !== 'string' || !net.isIPv6(ip)) return false;
   const lower = ip.toLowerCase();
   return (
     lower.startsWith('2400:cb00:') ||
@@ -87,7 +91,7 @@ export function isCloudflareIpv6(ip) {
     lower.startsWith('2803:f800:') ||
     lower.startsWith('2405:b500:') ||
     lower.startsWith('2405:8100:') ||
-    lower.startsWith('2a06:98c0:') ||
+    /^2a06:98c[0-7]:/.test(lower) ||
     lower.startsWith('2c0f:f248:')
   );
 }
@@ -111,7 +115,7 @@ export function cloudflareHeaderShield(req, res, next) {
   }
 
   // 2. Monitoring and health routes bypass
-  const path = req.path || req.originalUrl?.split('?')[0] || '';
+  const path = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
   if (EXEMPT_PING_PATHS.includes(path)) {
     return next();
   }

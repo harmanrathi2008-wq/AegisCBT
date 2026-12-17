@@ -1314,8 +1314,8 @@ router.patch('/events/:eventId/review', async (req, res) => {
 
     const recalculatedScore = computeReviewScoreFromEvents(allEvents || []);
 
-    const targetQuery = submissionId
-      ? db.from('exam_results').select('id, marks_adjustments').eq('id', submissionId).limit(1)
+    const targetQuery = submissionId && UUID_RE.test(String(submissionId).trim())
+      ? db.from('exam_results').select('id, marks_adjustments').eq('id', String(submissionId).trim()).limit(1)
       : db.from('exam_results').select('id, marks_adjustments').in('student_id', candidateIds).eq('exam_id', ev.exam_id).order('created_at', { ascending: false }).limit(1);
 
     const { data: subRows } = await targetQuery;
@@ -1594,8 +1594,9 @@ export function createLiveKitWebhookHandler() {
       const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
       const claims = verified.claims || {};
       const replayKey = claims.jti ? `jti:${claims.jti}` : `tok:${crypto.createHash('sha256').update(authHeader).digest('hex')}`;
-      const acquired = await acquireDistributedLease(`livekit_wh:${replayKey}`, 600).catch(() => true);
-      if (acquired === false) {
+      const { acquireDistributedLeaseStatus } = await import('../../../services/distributedStore.js');
+      const lease = await acquireDistributedLeaseStatus(`livekit_wh:${replayKey}`, 600).catch(() => ({ acquired: true, reason: 'redis_unavailable' }));
+      if (!lease.acquired && lease.reason === 'already_held') {
         telemetryReplayGuard.recordWebhookResult({ accepted: false, replay: true });
         emitExamSecuritySignal(req, {
           alertType: 'LIVEKIT_WEBHOOK_REPLAY_BLOCKED',

@@ -10,22 +10,13 @@
  */
 
 import { isIpBlocked, extractRealClientIp, syncBlocklistFromDatabase } from './blockManager.js';
+import { escapeHtml } from '../services/securityUtils.js';
 
 const firewallStats = {
   delegatedPassThroughCount: 0,
   fallbackEvaluatedCount: 0,
   fallbackBlockedCount: 0
 };
-
-function escapeHtml(str) {
-  if (typeof str !== 'string') return '';
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 // HTML block page shown to blocked IPs
 function buildBlockPage(ip) {

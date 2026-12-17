@@ -9,6 +9,7 @@
 import { scoreThreatEvent } from './threatScorer.js';
 import { BoundedTtlCache, distributedIncrWithWindow, isRedisConfigured } from './distributedStore.js';
 import { escapeHtml } from './securityUtils.js';
+import { isPrivateOrReservedIp, validateWebhookUrl, verifyWebhookDnsSafety } from './outboundWebhookService.js';
 
 const MAX_RECENT_PLAYBOOKS = 40;
 const alertCooldownCache = new BoundedTtlCache({ maxEntries: 5000, defaultTtlMs: 10 * 60 * 1000 });
@@ -65,20 +66,35 @@ function recordPlaybookExecution(entry) {
 
 function isProtectedLocalIp(ip) {
   if (!ip) return true;
-  const clean = String(ip).replace(/^::ffff:/, '').trim();
-  return !clean || clean === 'unknown' || clean === '127.0.0.1' || clean === '::1' || clean === '0.0.0.0';
+  const clean = String(ip).replace(/^\[|\]$/g, '').replace(/^::ffff:/i, '').trim();
+  if (!clean || clean.toLowerCase() === 'unknown') return true;
+  return isPrivateOrReservedIp(clean);
 }
 
 async function dispatchWebhookAlert(scored) {
   const webhookUrl = String(process.env.SOAR_ALERT_WEBHOOK_URL || '').trim();
-  if (!webhookUrl || !/^https?:\/\//i.test(webhookUrl)) return false;
+  if (!webhookUrl) return false;
+
+  const urlCheck = validateWebhookUrl(webhookUrl);
+  if (!urlCheck.valid) {
+    soarTelemetry.webhookAlertsFailed += 1;
+    soarTelemetry.lastError = `webhook_ssrf:${urlCheck.reason}`;
+    return false;
+  }
+
+  const dnsSafe = await verifyWebhookDnsSafety(urlCheck.hostname);
+  if (!dnsSafe) {
+    soarTelemetry.webhookAlertsFailed += 1;
+    soarTelemetry.lastError = 'webhook_ssrf:private_or_unresolvable_dns';
+    return false;
+  }
 
   const dedupeKey = `webhook:${scored.alert_type}:${scored.ip_address}`;
   if (alertCooldownCache.has(dedupeKey)) return false;
   alertCooldownCache.set(dedupeKey, true);
 
   try {
-    const resp = await fetch(webhookUrl, {
+    const resp = await fetch(urlCheck.normalizedUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -91,6 +107,7 @@ async function dispatchWebhookAlert(scored) {
         description: scored.description,
         timestamp: scored.created_at
       }),
+      redirect: 'error',
       signal: AbortSignal.timeout(4000)
     });
     if (resp && resp.ok) {

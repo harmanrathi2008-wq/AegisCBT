@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure (Private)
+    url: https://github.com/harmanrathi2008-wq/AEGIS-ECOSYSTEM/security/advisories/new
+    about: Please report security vulnerabilities privately — follow SECURITY.md instead of opening a public issue.

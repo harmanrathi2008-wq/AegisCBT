@@ -21,4 +21,4 @@ npm run setup:db -- --dry-run --seed
 - [ ] Static lint and production build succeed (`npm run lint && npm run build`).
 - [ ] Any new API endpoint enforces appropriate auth middleware and writes audit logs for sensitive mutations.
 - [ ] New environment variables are documented in `.env.example` without secret values.
-- [ ] Changes to security controls or database policies update `THREAT_MODEL.md` / `security.md` where appropriate.
+- [ ] Changes to security controls or database policies update `THREAT_MODEL.md` / `SECURITY.md` where appropriate.

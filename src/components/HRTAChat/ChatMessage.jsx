@@ -8,6 +8,7 @@ import MermaidDiagram from './MermaidDiagram';
 import PhysicsDiagramRenderer from './PhysicsDiagramRenderer';
 import { Copy, Check } from 'lucide-react';
 import { PrismStarMark } from './ChatHeader';
+import { safeMarkdownUrlTransform } from '../../lib/urlSafety';
 
 /**
  * Normalizes LaTeX brackets and escapes so KaTeX renders cleanly
@@ -69,8 +70,23 @@ function MarkdownKatexRenderer({ content, isTypingActive }) {
     <div className="prose prose-invert max-w-none text-[15.5px] leading-[1.72] text-[#E3E3E3]">
       <ReactMarkdown
         remarkPlugins={[remarkMath, remarkGfm]}
-        rehypePlugins={[rehypeKatex]}
+        rehypePlugins={[[rehypeKatex, { trust: false, strict: false, maxExpand: 1000, maxSize: 500 }]]}
+        urlTransform={safeMarkdownUrlTransform}
         components={{
+          a: ({ href, children }) => {
+            const safeHref = safeMarkdownUrlTransform(href);
+            if (!safeHref) return <span>{children}</span>;
+            return (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#8AB4F8] underline hover:text-white transition-colors"
+              >
+                {children}
+              </a>
+            );
+          },
           h1: ({ children }) => (
             <h1 className="text-xl font-semibold text-white mt-5 mb-2.5 tracking-tight">
               {children}

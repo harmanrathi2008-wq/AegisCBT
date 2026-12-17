@@ -7,7 +7,8 @@
 import net from 'net';
 import { fetchSecurityBlocklist, insertSecurityBlock, removeSecurityBlock } from '../services/securityDbClient.js';
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
-import { escapeHtml } from '../services/securityUtils.js';
+import { escapeHtml, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
+import { isPrivateOrReservedIp } from '../services/outboundWebhookService.js';
 import {
   setBoundedMapEntry,
   isRedisConfigured,
@@ -48,11 +49,8 @@ function normalizeCandidateIp(raw) {
 }
 
 function isLoopbackOrPrivateIp(ip) {
-  if (!ip) return false;
-  if (ip === '127.0.0.1' || ip === '::1') return true;
-  if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip)) return true;
-  const lower = ip.toLowerCase();
-  return lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:');
+  if (!ip || typeof ip !== 'string') return false;
+  return Boolean(net.isIP(ip) && isPrivateOrReservedIp(ip));
 }
 
 function extractForwardedForIp(rawHeader) {
@@ -324,7 +322,7 @@ export async function hrtaShieldBlockMiddleware(req, res, next) {
 
   // Exempt internal monitoring / keepalive endpoints; allow /api/admin/firewall/* break-glass
   // ONLY for verified loopback TCP peer or explicitly configured HRTA_ADMIN_BREAKGLASS_IPS.
-  const cleanUrl = (req.originalUrl || req.url || '').split('?')[0].toLowerCase();
+  const cleanUrl = normalizeCanonicalUrlPath(req.originalUrl || req.url || '/');
   const rawSocketIp = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '').trim();
   const breakGlassIps = new Set(
     String(process.env.HRTA_ADMIN_BREAKGLASS_IPS || '')

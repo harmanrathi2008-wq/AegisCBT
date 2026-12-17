@@ -30,7 +30,7 @@ import {
   isRedisConfigured,
   distributedGetJson,
   distributedSetJson,
-  acquireDistributedLease,
+  acquireDistributedLeaseStatus,
   BoundedTtlCache
 } from '../services/distributedStore.js';
 import { isAdminRole } from '../services/securityUtils.js';
@@ -115,12 +115,15 @@ async function consumeSingleUseToken(prefix, rawKey, ttlMs) {
 
   if (isRedisConfigured()) {
     try {
-      const acquired = await acquireDistributedLease(`${prefix}:${digest}`, ttlSec);
-      if (acquired === false) return false;
-      if (acquired === true) {
+      const lease = await acquireDistributedLeaseStatus(`${prefix}:${digest}`, ttlSec);
+      if (lease.acquired) {
         consumedEventNonces.set(`${prefix}:${digest}`, true, ttlMs);
         return true;
       }
+      if (lease.reason === 'already_held') {
+        return false;
+      }
+      // redis_unavailable -> degrade gracefully to local bounded replay cache
     } catch (_) {
       // Graceful fallback to bounded local LRU cache
     }

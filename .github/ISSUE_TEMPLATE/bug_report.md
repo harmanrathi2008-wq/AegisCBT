@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a reproducible bug (do NOT report security vulnerabilities here — see security.md)
+about: Report a reproducible bug (do NOT report security vulnerabilities here — see SECURITY.md)
 title: "[Bug] "
 labels: bug
 ---

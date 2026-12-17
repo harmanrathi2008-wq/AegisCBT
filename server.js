@@ -17,7 +17,7 @@ import { spawn } from 'child_process'
 import geoip from 'geoip-lite'
 import { configureSecurityHeaders } from './middleware/securityHeaders.js'
 import { firewallMiddleware, invalidateFirewallCache, getFirewallStats } from './middleware/firewall.js'
-import { apiLimiter, authLimiter, heavyRequestLimiter, submitExamLimiter, wakeupLimiter, appSubmitLimiter, appOtpLimiter, livekitTokenLimiter, cspReportLimiter, telemetryLimiter, getClientIp } from './middleware/rateLimiters.js'
+import { apiLimiter, authLimiter, adminAuthLimiter, heavyRequestLimiter, submitExamLimiter, wakeupLimiter, appSubmitLimiter, appOtpLimiter, livekitTokenLimiter, cspReportLimiter, telemetryLimiter, getClientIp } from './middleware/rateLimiters.js'
 import { enqueueNotification, startOutboxWorker, stopOutboxWorker } from './services/notificationOutboxService.js'
 import { getGlobalPolicy, resolveMultiBatchPolicy, getEffectivePolicyForStudent, invalidateAccessPolicyCache } from './services/accessPolicyService.js'
 import { invalidateGlobalPolicyCache } from './backend/app/services/ai/aiQuotaService.js'
@@ -140,7 +140,7 @@ import {
   telemetryLivenessMonitor,
   analyzeAnswerTimingAnomalies
 } from './services/examIntegrityService.js';
-import { outboundWebhookManager } from './services/outboundWebhookService.js';
+import { outboundWebhookManager, isPrivateOrReservedIp } from './services/outboundWebhookService.js';
 import { publishExamBroadcast, getExamBroadcasts, computeValidatedTimeExtension } from './services/liveExamOpsService.js';
 import { buildInstitutionalBackupBundle } from './services/backupExportService.js';
 import {
@@ -3716,7 +3716,7 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
 
     if (activeKeys.length === 0) {
       console.warn('[Resend Error] No valid Resend API keys found in process.env!');
-      return { success: false, error: new Error('No valid Resend API keys configured in Render environment variables.') };
+      return { success: false, error: new Error('No valid Resend API keys configured in environment variables.') };
     }
 
     if (externalResilience.resendBreaker.getState() === 'OPEN') {
@@ -3835,7 +3835,7 @@ async function sendSuperAdminLoginSecurityAlert({ status, email, userId, reason,
 
   // 3. Send Notification Email if SUPER_ADMIN_ALERT_EMAIL is configured in environment
   if (!superAdminAlertEmail) {
-    console.warn('[SuperAdmin Alert] SUPER_ADMIN_ALERT_EMAIL environment variable is not set on Render. Email notification skipped.');
+    console.warn('[SuperAdmin Alert] SUPER_ADMIN_ALERT_EMAIL environment variable is not set. Email notification skipped.');
     return;
   }
 
@@ -3946,14 +3946,7 @@ async function resolveGeoLocationAndUpdate(logId, ip) {
     const isPrivateOrLocal =
       !cleanIp ||
       !net.isIP(cleanIp) ||
-      cleanIp === '::1' ||
-      cleanIp === '127.0.0.1' ||
-      cleanIp.startsWith('192.168.') ||
-      cleanIp.startsWith('10.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(cleanIp) ||
-      cleanIp.toLowerCase().startsWith('fc') ||
-      cleanIp.toLowerCase().startsWith('fd') ||
-      cleanIp.toLowerCase().startsWith('fe80:');
+      isPrivateOrReservedIp(cleanIp);
 
     if (isPrivateOrLocal) {
       await supabaseAdmin
@@ -4257,17 +4250,33 @@ app.get('/api/security/captcha', authLimiter, async (req, res) => {
   }
 });
 
+let _distributedStoreModulePromise = null;
+function getDistributedStoreModule() {
+  if (!_distributedStoreModulePromise) {
+    _distributedStoreModulePromise = import('./services/distributedStore.js');
+  }
+  return _distributedStoreModulePromise;
+}
+
 async function consumeCaptchaRecord(captchaId) {
-  let record = _activeCaptchas.get(captchaId);
+  const cleanId = String(captchaId || '').trim();
+  if (!cleanId) return null;
+
+  let record = _activeCaptchas.get(cleanId);
   if (record) {
-    _activeCaptchas.delete(captchaId);
+    _activeCaptchas.delete(cleanId);
   }
   if (isRedisConfigured()) {
     try {
-      if (!record) {
-        record = await distributedGetJson(`captcha:${captchaId}`);
+      const dist = await getDistributedStoreModule();
+      const consumeLease = await dist.acquireDistributedLeaseStatus(`captcha_consume:${cleanId}`, 130);
+      if (consumeLease.reason === 'already_held') {
+        return null;
       }
-      await distributedDel(`captcha:${captchaId}`);
+      if (!record) {
+        record = await distributedGetJson(`captcha:${cleanId}`);
+      }
+      await distributedDel(`captcha:${cleanId}`);
     } catch (err) {
       console.warn('[CAPTCHA] Redis consume warning:', err.message);
     }
@@ -4465,10 +4474,13 @@ async function verifyTotpWithDistributedReplayGuard(token, secret, window = 1) {
     const secretHash = crypto.createHash('sha256').update(String(secret)).digest('hex').slice(0, 16);
     const replayHash = crypto.createHash('sha256').update(`${secretHash}:${cleanToken}`).digest('hex');
     const ttlSec = Math.max(60, (window + 1) * 30);
-    const leaseAcquired = await acquireDistributedLease(`totp_replay:${replayHash}`, ttlSec).catch(() => true);
-    if (leaseAcquired === false) {
-      console.warn('[TOTP Security] Distributed replay attack blocked.');
-      return false;
+    const dist = await getDistributedStoreModule().catch(() => null);
+    if (dist?.acquireDistributedLeaseStatus) {
+      const lease = await dist.acquireDistributedLeaseStatus(`totp_replay:${replayHash}`, ttlSec).catch(() => ({ acquired: true, reason: 'redis_unavailable' }));
+      if (!lease.acquired && lease.reason === 'already_held') {
+        console.warn('[TOTP Security] Distributed replay attack blocked.');
+        return false;
+      }
     }
   }
   return true;
@@ -4553,7 +4565,7 @@ async function revokeMfaTempToken(tempToken, tokenHash) {
 }
 
 // VERIFY MFA
-app.post('/api/verify-mfa', authLimiter, [
+app.post('/api/verify-mfa', adminAuthLimiter, [
   body('tempToken').isString().notEmpty().withMessage('Session token is required'),
   body('code').isString().isLength({ min: 6, max: 6 }).isNumeric().withMessage('Please enter a valid authenticator code.'),
   handleValidationErrors
@@ -4733,7 +4745,7 @@ app.post('/api/verify-mfa', authLimiter, [
   }
 });
 
-app.post('/api/setup-mfa', authLimiter, (req, res) => {
+app.post('/api/setup-mfa', adminAuthLimiter, (req, res) => {
   return res.status(403).json({
     error: 'Browser-based MFA enrollment is disabled. Administrator TOTP secrets are managed strictly server-side.',
     code: 'MFA_BROWSER_SETUP_DISABLED'
@@ -4741,7 +4753,7 @@ app.post('/api/setup-mfa', authLimiter, (req, res) => {
 });
 
 // ADMIN OTP
-app.post('/api/send-admin-otp', authLimiter, verifyRecaptchaToken, verifyCaptchaMiddleware, validateEmailInput, async (req, res) => {
+app.post('/api/send-admin-otp', adminAuthLimiter, verifyRecaptchaToken, verifyCaptchaMiddleware, validateEmailInput, async (req, res) => {
   try {
     const { email } = req.body
 
@@ -4949,7 +4961,7 @@ app.get('/api/aegis/perimeter-check', authLimiter, async (req, res) => {
 });
 
 // SUPER ADMIN OTP
-app.post('/api/send-superadmin-otp', authLimiter, async (req, res) => {
+app.post('/api/send-superadmin-otp', adminAuthLimiter, async (req, res) => {
   try {
     const { email, secretKey, captchaId, captchaInput } = req.body;
     const turnstileToken = req.body?.['cf-turnstile-response'] || req.body?.turnstileToken || req.headers?.['cf-turnstile-response'] || '';
@@ -5219,10 +5231,10 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
     });
   }
 
-  // Dual-Layer Rate Limiter: tight per-Application ID cap (3/min), generous shared-NAT IP ceiling for school labs
+  // Dual-Layer Rate Limiter: tight normalized per-Application ID cap (3/min), generous shared-NAT IP ceiling for school labs
   const dualCheck = await checkDualRateLimit({
     ip,
-    targetId: cleanAppId,
+    targetId: cleanAppId.toLowerCase(),
     ipPrefix: 'student_otp:ip',
     targetPrefix: 'student_otp:app',
     ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 600,
@@ -5519,10 +5531,26 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
 
   if (!verified) {
     recordAuthOutcome({ ip, account: lookupKey, success: false });
-    if (dbLockedOut && memPurgedKeys.length > 0) {
-      for (const aliasKey of memPurgedKeys) {
+    if (dbLockedOut) {
+      const siblingKeys = new Set([lookupKey, ...memPurgedKeys]);
+      if (purpose === OTP_PURPOSES.STUDENT_LOGIN) {
+        try {
+          const matchedStudents = await resolveStudentByIdentifier(lookupKey);
+          for (const st of matchedStudents || []) {
+            if (st.application_id) siblingKeys.add(String(st.application_id).trim().toLowerCase());
+            if (st._originalApplicationNo) siblingKeys.add(String(st._originalApplicationNo).trim().toLowerCase());
+            let stEmail = st.email || '';
+            if (stEmail && typeof stEmail === 'string' && stEmail.includes(':')) {
+              try { stEmail = decryptData(stEmail, 'student'); } catch (_) {}
+            }
+            if (stEmail && stEmail.includes('@')) siblingKeys.add(String(stEmail).trim().toLowerCase());
+          }
+        } catch (_) {}
+      }
+      for (const aliasKey of siblingKeys) {
         invalidateCentralOtp({ supabase: supabaseAdmin, recipient: aliasKey, purpose }).catch(() => {});
       }
+      purgeOtpStoreGroup(otpStore, lookupKey);
     }
     const failResult = await recordAegisFailure({ ip, deviceFingerprint, identifier: lookupKey, stage: 'otp' });
     if (failResult.locked) {
@@ -6154,6 +6182,9 @@ app.post('/api/admin/exams/:examId/save-studio-state', verifyAdminJWT, async (re
 
   try {
     const cleanExamId = String(examId).replace(/[^a-zA-Z0-9-]/g, '');
+    if (!UUID_RE.test(cleanExamId)) {
+      return res.status(400).json({ error: 'Invalid examId format.' });
+    }
     const { error } = await supabaseAdmin
       .from('exams')
       .update({
@@ -6177,6 +6208,9 @@ app.get('/api/admin/exams/:examId/studio-state', verifyAdminJWT, async (req, res
 
   try {
     const cleanExamId = String(examId).replace(/[^a-zA-Z0-9-]/g, '');
+    if (!UUID_RE.test(cleanExamId)) {
+      return res.status(400).json({ error: 'Invalid examId format.' });
+    }
     const [examRes, questionsRes] = await Promise.all([
       supabaseAdmin.from('exams').select('id, title, duration_minutes, source_pdf_url, source_pdf_state, questions_count').eq('id', cleanExamId).maybeSingle(),
       supabaseAdmin.from('questions').select('id, question_text, question_type, options, positive_marks, negative_marks, image_url, order_index').eq('exam_id', cleanExamId).order('order_index', { ascending: true })
@@ -6213,8 +6247,8 @@ app.post('/api/get-upload-url', verifyAdminJWT, validateGetUploadUrl, async (req
     const safeStoragePath = `uploads/${Date.now()}_${baseName}`;
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      return res.status(500).json({ 
-        error: 'Database Configuration Error: SUPABASE_SERVICE_ROLE_KEY is missing on Render. Please add it to your Render dashboard Environment Variables.' 
+      return res.status(500).json({
+        error: 'Storage service configuration error: SUPABASE_SERVICE_ROLE_KEY is missing from environment variables.'
       });
     }
 
@@ -7534,8 +7568,15 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
           if (!isOwner) {
             const safeResolvedId = sanitizePostgrestValue(resolvedUserId);
             const appOrParts = [];
-            if (UUID_RE.test(String(resolvedUserId))) appOrParts.push(`id.eq.${resolvedUserId}`);
+            if (UUID_RE.test(String(resolvedUserId))) {
+              appOrParts.push(`id.eq.${resolvedUserId}`);
+              appOrParts.push(`created_student_id.eq.${resolvedUserId}`);
+            }
             if (safeResolvedId) appOrParts.push(`application_no.eq.${safeResolvedId}`);
+            if (stCheck?.application_id) {
+              const safeAppNo = sanitizePostgrestValue(stCheck.application_id);
+              if (safeAppNo) appOrParts.push(`application_no.eq.${safeAppNo}`);
+            }
             const { data: appCheck } = appOrParts.length > 0
               ? await supabaseAdmin
                   .from('student_applications')
@@ -11596,14 +11637,47 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
 });
 
 app.post('/api/student/exams/:examId/lock', verifyUserJWT, async (req, res) => {
-  const { examId } = req.params;
+  const cleanExamId = String(req.params.examId || '').trim();
   const studentId = req.user.id;
-  const { draftId, reason } = req.body;
+  const { draftId, reason } = req.body || {};
+
+  if (!cleanExamId || !UUID_RE.test(cleanExamId)) {
+    return res.status(400).json({ error: 'Valid examId UUID is required.' });
+  }
+
   try {
+    const isAdminInitiated = isAdminRole(req.role);
+    if (!isAdminInitiated) {
+      if (req.user?.tokenType === 'exam_session' && req.user?.examId && String(req.user.examId).trim() !== cleanExamId) {
+        return res.status(403).json({ error: 'Exam session token is not authorized for this exam.' });
+      }
+      const authorized = await isStudentAuthorizedForExam(studentId, cleanExamId, req.role);
+      if (!authorized) {
+        return res.status(403).json({ error: 'Access Denied: You are not authorized for this exam.' });
+      }
+    }
+
+    let safeDraftId = null;
+    if (draftId) {
+      const candidateDraftId = String(draftId).trim();
+      if (!UUID_RE.test(candidateDraftId)) {
+        return res.status(400).json({ error: 'Invalid draftId UUID format.' });
+      }
+      const { data: ownDraft } = await supabaseAdmin
+        .from('exam_results')
+        .select('id')
+        .eq('id', candidateDraftId)
+        .eq('exam_id', cleanExamId)
+        .eq('student_id', studentId)
+        .maybeSingle();
+      if (ownDraft?.id) {
+        safeDraftId = ownDraft.id;
+      }
+    }
+
     // Human-in-the-loop fairness guarantee: client-reported events NEVER auto-disqualify or
     // permanently block a candidate. Client requests record a review_flagged incident for a
     // human invigilator; only authenticated admins can issue an authoritative lock/block.
-    const isAdminInitiated = isAdminRole(req.role);
     const authoritativeStatus = isAdminInitiated ? 'locked' : 'review_flagged';
 
     const { error } = await supabaseAdmin
@@ -11611,8 +11685,8 @@ app.post('/api/student/exams/:examId/lock', verifyUserJWT, async (req, res) => {
       .upsert([
         {
           student_id: studentId,
-          exam_id: examId,
-          exam_result_id: draftId || null,
+          exam_id: cleanExamId,
+          exam_result_id: safeDraftId,
           status: authoritativeStatus,
           reason: String(reason || '').slice(0, 500),
           updated_at: new Date().toISOString()
@@ -13349,16 +13423,28 @@ app.get('/api/admin/applications/:id', verifyAdminJWT, requireSuperAdmin, async 
 
 // 5. Admin: Approve Application -> Provision Student Record, Batch Enrollment & Automated Email
 app.post('/api/admin/applications/:id/approve', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
-  const { id } = req.params;
-  const { batchId, assigned_batch_id, notes } = req.body || {};
-  const targetBatchId = batchId || assigned_batch_id || null;
+  const cleanAppRowId = String(req.params.id || '').trim();
+  if (!cleanAppRowId || !UUID_RE.test(cleanAppRowId)) {
+    return res.status(400).json({ error: 'Valid application UUID is required.' });
+  }
+  const { batchId, assigned_batch_id } = req.body || {};
+  const rawBatchId = batchId || assigned_batch_id || null;
+  const targetBatchId = rawBatchId && UUID_RE.test(String(rawBatchId).trim()) ? String(rawBatchId).trim() : null;
+  if (rawBatchId && !targetBatchId) {
+    return res.status(400).json({ error: 'Invalid assigned batch UUID format.' });
+  }
 
   try {
-    const { data: application, error: fetchErr } = await supabaseAdmin
-      .from('student_applications')
-      .select('*')
-      .eq('id', id)
-      .single();
+    const dist = await getDistributedStoreModule();
+    return await dist.withDistributedLock(
+      `approve_app:${cleanAppRowId}`,
+      async () => {
+        const id = cleanAppRowId;
+        const { data: application, error: fetchErr } = await supabaseAdmin
+          .from('student_applications')
+          .select('*')
+          .eq('id', id)
+          .single();
 
     if (fetchErr || !application) {
       return res.status(404).json({ error: 'Application record not found.' });
@@ -13549,21 +13635,31 @@ app.post('/api/admin/applications/:id/approve', verifyAdminJWT, requireSuperAdmi
 
     await logSecurityEvent('APPLICATION_APPROVED', `Approved application ${application.application_no} -> permanent ID ${permanentApplicationId}`, req.user.id, req);
 
-    res.json({
-      success: true,
-      message: 'Application approved and student account activated.',
-      permanentApplicationId,
-      student: newStudent ? sanitizeStudentForCandidate(decryptStudent(newStudent)) : null
-    });
+        return res.json({
+          success: true,
+          message: 'Application approved and student account activated.',
+          permanentApplicationId,
+          student: newStudent ? sanitizeStudentForCandidate(decryptStudent(newStudent)) : null
+        });
+      },
+      { ttlSeconds: 20, waitTimeoutMs: 5000, failOpenOnRedisError: true }
+    );
   } catch (err) {
     console.error('[Admin Approve] Error:', err.message);
-    res.status(500).json({ error: 'Failed to approve application.' });
+    if (err?.code === 'DISTRIBUTED_LOCK_TIMEOUT') {
+      return res.status(409).json({ error: 'Application approval is already being processed. Please wait a moment.' });
+    }
+    return res.status(500).json({ error: 'Failed to approve application.' });
   }
 });
 
 // 6. Admin: Reject Application (Mandatory Reason) & Dispatch Automated Email
 app.post('/api/admin/applications/:id/reject', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
-  const { id } = req.params;
+  const cleanAppRowId = String(req.params.id || '').trim();
+  if (!cleanAppRowId || !UUID_RE.test(cleanAppRowId)) {
+    return res.status(400).json({ error: 'Valid application UUID is required.' });
+  }
+  const id = cleanAppRowId;
   const { reason } = req.body || {};
 
   if (!reason || !reason.trim() || reason.trim().length < 3) {
@@ -18823,16 +18919,73 @@ app.get('/api/admin/exams/:examId/live-ops', verifyAdminJWT, async (req, res) =>
 });
 
 // 6. GET /api/student/batches — Get Enrolled Batches for a Student
+const _batchStudentAliasCache = new BoundedTtlCache({ maxEntries: 150_000, defaultTtlMs: 60_000 });
+
+async function resolveBatchStudentAliasIds(studentId, callerEmail = null) {
+  const cleanId = String(studentId || '').trim();
+  if (!cleanId) return [];
+  const cacheKey = `${cleanId}:${String(callerEmail || '').trim().toLowerCase()}`;
+  const cached = _batchStudentAliasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const ids = new Set([cleanId]);
+  try {
+    const cleanUuid = UUID_RE.test(cleanId) ? cleanId : null;
+    if (cleanUuid) {
+      const [{ data: stById }, { data: appById }] = await Promise.all([
+        supabaseAdmin.from('students').select('id, application_id').eq('id', cleanUuid).maybeSingle(),
+        supabaseAdmin.from('student_applications').select('id, created_student_id').or(`id.eq.${cleanUuid},created_student_id.eq.${cleanUuid}`).limit(3)
+      ]);
+      if (stById?.id) ids.add(String(stById.id));
+      for (const appRow of appById || []) {
+        if (appRow?.id) ids.add(String(appRow.id));
+        if (appRow?.created_student_id) ids.add(String(appRow.created_student_id));
+      }
+    }
+    if (callerEmail && typeof callerEmail === 'string' && callerEmail.includes('@')) {
+      const matched = await findStudentsByEmailBounded(callerEmail).catch(() => []);
+      for (const st of matched || []) {
+        if (st?.id) ids.add(String(st.id));
+      }
+    }
+  } catch (_) {}
+
+  const resolved = Array.from(ids);
+  _batchStudentAliasCache.set(cacheKey, resolved);
+  return resolved;
+}
+
+async function fetchStudentBatchEnrollmentRecord(studentId, batchId, callerEmail = null) {
+  const aliasIds = await resolveBatchStudentAliasIds(studentId, callerEmail);
+  if (aliasIds.length === 0 || !batchId) return { data: null, error: null };
+  const { data: rows, error } = await supabaseAdmin
+    .from('student_batch_enrollments')
+    .select('id, batch_id, student_id, enrolled_at, status, progress_score, access_source, expires_at')
+    .in('student_id', aliasIds)
+    .eq('batch_id', batchId)
+    .limit(10);
+  if (error) return { data: null, error };
+  const list = Array.isArray(rows) ? rows : [];
+  const blocked = list.find((r) => ['suspended', 'revoked'].includes(String(r.status || '').toLowerCase()));
+  if (blocked) return { data: blocked, error: null };
+  const active = list.find((r) => isEnrollmentCurrentlyActive(r));
+  return { data: active || list[0] || null, error: null };
+}
+
 app.get('/api/student/batches', verifyUserJWT, async (req, res) => {
   try {
     const isAdmin = isAdminRole(req.role);
     const student_id = (isAdmin && req.query.student_id) ? req.query.student_id : req.user?.id;
     if (!student_id) return res.status(400).json({ error: 'student_id parameter required' });
 
+    const aliasIds = isAdmin
+      ? [String(student_id).trim()]
+      : await resolveBatchStudentAliasIds(student_id, req.user?.email);
+
     const { data: enrollments, error: eErr } = await supabaseAdmin
       .from('student_batch_enrollments')
       .select('batch_id, enrolled_at, status, access_source, expires_at')
-      .eq('student_id', student_id);
+      .in('student_id', aliasIds);
 
     if (eErr) throw eErr;
     const activeEnrollments = (enrollments || []).filter(
@@ -18877,12 +19030,7 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
     let enrollment = null;
     if (!isAdmin) {
       const [enrRes, bCheckRes] = await Promise.all([
-        supabaseAdmin
-          .from('student_batch_enrollments')
-          .select('id, batch_id, student_id, enrolled_at, status, progress_score, access_source, expires_at')
-          .eq('student_id', sId)
-          .eq('batch_id', batchId)
-          .maybeSingle(),
+        fetchStudentBatchEnrollmentRecord(sId, batchId, req.user?.email),
         supabaseAdmin
           .from('batches')
           .select('id, is_free, price_paise, access_policy, access_duration_days, status')
@@ -18990,7 +19138,16 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
       }),
       annQuery.order('created_at', { ascending: false }).limit(6),
       matQuery.order('created_at', { ascending: false }).limit(6),
-      supabaseAdmin.from('exam_results').select('id, exam_id, total_score, score, total_marks, percentage, correct_count, wrong_count, unattempted_count, answers, status, created_at, started_at, submitted_at').eq('student_id', sId).order('created_at', { ascending: false })
+      (async () => {
+        const resultAliasIds = isAdmin
+          ? [sId]
+          : await resolveBatchStudentAliasIds(sId, req.user?.email);
+        return supabaseAdmin
+          .from('exam_results')
+          .select('id, exam_id, total_score, score, total_marks, percentage, correct_count, wrong_count, unattempted_count, answers, status, created_at, started_at, submitted_at')
+          .in('student_id', resultAliasIds)
+          .order('created_at', { ascending: false });
+      })()
     ]);
 
     const shared = sharedWorkspace.status === 'fulfilled' ? sharedWorkspace.value : null;
@@ -19206,6 +19363,52 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
   }
 });
 
+function signCloudinaryMaterialRows(materials = []) {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  return (materials || []).map((material) => {
+    if (!cloudName || !material?.file_url || typeof material.file_url !== 'string') {
+      return material;
+    }
+    try {
+      const parsed = new URL(material.file_url);
+      if (parsed.hostname.toLowerCase() !== 'res.cloudinary.com' || !parsed.pathname.startsWith(`/${cloudName}/`)) {
+        return material;
+      }
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      let type = 'upload';
+      let idx = parts.indexOf('upload');
+      if (parts.indexOf('authenticated') !== -1) {
+        type = 'authenticated';
+        idx = parts.indexOf('authenticated');
+      } else if (parts.indexOf('private') !== -1) {
+        type = 'private';
+        idx = parts.indexOf('private');
+      }
+      if (idx === -1) return material;
+      let remaining = parts.slice(idx + 1);
+      if (remaining.length > 0 && remaining[0].startsWith('v') && !isNaN(remaining[0].substring(1))) {
+        remaining = remaining.slice(1);
+      }
+      const publicIdWithExt = remaining.join('/');
+      if (!publicIdWithExt) return material;
+      const ext = publicIdWithExt.split('.').pop().toLowerCase();
+      const resource_type = ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)
+        ? 'image'
+        : (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext) ? 'video' : 'raw');
+      const signedUrl = cloudinary.url(publicIdWithExt, {
+        sign_url: true,
+        type,
+        expires_at: Math.floor(Date.now() / 1000) + 15 * 60,
+        secure: true,
+        resource_type
+      });
+      return { ...material, file_url: signedUrl };
+    } catch (_) {
+      return material;
+    }
+  });
+}
+
 // 6a. GET /api/student/materials & /api/student/study-materials — Get all materials for a student across all enrolled batches
 app.get(['/api/student/materials', '/api/student/study-materials'], verifyUserJWT, async (req, res) => {
   try {
@@ -19215,11 +19418,15 @@ app.get(['/api/student/materials', '/api/student/study-materials'], verifyUserJW
       return res.status(400).json({ error: 'Student ID required', materials: [] });
     }
 
-    // Get strictly active, non-expired enrolled batches for the student
+    const aliasIds = isAdmin
+      ? [String(studentId).trim()]
+      : await resolveBatchStudentAliasIds(studentId, req.user?.email);
+
+    // Get strictly active, non-expired enrolled batches for the student across all alias IDs
     const { data: enrollments, error: eErr } = await supabaseAdmin
       .from('student_batch_enrollments')
       .select('batch_id, status, expires_at')
-      .eq('student_id', studentId);
+      .in('student_id', aliasIds);
 
     const activeEnrollments = (enrollments || []).filter(e => e.batch_id && isEnrollmentCurrentlyActive(e));
     if (eErr || activeEnrollments.length === 0) {
@@ -19233,8 +19440,10 @@ app.get(['/api/student/materials', '/api/student/study-materials'], verifyUserJW
       .from('batch_study_materials')
       .select('*')
       .in('batch_id', batchIds);
-    if (UUID_RE.test(String(studentId))) {
-      matQuery = matQuery.or(`target_student_id.is.null,target_student_id.eq.${studentId}`);
+    const uuidAliases = aliasIds.filter((id) => UUID_RE.test(String(id)));
+    if (uuidAliases.length > 0) {
+      const filters = ['target_student_id.is.null', ...uuidAliases.map((id) => `target_student_id.eq.${id}`)];
+      matQuery = matQuery.or(filters.join(','));
     } else {
       matQuery = matQuery.is('target_student_id', null);
     }
@@ -19242,49 +19451,7 @@ app.get(['/api/student/materials', '/api/student/study-materials'], verifyUserJW
 
     if (mErr) throw mErr;
 
-    const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-    const signedMaterials = (materials || []).map((material) => {
-      if (!cloudName || !material?.file_url || typeof material.file_url !== 'string') {
-        return material;
-      }
-      try {
-        const parsed = new URL(material.file_url);
-        if (parsed.hostname.toLowerCase() !== 'res.cloudinary.com' || !parsed.pathname.startsWith(`/${cloudName}/`)) {
-          return material;
-        }
-        const parts = parsed.pathname.split('/').filter(Boolean);
-        let type = 'upload';
-        let idx = parts.indexOf('upload');
-        if (parts.indexOf('authenticated') !== -1) {
-          type = 'authenticated';
-          idx = parts.indexOf('authenticated');
-        } else if (parts.indexOf('private') !== -1) {
-          type = 'private';
-          idx = parts.indexOf('private');
-        }
-        if (idx === -1) return material;
-        let remaining = parts.slice(idx + 1);
-        if (remaining.length > 0 && remaining[0].startsWith('v') && !isNaN(remaining[0].substring(1))) {
-          remaining = remaining.slice(1);
-        }
-        const publicIdWithExt = remaining.join('/');
-        if (!publicIdWithExt) return material;
-        const ext = publicIdWithExt.split('.').pop().toLowerCase();
-        const resource_type = ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)
-          ? 'image'
-          : (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext) ? 'video' : 'raw');
-        const signedUrl = cloudinary.url(publicIdWithExt, {
-          sign_url: true,
-          type,
-          expires_at: Math.floor(Date.now() / 1000) + 15 * 60,
-          secure: true,
-          resource_type
-        });
-        return { ...material, file_url: signedUrl };
-      } catch (_) {
-        return material;
-      }
-    });
+    const signedMaterials = signCloudinaryMaterialRows(materials || []);
 
     return res.status(200).json({ success: true, materials: signedMaterials });
   } catch (err) {
@@ -19294,15 +19461,16 @@ app.get(['/api/student/materials', '/api/student/study-materials'], verifyUserJW
 });
 
 // Helper: Centralized Zero-Bypass Batch Access Verification
-async function hasStudentBatchAccess(studentId, batchId) {
+async function hasStudentBatchAccess(studentId, batchId, callerEmail = null) {
   if (!studentId || !batchId) return false;
+  const aliasIds = await resolveBatchStudentAliasIds(studentId, callerEmail);
   const [enrRes, batchRes] = await Promise.all([
     supabaseAdmin
       .from('student_batch_enrollments')
       .select('id, status, access_source, expires_at')
-      .eq('student_id', studentId)
+      .in('student_id', aliasIds)
       .eq('batch_id', batchId)
-      .maybeSingle(),
+      .limit(10),
     supabaseAdmin
       .from('batches')
       .select('id, is_free, price_paise, access_policy, status')
@@ -19310,11 +19478,23 @@ async function hasStudentBatchAccess(studentId, batchId) {
       .maybeSingle()
   ]);
 
-  const verdict = evaluateBatchAccessState({
+  const enrollments = Array.isArray(enrRes.data) ? enrRes.data : [];
+  const blocked = enrollments.find((e) => ['suspended', 'revoked'].includes(String(e.status || '').toLowerCase()));
+  if (blocked) {
+    return false;
+  }
+  for (const enrollment of enrollments) {
+    const verdict = evaluateBatchAccessState({
+      batch: batchRes.data || null,
+      enrollment
+    });
+    if (verdict.allowed) return true;
+  }
+  const fallbackVerdict = evaluateBatchAccessState({
     batch: batchRes.data || null,
-    enrollment: enrRes.data || null
+    enrollment: enrollments[0] || null
   });
-  return verdict.allowed;
+  return fallbackVerdict.allowed;
 }
 
 // 5c. GET /api/batches/:id — Get Single Batch Details (enrollment-gated + join_code redacted for students)
@@ -19322,7 +19502,7 @@ app.get('/api/batches/:id', verifyUserJWT, async (req, res) => {
   try {
     const isAdmin = isAdminRole(req.role);
     if (!isAdmin) {
-      const allowed = await hasStudentBatchAccess(req.user?.id, req.params.id);
+      const allowed = await hasStudentBatchAccess(req.user?.id, req.params.id, req.user?.email);
       if (!allowed) {
         return res.status(403).json({ error: 'Access Denied — Student not enrolled in this batch' });
       }
@@ -19349,7 +19529,7 @@ app.get(['/api/student/batches/:batchId/exams', '/api/student/batch/:batchId/exa
       if (!studentId) {
         return res.status(401).json({ error: 'Unauthorized: Student authentication required.' });
       }
-      const allowed = await hasStudentBatchAccess(studentId, batchId);
+      const allowed = await hasStudentBatchAccess(studentId, batchId, req.user?.email);
       if (!allowed) {
         return res.status(403).json({ error: 'Access Denied — Student not enrolled in this batch' });
       }
@@ -19365,13 +19545,18 @@ app.get(['/api/student/batches/:batchId/exams', '/api/student/batch/:batchId/exa
 
     let assignedExamIds = (accessEntries || []).map(a => a.exam_id);
 
-    // Also include exams assigned directly to this student or whole batch in exam_assignments
+    // Also include exams assigned directly to this student (across alias IDs) or whole batch in exam_assignments
+    const assignAliasIds = isAdmin
+      ? (studentId ? [String(studentId).trim()] : [])
+      : await resolveBatchStudentAliasIds(studentId, req.user?.email);
+    const assignUuids = assignAliasIds.filter((id) => UUID_RE.test(String(id)));
     let assignQuery = supabaseAdmin
       .from('exam_assignments')
       .select('exam_id')
       .eq('batch_id', batchId);
-    if (studentId && UUID_RE.test(String(studentId))) {
-      assignQuery = assignQuery.or(`student_id.is.null,student_id.eq.${studentId}`);
+    if (assignUuids.length > 0) {
+      const filters = ['student_id.is.null', ...assignUuids.map((id) => `student_id.eq.${id}`)];
+      assignQuery = assignQuery.or(filters.join(','));
     } else {
       assignQuery = assignQuery.is('student_id', null);
     }
@@ -19465,22 +19650,28 @@ app.get('/api/batches/:id/materials', verifyUserJWT, async (req, res) => {
     const studentId = (isAdmin && req.query.student_id) ? req.query.student_id : req.user?.id;
 
     if (!isAdmin) {
-      const allowed = await hasStudentBatchAccess(studentId, batchId);
+      const allowed = await hasStudentBatchAccess(studentId, batchId, req.user?.email);
       if (!allowed) {
         return res.status(403).json({ error: 'Access Denied — Student not enrolled in this batch' });
       }
     }
 
+    const aliasIds = isAdmin
+      ? (studentId ? [String(studentId).trim()] : [])
+      : await resolveBatchStudentAliasIds(studentId, req.user?.email);
+    const uuidAliases = aliasIds.filter((id) => UUID_RE.test(String(id)));
+
     let query = supabaseAdmin.from('batch_study_materials').select('*').eq('batch_id', batchId);
-    if (studentId && UUID_RE.test(String(studentId))) {
-      query = query.or(`target_student_id.is.null,target_student_id.eq.${studentId}`);
+    if (uuidAliases.length > 0) {
+      const filters = ['target_student_id.is.null', ...uuidAliases.map((id) => `target_student_id.eq.${id}`)];
+      query = query.or(filters.join(','));
     } else {
       query = query.is('target_student_id', null);
     }
 
     const { data, error } = await query.order('created_at', { ascending: false }).limit(200);
     if (error) throw error;
-    return res.status(200).json({ success: true, materials: data || [] });
+    return res.status(200).json({ success: true, materials: signCloudinaryMaterialRows(data || []) });
   } catch (err) {
     console.error('[Fetch Batch Materials Error]:', err.message);
     return res.status(500).json({ error: 'Failed to fetch materials' });
@@ -19518,15 +19709,21 @@ app.get('/api/batches/:id/announcements', verifyUserJWT, async (req, res) => {
     const studentId = (isAdmin && req.query.student_id) ? req.query.student_id : req.user?.id;
 
     if (!isAdmin) {
-      const allowed = await hasStudentBatchAccess(studentId, batchId);
+      const allowed = await hasStudentBatchAccess(studentId, batchId, req.user?.email);
       if (!allowed) {
         return res.status(403).json({ error: 'Access Denied — Student not enrolled in this batch' });
       }
     }
 
+    const aliasIds = isAdmin
+      ? (studentId ? [String(studentId).trim()] : [])
+      : await resolveBatchStudentAliasIds(studentId, req.user?.email);
+    const uuidAliases = aliasIds.filter((id) => UUID_RE.test(String(id)));
+
     let query = supabaseAdmin.from('batch_announcements').select('*').eq('batch_id', batchId);
-    if (studentId && UUID_RE.test(String(studentId))) {
-      query = query.or(`target_student_id.is.null,target_student_id.eq.${studentId}`);
+    if (uuidAliases.length > 0) {
+      const filters = ['target_student_id.is.null', ...uuidAliases.map((id) => `target_student_id.eq.${id}`)];
+      query = query.or(filters.join(','));
     } else {
       query = query.is('target_student_id', null);
     }

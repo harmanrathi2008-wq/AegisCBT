@@ -16,11 +16,13 @@
  */
 
 import crypto from 'crypto';
+import net from 'net';
 import {
   setBoundedMapEntry,
   executeRedisCommand as sharedRedisCommand,
   executeRedisPipeline as sharedRedisPipeline
 } from './distributedStore.js';
+import { isPrivateOrReservedIp } from './outboundWebhookService.js';
 import { extractRealClientIp } from '../middleware/blockManager.js';
 
 const EPHEMERAL_DEV_AEGIS_SALT = crypto.randomBytes(32).toString('hex');
@@ -77,12 +79,12 @@ export function hashAegisIdentifier(type, val) {
   return `hrta:aegis:${type}:${hash}`;
 }
 
-async function executeRedisCommand(command, args = []) {
+async function runRedisCommand(command, args = []) {
   const res = await sharedRedisCommand(command, args);
   return res.ok ? res.result : null;
 }
 
-async function executeRedisPipeline(commands = []) {
+async function runRedisPipeline(commands = []) {
   const res = await sharedRedisPipeline(commands);
   return res.ok ? res.results : null;
 }
@@ -123,7 +125,7 @@ export async function checkAegisJail({ ip, deviceFingerprint, identifier }) {
     pipelineCommands.push(['TTL', `${key}:jail`]);
     pipelineCommands.push(['GET', `${key}:strike`]);
   }
-  const results = await executeRedisPipeline(pipelineCommands);
+  const results = await runRedisPipeline(pipelineCommands);
   if (Array.isArray(results)) {
     for (let i = 0; i < keysToCheck.length; i++) {
       const key = keysToCheck[i];
@@ -167,7 +169,7 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
 
   // Get current strikes
   let currentStrikes = 0;
-  const redisStrike = await executeRedisCommand('GET', [strikeKey]);
+  const redisStrike = await runRedisCommand('GET', [strikeKey]);
   if (redisStrike !== null) {
     currentStrikes = parseInt(redisStrike, 10) || 0;
   } else {
@@ -179,11 +181,11 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
 
   // Increment attempts
   let currentAttempts = 1;
-  const redisIncr = await executeRedisCommand('INCR', [attemptKey]);
+  const redisIncr = await runRedisCommand('INCR', [attemptKey]);
   if (typeof redisIncr === 'number') {
     currentAttempts = redisIncr;
     if (currentAttempts === 1) {
-      await executeRedisCommand('EXPIRE', [attemptKey, AEGIS_CONFIG.CHALLENGE_TIMEOUT_SECONDS]);
+      await runRedisCommand('EXPIRE', [attemptKey, AEGIS_CONFIG.CHALLENGE_TIMEOUT_SECONDS]);
     }
   } else {
     const memAttempt = inMemoryAttempts.get(attemptKey) || { count: 0, expiresAt: now + AEGIS_CONFIG.CHALLENGE_TIMEOUT_SECONDS * 1000 };
@@ -224,8 +226,8 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
       const strikeK = `${k}:strike`;
 
       // Upstash Redis
-      await executeRedisCommand('SET', [jailKey, 'LOCKED', 'EX', lockoutDuration]);
-      await executeRedisCommand('SET', [strikeK, String(newStrikeLevel), 'EX', 86400 * 3]); // Strikes persist 3 days
+      await runRedisCommand('SET', [jailKey, 'LOCKED', 'EX', lockoutDuration]);
+      await runRedisCommand('SET', [strikeK, String(newStrikeLevel), 'EX', 86400 * 3]); // Strikes persist 3 days
 
       // Bounded local cache
       setBoundedMapEntry(inMemoryJail, jailKey, { lockedUntil, strikeLevel: newStrikeLevel }, MAX_AEGIS_LOCAL_ENTRIES);
@@ -233,7 +235,7 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
     }
 
     // Reset attempts counter
-    await executeRedisCommand('DEL', [attemptKey]);
+    await runRedisCommand('DEL', [attemptKey]);
     inMemoryAttempts.delete(attemptKey);
 
     return {
@@ -265,7 +267,7 @@ export async function recordAegisSuccess({ ip, deviceFingerprint, identifier }) 
   ].filter(Boolean);
 
   for (const k of keys) {
-    await executeRedisCommand('DEL', [
+    await runRedisCommand('DEL', [
       `${k}:attempts:otp`,
       `${k}:attempts:mfa`,
       `${k}:jail`,
@@ -299,13 +301,10 @@ export function verifyAegisGeoFence(geo, req) {
 
   // Allow genuine loopback and private LAN addresses (never accept spoofed loopback headers over public peer in prod/unset env)
   const rawSocketIp = String(req?.socket?.remoteAddress || '').replace(/^::ffff:/i, '').trim();
-  const isPrivateClient =
-    cleanIp === '127.0.0.1' ||
-    cleanIp === '::1' ||
-    cleanIp === 'localhost' ||
-    cleanIp.startsWith('192.168.') ||
-    cleanIp.startsWith('10.') ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(cleanIp);
+  const isPrivateClient = Boolean(
+    cleanIp &&
+    (cleanIp === 'localhost' || (net.isIP(cleanIp) && isPrivateOrReservedIp(cleanIp)))
+  );
 
   if (isPrivateClient) {
     if (isProd && req && rawSocketIp && rawSocketIp !== cleanIp && !req?.cfEdgeVerified) {

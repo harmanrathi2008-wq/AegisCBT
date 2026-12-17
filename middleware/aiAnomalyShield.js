@@ -7,6 +7,7 @@
 import { evaluateBehavioralRisk, enqueueAiDeepInspection } from '../services/aiThreatPredictor.js';
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { extractRealClientIp } from './blockManager.js';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 const anomalyStats = {
   allowedThroughElevatedCount: 0,
@@ -47,7 +48,7 @@ function extractInspectableBodySnippet(body) {
 export async function aiAnomalyShieldMiddleware(req, res, next) {
   if (req.method === 'OPTIONS') return next();
 
-  const path = String(req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+  const path = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
   if (
     ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/api/')) ||
     path === '/api/health' ||

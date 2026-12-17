@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -33,7 +34,7 @@ export function verifyCloudflareSecret(req, res, next) {
   }
 
   // 2. Exempt monitoring / health endpoints only
-  const path = req.path || req.originalUrl?.split('?')[0] || '';
+  const path = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
   if (EXEMPT_PATHS.includes(path)) {
     return next();
   }

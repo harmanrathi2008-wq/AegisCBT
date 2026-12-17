@@ -69,10 +69,39 @@ export function isPrivateOrReservedIp(ip) {
   }
 
   if (version === 6) {
-    if (raw === '::1' || raw === '::') return true;
-    if (raw.startsWith('fc') || raw.startsWith('fd')) return true; // ULA fc00::/7
-    if (raw.startsWith('fe8') || raw.startsWith('fe9') || raw.startsWith('fea') || raw.startsWith('feb')) return true; // Link-local fe80::/10
-    if (raw.startsWith('ff')) return true; // Multicast
+    // Expand zero-compressed groups to catch long loopback/unspecified forms (e.g. 0:0:0:0:0:0:0:1)
+    const parts = raw.split('::');
+    if (parts.length > 2) return true;
+    let groups = [];
+    if (parts.length === 2) {
+      const left = parts[0] ? parts[0].split(':') : [];
+      const right = parts[1] ? parts[1].split(':') : [];
+      const last = right[right.length - 1] || '';
+      const hasV4Tail = last.includes('.');
+      const targetGroups = hasV4Tail ? 7 : 8;
+      const missing = targetGroups - (left.length + right.length);
+      if (missing < 0) return true;
+      groups = [...left, ...Array(missing).fill('0'), ...right];
+    } else {
+      groups = raw.split(':');
+    }
+    const normalized = groups.map((g) => (g.includes('.') ? g : g.padStart(4, '0'))).join(':');
+    if (normalized === '0000:0000:0000:0000:0000:0000:0000:0001') return true; // ::1 loopback
+    if (normalized === '0000:0000:0000:0000:0000:0000:0000:0000') return true; // :: unspecified
+    // IPv4-mapped (::ffff:aabb:ccdd or ::ffff:a.b.c.d) & IPv4-compatible (::aabb:ccdd)
+    if (/^0000:0000:0000:0000:0000:(?:ffff|0000):([0-9a-f]{4}):([0-9a-f]{4})$/.test(normalized)) {
+      const m = normalized.match(/([0-9a-f]{4}):([0-9a-f]{4})$/);
+      const hi = parseInt(m[1], 16);
+      const lo = parseInt(m[2], 16);
+      return isPrivateOrReservedIp(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+    }
+    if (normalized.startsWith('0064:ff9b:')) return true; // 64:ff9b::/96 NAT64
+    if (normalized.startsWith('0100:0000:')) return true; // 100::/64 Discard-Only
+    if (normalized.startsWith('2001:0000:')) return true; // Teredo
+    if (normalized.startsWith('2002:')) return true;      // 6to4 (can wrap private IPv4)
+    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA fc00::/7
+    if (/^fe[89ab]/.test(normalized)) return true; // Link-local fe80::/10
+    if (normalized.startsWith('ff')) return true;  // Multicast ff00::/8
     return false;
   }
 

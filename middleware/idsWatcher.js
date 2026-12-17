@@ -9,6 +9,7 @@ import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { extractRealClientIp } from './blockManager.js';
 import { distributedIncrWithWindow } from '../services/distributedStore.js';
 import { isInternalTelemetryOrHealthPath } from '../services/paymentTelemetryService.js';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 const MAX_RECENT_EVENTS = 50;
 const idsStats = {
@@ -39,7 +40,7 @@ export function idsWatcherMiddleware(req, res, next) {
   res.on('finish', () => {
     try {
       const status = res.statusCode || 200;
-      const path = String(req.originalUrl || req.path || '').split('?')[0];
+      const path = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
       if (status < 400 && isInternalTelemetryOrHealthPath(path)) return;
 
       idsStats.requestsInspected += 1;

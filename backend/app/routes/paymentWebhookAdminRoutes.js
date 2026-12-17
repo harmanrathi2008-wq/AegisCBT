@@ -687,7 +687,11 @@ export function createPaymentWebhookAdminRoutes(deps) {
         return res.status(400).json({ error: 'discount_type must be percent, flat_paise, or full_waiver.' });
       }
 
-      let dval = Math.max(0, Math.round(Number(discount_value || 0)));
+      const rawDiscountVal = Number(discount_value ?? 0);
+      if (!Number.isFinite(rawDiscountVal)) {
+        return res.status(400).json({ error: 'discount_value must be a finite number.' });
+      }
+      let dval = Math.max(0, Math.round(rawDiscountVal));
       if (dtype === 'percent' && (dval < 1 || dval > 100)) {
         return res.status(400).json({ error: 'Percentage discount must be between 1 and 100.' });
       }
@@ -696,9 +700,24 @@ export function createPaymentWebhookAdminRoutes(deps) {
       }
       if (dtype === 'full_waiver') dval = 100;
 
-      const cleanMaxUses = Math.max(1, Math.min(100000, Math.round(Number(max_uses || 1))));
-      const cleanPerStudentLimit = Math.max(1, Math.min(100, Math.round(Number(per_student_limit || 1))));
-      const cleanMinOrder = Math.max(0, Math.round(Number(min_order_paise || 0)));
+      const rawMaxUses = max_uses !== undefined && max_uses !== null && max_uses !== '' ? Number(max_uses) : 1;
+      const rawPerStudentLimit = per_student_limit !== undefined && per_student_limit !== null && per_student_limit !== '' ? Number(per_student_limit) : 1;
+      const rawMinOrder = min_order_paise !== undefined && min_order_paise !== null && min_order_paise !== '' ? Number(min_order_paise) : 0;
+      if (!Number.isFinite(rawMaxUses) || !Number.isFinite(rawPerStudentLimit) || !Number.isFinite(rawMinOrder)) {
+        return res.status(400).json({ error: 'Voucher numeric limits must be finite numbers.' });
+      }
+      const cleanMaxUses = Math.max(1, Math.min(100000, Math.round(rawMaxUses)));
+      const cleanPerStudentLimit = Math.max(1, Math.min(100, Math.round(rawPerStudentLimit)));
+      const cleanMinOrder = Math.max(0, Math.round(rawMinOrder));
+
+      let parsedExpiresIso = null;
+      if (expires_at) {
+        const parsedDate = new Date(expires_at);
+        if (Number.isNaN(parsedDate.getTime())) {
+          return res.status(400).json({ error: 'Invalid expires_at timestamp format.' });
+        }
+        parsedExpiresIso = parsedDate.toISOString();
+      }
 
       const basePayload = {
         code_hash: codeHash,
@@ -710,7 +729,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
         max_uses: cleanMaxUses,
         per_student_limit: cleanPerStudentLimit,
         min_order_paise: cleanMinOrder,
-        expires_at: expires_at ? new Date(expires_at).toISOString() : null,
+        expires_at: parsedExpiresIso,
         is_active: true,
         created_by: req.user?.id && UUID_RE.test(String(req.user.id)) ? req.user.id : null
       };

@@ -4,7 +4,7 @@
  * (PRIMARY_DOMAIN, FRONTEND_URL, API_DOMAIN, ALLOWED_ORIGINS).
  */
 
-import { isTrustedCorsOrigin } from '../services/securityUtils.js';
+import { isTrustedCorsOrigin, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 export function isAllowedOrigin(origin) {
   if (!origin || typeof origin !== 'string') return false;
@@ -19,7 +19,7 @@ export function serverSideOriginValidation(req, res, next) {
     return next();
   }
 
-  const reqPath = String(req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+  const reqPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
   const isSafeDocumentOrAssetNav =
     (req.method === 'GET' || req.method === 'HEAD') &&
     !reqPath.startsWith('/api/') &&

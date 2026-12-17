@@ -7,6 +7,7 @@ import {
   CheckSquare, AlertCircle, FileCheck, Layers, HelpCircle, Sparkles
 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
+import { sanitizeHrefUrl } from '../../lib/urlSafety';
 import { toast } from 'sonner';
 import HRTAChat from '../../components/HRTAChat/HRTAChat';
 
@@ -871,15 +872,19 @@ export default function StudentBatchView() {
                           {m.created_at && !isNaN(new Date(m.created_at).getTime()) ? new Date(m.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Academic Session 2026'}
                         </td>
                         <td className="py-3.5 px-4 text-center">
-                          <a
-                            href={m.file_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs uppercase rounded-xl transition-all shadow-md"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Download PDF</span>
-                          </a>
+                          {sanitizeHrefUrl(m.file_url, { fallback: '' }) ? (
+                            <a
+                              href={sanitizeHrefUrl(m.file_url, { fallback: '' })}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs uppercase rounded-xl transition-all shadow-md"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download PDF</span>
+                            </a>
+                          ) : (
+                            <span className="text-[11px] text-neutral-500 font-mono">Unavailable</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -937,10 +942,10 @@ export default function StudentBatchView() {
                       {a.content}
                     </p>
 
-                    {a.file_url && (
+                    {a.file_url && sanitizeHrefUrl(a.file_url, { fallback: '' }) && (
                       <div className="pt-1">
                         <a
-                          href={a.file_url}
+                          href={sanitizeHrefUrl(a.file_url, { fallback: '' })}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-400 hover:text-cyan-300 transition-colors"

@@ -68,14 +68,17 @@ export default function SecurityCommandCenter() {
   const [webhooks, setWebhooks] = useState([]);
   const [webhookAllowedEvents, setWebhookAllowedEvents] = useState([
     'exam.submitted',
-    'proctoring.flag_confirmed',
+    'result.published',
+    'proctor.review_required',
     'exam.broadcast_sent',
     'exam.time_extended',
-    'bulk.imported'
+    'bulk.imported',
+    'payment.captured',
+    'payment.refunded'
   ]);
   const [webhookName, setWebhookName] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
-  const [webhookEvents, setWebhookEvents] = useState(['exam.submitted', 'proctoring.flag_confirmed']);
+  const [webhookEvents, setWebhookEvents] = useState(['exam.submitted', 'proctor.review_required']);
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [testingWebhookId, setTestingWebhookId] = useState(null);
   const [lastCreatedSecret, setLastCreatedSecret] = useState('');

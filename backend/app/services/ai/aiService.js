@@ -806,7 +806,7 @@ Keep it professional, concise, and objective.`;
       degraded: true,
       aiUnavailable: true,
       error: 'All AI proctoring analysis models are currently unavailable.',
-      report: `## Proctoring Telemetry Summary (AI Analysis Unavailable)\n\n**Student:** ${studentName || 'Unknown Student'}\n**Exam:** ${examTitle || 'Unknown Exam'}\n**Risk Level:** ${riskEmoji} ${riskLevel} (Score: ${riskScore}/100)\n\n### Summary\nAutomated AI narrative synthesis is temporarily unavailable. This session recorded ${events.length} raw telemetry event(s).\n\n### Recommendation\nInspect raw flagged telemetry events manually per institutional examination policy.`,
+      report: `## Proctoring Telemetry Summary (AI Analysis Unavailable)\n\n**Student:** ${safeStudentName}\n**Exam:** ${safeExamTitle}\n**Risk Level:** ${riskEmoji} ${safeRiskLevel} (Score: ${safeRiskScore}/100)\n\n### Summary\nAutomated AI narrative synthesis is temporarily unavailable. This session recorded ${Array.isArray(events) ? events.length : 0} raw telemetry event(s).\n\n### Recommendation\nInspect raw flagged telemetry events manually per institutional examination policy.`,
       riskScore,
       riskLevel,
       modelUsed: null,

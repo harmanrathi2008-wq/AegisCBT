@@ -6,7 +6,7 @@ We pledge to make participation in the AegisCBT open-source community a harassme
 ## Expected Behavior
 - Communicate constructively and empathetically during code reviews, security audits, and issue discussions.
 - Treat false-positive accessibility and student-privacy concerns with high priority and respect.
-- Give credit to contributors and report security vulnerabilities responsibly via `security.md`.
+- Give credit to contributors and report security vulnerabilities responsibly via `SECURITY.md`.
 
 ## Unacceptable Behavior
 - Harassment, personal attacks, doxxing, or sharing real student personally identifiable information (PII) in public issues or pull requests.

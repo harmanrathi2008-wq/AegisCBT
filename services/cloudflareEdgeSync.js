@@ -7,6 +7,7 @@
 
 import net from 'net';
 import { BoundedTtlCache } from './distributedStore.js';
+import { isPrivateOrReservedIp } from './outboundWebhookService.js';
 
 const syncedBanCache = new BoundedTtlCache({ maxEntries: 5000, defaultTtlMs: 60 * 60 * 1000 });
 const edgeSyncStats = {
@@ -30,9 +31,7 @@ function resolveTargetType(ip) {
 
 function isPublicRoutableIp(ip) {
   if (!ip || !net.isIP(ip)) return false;
-  if (ip === '127.0.0.1' || ip === '::1') return false;
-  if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip)) return false;
-  return true;
+  return !isPrivateOrReservedIp(ip);
 }
 
 export async function pushCloudflareEdgeBan(ip, reason = 'HRTA Aegis SOAR Automated Block', { fetchImpl = fetch, env = process.env } = {}) {

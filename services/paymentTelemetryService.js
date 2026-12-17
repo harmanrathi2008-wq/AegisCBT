@@ -5,6 +5,7 @@
  */
 
 import crypto from 'crypto';
+import { normalizeCanonicalUrlPath } from './securityUtils.js';
 
 const SENSITIVE_KEY_PATTERN = /(secret|password|passwd|token|authorization|cookie|private_key|api_key|webhook_secret|webhook_sig|signature_hmac|code_hash|cvv|cvc|pin|card_number|pan|account_number|ifsc|routing|client_secret|key_secret|refresh_token|access_token|auth_token)/i;
 
@@ -45,7 +46,7 @@ const INTERNAL_OBSERVER_OR_HEALTH_EXACT = new Set([
 ]);
 
 export function isInternalTelemetryOrHealthPath(rawPath = '') {
-  const clean = String(rawPath || '').split('?')[0].trim().toLowerCase();
+  const clean = normalizeCanonicalUrlPath(rawPath);
   if (!clean) return false;
   return INTERNAL_OBSERVER_OR_HEALTH_EXACT.has(clean);
 }

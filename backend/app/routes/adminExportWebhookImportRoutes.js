@@ -83,7 +83,9 @@ export function createAdminExportWebhookImportRoutes(deps) {
     }
     try {
       const examId = String(req.params.examId || '').trim();
-      if (!examId) return res.status(400).json({ error: 'examId is required.' });
+      if (!examId || !uuidRegex.test(examId)) {
+        return res.status(400).json({ error: 'Valid examId UUID is required.' });
+      }
 
       const { data: results, error } = await supabaseAdmin
         .from('exam_results')
@@ -195,6 +197,9 @@ export function createAdminExportWebhookImportRoutes(deps) {
 
   router.delete('/admin/webhooks/:id', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const id = String(req.params.id || '').trim();
+    if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(id)) {
+      return res.status(400).json({ error: 'Invalid webhook endpoint ID format.' });
+    }
     const removed = await outboundWebhookManager.removeEndpointPersistent(id);
     if (!removed) return res.status(404).json({ error: 'Webhook endpoint not found.' });
 
@@ -212,6 +217,9 @@ export function createAdminExportWebhookImportRoutes(deps) {
   router.post('/admin/webhooks/:id/test', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     try {
       const id = String(req.params.id || '').trim();
+      if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(id)) {
+        return res.status(400).json({ error: 'Invalid webhook endpoint ID format.' });
+      }
       const target = outboundWebhookManager.endpoints.get(id);
       if (!target) return res.status(404).json({ error: 'Webhook endpoint not found.' });
 
@@ -394,7 +402,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
       });
     } catch (err) {
       console.error('[Bulk CSV Import Commit Error]:', err.message);
-      return res.status(500).json({ error: err?.message || 'Bulk CSV import failed.' });
+      return res.status(500).json({ error: 'Bulk CSV import failed.' });
     }
   });
 

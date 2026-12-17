@@ -12,7 +12,7 @@
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { distributedIncrWithWindow } from '../services/distributedStore.js';
 import { extractRealClientIp } from './blockManager.js';
-import { isAdminRole } from '../services/securityUtils.js';
+import { isAdminRole, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 const SENSITIVE_FIELD_KEYS = new Set([
   'mfa_secret',
@@ -60,7 +60,16 @@ const SENSITIVE_FIELD_KEYS = new Set([
   'cloudflare_secret_token',
   'cloudflare_api_token',
   'groq_api_key',
-  'cloudinary_api_secret'
+  'cloudinary_api_secret',
+  'livekit_api_secret',
+  'razorpay_key_secret',
+  'razorpay_webhook_secret',
+  'cashfree_secret_key',
+  'cashfree_webhook_secret',
+  'stripe_secret_key',
+  'stripe_webhook_secret',
+  'webrtc_turn_secret',
+  'database_url'
 ]);
 
 const PRIVATE_KEY_OR_URI_PATTERNS = [
@@ -327,7 +336,7 @@ export function dlpEgressShieldMiddleware(req, res, next) {
     return next();
   }
 
-  const reqPath = String(req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+  const reqPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
   const isCryptoDiagnostic = reqPath.startsWith('/api/admin/security/') || reqPath.startsWith('/api/admin/rotate-keys');
   const origJson = res.json.bind(res);
   const origSend = res.send.bind(res);

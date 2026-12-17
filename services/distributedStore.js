@@ -455,23 +455,132 @@ export async function distributedDecr(key, opts = {}) {
  * When Redis is configured, fails closed (returns false) if Redis is unreachable
  * so multiple pods never grant themselves duplicate split-brain leadership.
  */
-export async function acquireDistributedLease(leaseName, ttlSeconds = 30, ownerId = INSTANCE_ID, opts = {}) {
+const localLockMutexTails = new Map();
+
+export async function acquireDistributedLeaseStatus(leaseName, ttlSeconds = 30, ownerId = INSTANCE_ID, opts = {}) {
   const fullKey = prefixKey(`lease:${leaseName}`, opts.env);
   const ttl = Math.max(2, Math.floor(Number(ttlSeconds) || 30));
   const cfg = getRedisConfig(opts.env);
 
   if (cfg.configured) {
     const redisRes = await executeRedisCommand('SET', [fullKey, ownerId, 'NX', 'EX', ttl], opts);
-    return redisRes.ok && redisRes.result === 'OK';
+    if (!redisRes.ok) {
+      return { acquired: false, reason: 'redis_unavailable', ownerId };
+    }
+    if (redisRes.result === 'OK') {
+      localLeases.set(fullKey, ownerId, ttl * 1000);
+      return { acquired: true, reason: 'acquired', ownerId };
+    }
+    return { acquired: false, reason: 'already_held', ownerId };
   }
 
   // Single-instance local lease guard (only when Redis is not configured)
   const currentOwner = localLeases.get(fullKey);
   if (currentOwner && currentOwner !== ownerId) {
-    return false;
+    return { acquired: false, reason: 'already_held', ownerId };
   }
   localLeases.set(fullKey, ownerId, ttl * 1000);
-  return true;
+  return { acquired: true, reason: 'acquired', ownerId };
+}
+
+export async function acquireDistributedLease(leaseName, ttlSeconds = 30, ownerId = INSTANCE_ID, opts = {}) {
+  const status = await acquireDistributedLeaseStatus(leaseName, ttlSeconds, ownerId, opts);
+  return status.acquired;
+}
+
+export async function releaseDistributedLease(leaseName, ownerId = INSTANCE_ID, opts = {}) {
+  const fullKey = prefixKey(`lease:${leaseName}`, opts.env);
+  if (localLeases.get(fullKey) === ownerId) {
+    localLeases.delete(fullKey);
+  }
+
+  const cfg = getRedisConfig(opts.env);
+  if (!cfg.configured) {
+    return true;
+  }
+
+  const luaUnlock =
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+  const evalRes = await executeRedisCommand('EVAL', [luaUnlock, 1, fullKey, ownerId], opts);
+  if (evalRes.ok) {
+    return Number(evalRes.result) > 0;
+  }
+
+  // Fallback for REST Redis proxies/mocks that do not expose Lua EVAL
+  const currentRes = await executeRedisCommand('GET', [fullKey], opts);
+  if (currentRes.ok && currentRes.result === ownerId) {
+    const delRes = await executeRedisCommand('DEL', [fullKey], opts);
+    return Boolean(delRes.ok);
+  }
+  return false;
+}
+
+/**
+ * Serializes critical mutations across BOTH the current process and multi-pod Redis workers
+ * using an in-process mutex tail + owner-verified distributed Redis lease.
+ */
+export async function withDistributedLock(
+  lockName,
+  fn,
+  {
+    ttlSeconds = 15,
+    waitTimeoutMs = 4000,
+    retryDelayMs = 40,
+    failOpenOnRedisError = true,
+    env = process.env,
+    fetchImpl = fetch
+  } = {}
+) {
+  const cleanName = String(lockName || 'default').slice(0, 160);
+  const prev = localLockMutexTails.get(cleanName) || Promise.resolve();
+
+  const run = prev.catch(() => {}).then(async () => {
+    const ownerToken = `${INSTANCE_ID}:${crypto.randomUUID()}`;
+    const opts = { env, fetchImpl };
+    const deadline = Date.now() + Math.max(0, Number(waitTimeoutMs) || 0);
+    let distributedAcquired = false;
+
+    while (true) {
+      const lease = await acquireDistributedLeaseStatus(cleanName, ttlSeconds, ownerToken, opts);
+      if (lease.acquired) {
+        distributedAcquired = true;
+        break;
+      }
+      if (lease.reason === 'redis_unavailable') {
+        if (failOpenOnRedisError) {
+          break;
+        }
+        const err = new Error('Distributed coordination lock is temporarily unavailable.');
+        err.code = 'DISTRIBUTED_LOCK_UNAVAILABLE';
+        err.status = 503;
+        throw err;
+      }
+      if (Date.now() >= deadline) {
+        const err = new Error('Concurrent operation in progress. Please retry in a moment.');
+        err.code = 'DISTRIBUTED_LOCK_TIMEOUT';
+        err.status = 409;
+        throw err;
+      }
+      const jitter = Math.floor(Math.random() * 20);
+      await new Promise((r) => setTimeout(r, Math.max(15, retryDelayMs) + jitter));
+    }
+
+    try {
+      return await fn();
+    } finally {
+      if (distributedAcquired) {
+        await releaseDistributedLease(cleanName, ownerToken, opts).catch(() => {});
+      }
+    }
+  });
+
+  const cleanup = run.finally(() => {
+    if (localLockMutexTails.get(cleanName) === cleanup) {
+      localLockMutexTails.delete(cleanName);
+    }
+  });
+  localLockMutexTails.set(cleanName, cleanup);
+  return run;
 }
 
 /**

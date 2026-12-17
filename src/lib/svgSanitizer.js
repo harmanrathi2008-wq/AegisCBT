@@ -7,10 +7,14 @@ import DOMPurify from 'dompurify';
 export function sanitizeSvgContent(rawSvg) {
   if (!rawSvg || typeof rawSvg !== 'string') return '';
 
+  let sanitized = '';
   if (typeof DOMPurify?.sanitize === 'function') {
-    return DOMPurify.sanitize(rawSvg, {
+    sanitized = DOMPurify.sanitize(rawSvg, {
       USE_PROFILES: { svg: true, svgFilters: true },
-      FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'button'],
+      FORBID_TAGS: [
+        'script', 'foreignObject', 'iframe', 'object', 'embed',
+        'form', 'input', 'textarea', 'button', 'animate', 'set', 'mpath', 'meta', 'link', 'base'
+      ],
       FORBID_ATTR: [
         'onload', 'onerror', 'onclick', 'onmouseover', 'onfocus', 'onblur',
         'onmouseenter', 'onmouseleave', 'onkeydown', 'onkeyup', 'onkeypress'
@@ -19,15 +23,22 @@ export function sanitizeSvgContent(rawSvg) {
       ALLOWED_URI_REGEXP: /^(?:https?:\/\/|#|\/)/i,
       ALLOW_DATA_ATTR: false
     });
+  } else {
+    // Defensive sanitizer fallback for Node.js test / SSR environments where window is not present
+    sanitized = rawSvg
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+      .replace(/<foreignObject\b[^<]*(?:(?!<\/foreignObject>)<[^<]*)*<\/foreignObject>/gi, '')
+      .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+      .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
+      .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
+      .replace(/<(?:animate|set|mpath)\b[^>]*\/?>/gi, '')
+      .replace(/\son\w+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
+      .replace(/\s(?:xlink:)?href\s*=\s*(?:'\s*(?:javascript|vbscript|data):[^']*'|"\\?\s*(?:javascript|vbscript|data):[^"]*"|(?:javascript|vbscript|data):[^\s>]+)/gi, '');
   }
 
-  // Defensive sanitizer fallback for Node.js test / SSR environments where window is not present
-  return rawSvg
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<foreignObject\b[^<]*(?:(?!<\/foreignObject>)<[^<]*)*<\/foreignObject>/gi, '')
-    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
-    .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
-    .replace(/\son\w+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
-    .replace(/\s(?:xlink:)?href\s*=\s*(?:'\s*(?:javascript|vbscript|data):[^']*'|"\\?\s*(?:javascript|vbscript|data):[^"]*"|(?:javascript|vbscript|data):[^\s>]+)/gi, '');
+  // Strip external SSRF/exfiltration refs on <use> or <image> (allow local #fragment refs only)
+  return sanitized.replace(
+    /(<(?:use|image)\b[^>]*?)\s(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*'|[^#\s>][^\s>]*)/gi,
+    '$1'
+  );
 }

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { apiClient } from '../../lib/api'
+import { sanitizeHrefUrl } from '../../lib/urlSafety'
 import { Folder, File, ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
@@ -77,8 +78,26 @@ export default function StudentMaterials() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
             {materials.map((material) => {
-              const link = material.file_url || '';
-              const absoluteLink = /^https?:\/\//i.test(link.trim()) ? link.trim() : `https://${link.trim()}`;
+              const absoluteLink = sanitizeHrefUrl(material.file_url || '', { fallback: '', defaultHttps: true });
+              if (!absoluteLink) {
+                return (
+                  <div
+                    key={material.id}
+                    className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-5 text-left opacity-70 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="w-12 h-12 bg-white/[0.05] rounded-xl flex items-center justify-center mb-4 border border-white/[0.08]">
+                        <File className="w-6 h-6 text-slate-400" />
+                      </div>
+                      <p className="text-sm font-semibold text-white line-clamp-2">{material.title}</p>
+                      <p className="text-[11px] text-cyan-400 font-semibold tracking-wider uppercase mt-1.5">{material.subject || 'General'}</p>
+                    </div>
+                    <span className="inline-flex items-center justify-center min-h-[44px] w-full mt-5 rounded-full bg-white/[0.06] text-slate-400 font-semibold text-xs">
+                      Unavailable Link
+                    </span>
+                  </div>
+                );
+              }
               return (
                 <a
                   key={material.id}

@@ -1,0 +1,40 @@
+name: Security & Supply-Chain Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  dependency-audit:
+    name: Production Dependency Vulnerability Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies safely
+        run: npm ci --ignore-scripts
+
+      - name: Enforce high/critical production dependency gate
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Advisory moderate/low report (full tree)
+        run: npm audit --audit-level=moderate || true
+
+      - name: Run Security & Hardening Verification Suite
+        run: node --test tests/security-audit-hardening.test.js tests/endpoint-distributed-hardening.test.js tests/rls-policy.test.js

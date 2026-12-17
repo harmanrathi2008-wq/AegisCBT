@@ -1,5 +1,6 @@
 import helmet from 'helmet';
 import crypto from 'crypto';
+import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 function getConfiguredConnectSources() {
   const urls = [
@@ -201,7 +202,7 @@ export const configureSecurityHeaders = (req, res, next) => {
 
     // Ultra Anti-Disk Caching Shield: Forces zero disk/history caching on all API & sensitive endpoints
     // Preserves static asset caching for lightning-fast page delivery
-    if (req.path && req.path.startsWith('/api/')) {
+    if (normalizeCanonicalUrlPath(req.originalUrl || req.path || '/').startsWith('/api/')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');

@@ -17,6 +17,7 @@ export function createSuperAdminRoutes(deps) {
     invalidateExamAccessCaches
   } = deps;
 
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const router = express.Router();
 
   // 1. Superadmin Live Stats Overview
@@ -58,6 +59,9 @@ export function createSuperAdminRoutes(deps) {
   // 2. Batch Details & Enrolled Students Analytics
   router.get('/superadmin/batch-analytics/:batchId', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId } = req.params;
+    if (!UUID_RE.test(String(batchId || '').trim())) {
+      return res.status(400).json({ error: 'Invalid batchId UUID format.' });
+    }
     try {
       const { data: batch, error: batchErr } = await supabaseAdmin
         .from('batches')
@@ -155,8 +159,8 @@ export function createSuperAdminRoutes(deps) {
   router.post('/superadmin/update-batch-banner', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId, bannerUrl } = req.body || {};
     const safeBannerUrl = sanitizeHttpUrl(bannerUrl, '');
-    if (!batchId || !safeBannerUrl) {
-      return res.status(400).json({ error: 'Batch ID and a valid HTTPS Banner URL are required' });
+    if (!batchId || !UUID_RE.test(String(batchId).trim()) || !safeBannerUrl) {
+      return res.status(400).json({ error: 'Valid Batch ID UUID and HTTPS Banner URL are required' });
     }
     try {
       const { data, error } = await supabaseAdmin
@@ -177,8 +181,11 @@ export function createSuperAdminRoutes(deps) {
   // 4. Assign Test/Exam to Batch OR Specific Student
   router.post('/superadmin/assign-exam', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { examId, batchId, studentId, customStart, customEnd, note } = req.body || {};
-    if (!examId || !batchId) {
-      return res.status(400).json({ error: 'Exam ID and Batch ID are required' });
+    if (!examId || !batchId || !UUID_RE.test(String(examId).trim()) || !UUID_RE.test(String(batchId).trim())) {
+      return res.status(400).json({ error: 'Valid Exam ID and Batch ID UUIDs are required' });
+    }
+    if (studentId && !UUID_RE.test(String(studentId).trim())) {
+      return res.status(400).json({ error: 'Invalid Student ID UUID format' });
     }
     try {
       const accessType = studentId ? 'individual_student' : 'batch';
@@ -214,8 +221,8 @@ export function createSuperAdminRoutes(deps) {
   // 5. Mark Attendance for Batch/Student
   router.post('/superadmin/mark-attendance', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId, studentId, date, status, remarks } = req.body || {};
-    if (!batchId || !studentId || !status) {
-      return res.status(400).json({ error: 'Batch ID, Student ID, and Status are required' });
+    if (!batchId || !studentId || !status || !UUID_RE.test(String(batchId).trim()) || !UUID_RE.test(String(studentId).trim())) {
+      return res.status(400).json({ error: 'Valid Batch ID UUID, Student ID UUID, and Status are required' });
     }
     try {
       const { data, error } = await supabaseAdmin
@@ -242,8 +249,11 @@ export function createSuperAdminRoutes(deps) {
   // 6. Post Targeted Announcement
   router.post('/superadmin/post-announcement', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId, targetStudentId, title, content, fileUrl } = req.body || {};
-    if (!batchId || !title || !content) {
-      return res.status(400).json({ error: 'Batch ID, Title, and Content are required' });
+    if (!batchId || !UUID_RE.test(String(batchId).trim()) || !title || !content) {
+      return res.status(400).json({ error: 'Valid Batch ID UUID, Title, and Content are required' });
+    }
+    if (targetStudentId && !UUID_RE.test(String(targetStudentId).trim())) {
+      return res.status(400).json({ error: 'Invalid targetStudentId UUID format' });
     }
     let safeFileUrl = null;
     if (fileUrl) {
@@ -278,8 +288,11 @@ export function createSuperAdminRoutes(deps) {
   router.post('/superadmin/upload-study-material', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { batchId, targetStudentId, title, description, fileUrl, fileType, subjectCategory } = req.body || {};
     const safeFileUrl = sanitizeHttpUrl(fileUrl, '');
-    if (!batchId || !title || !safeFileUrl) {
-      return res.status(400).json({ error: 'Batch ID, Title, and a valid HTTPS File URL are required' });
+    if (!batchId || !UUID_RE.test(String(batchId).trim()) || !title || !safeFileUrl) {
+      return res.status(400).json({ error: 'Valid Batch ID UUID, Title, and HTTPS File URL are required' });
+    }
+    if (targetStudentId && !UUID_RE.test(String(targetStudentId).trim())) {
+      return res.status(400).json({ error: 'Invalid targetStudentId UUID format' });
     }
     try {
       const { data, error } = await supabaseAdmin
@@ -307,6 +320,9 @@ export function createSuperAdminRoutes(deps) {
   // 8. Get Full Detailed Profile of Student
   router.get('/superadmin/student-full-profile/:studentId', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
     const { studentId } = req.params;
+    if (!UUID_RE.test(String(studentId || '').trim())) {
+      return res.status(400).json({ error: 'Invalid studentId UUID format' });
+    }
     try {
       const { data: student, error: studentErr } = await supabaseAdmin
         .from('students')
