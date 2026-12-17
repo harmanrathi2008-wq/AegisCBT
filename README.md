@@ -34,8 +34,8 @@ Open `http://localhost:3000/system-status` for live dependency checks or `http:/
 
 ### 1. Clone, Install & Configure
 ```bash
-git clone https://github.com/harmanrathi2008-wq/AEGIS-ECOSYSTEM.git
-cd AEGIS-ECOSYSTEM
+git clone https://github.com/harmanrathi2008-wq/AegisCBT.git
+cd AegisCBT
 npm install
 cp .env.example .env
 ```
