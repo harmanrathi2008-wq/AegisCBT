@@ -778,6 +778,228 @@ export function hasCsrfExemptBearerToken(req) {
   return hasAuthCookies ? looksStructured : (looksStructured || bearer.length >= 24);
 }
 
+/**
+ * Masks full date of birth down to birth year for public verification links so
+ * shared QR badges never expose the candidate's full login DOB secret.
+ */
+export function maskDobForPublicVerification(rawDob) {
+  if (!rawDob) return null;
+  const text = String(rawDob).trim();
+  if (!text) return null;
 
+  let year = null;
+  const isoMatch = text.match(/^((?:19|20)\d{2})[-/]\d{1,2}[-/]\d{1,2}(?:[T\s].*)?$/);
+  if (isoMatch) {
+    year = isoMatch[1];
+  } else {
+    const dmyMatch = text.match(/^\d{1,2}[-/]\d{1,2}[-/]((?:19|20)\d{2})$/);
+    if (dmyMatch) {
+      year = dmyMatch[1];
+    } else {
+      const yearFallback = text.match(/\b((?:19|20)\d{2})\b/);
+      if (yearFallback) {
+        year = yearFallback[1];
+      }
+    }
+  }
+
+  return year ? `**/**/${year}` : null;
+}
+
+/**
+ * Evaluates row-level student access for global/optional-scoped study_materials
+ * while staying compatible with minimal legacy table schemas.
+ */
+export function evaluateStudyMaterialRowAccess({
+  row,
+  hasBatchAccess = false,
+  matchesTargetStudent = false
+} = {}) {
+  if (!row || typeof row !== 'object') return false;
+
+  if (row.status != null && String(row.status).trim() !== '') {
+    const statusNorm = String(row.status).trim().toLowerCase();
+    if (!['published', 'active', 'public'].includes(statusNorm)) {
+      return false;
+    }
+  }
+
+  if (row.target_student_id != null && String(row.target_student_id).trim() !== '') {
+    return Boolean(matchesTargetStudent);
+  }
+
+  if (row.batch_id != null && String(row.batch_id).trim() !== '' && row.is_public !== true) {
+    return Boolean(hasBatchAccess);
+  }
+
+  return true;
+}
+
+/**
+ * Evaluates row-level student access for batch_study_materials including
+ * per-student target_student_id isolation inside shared batches.
+ */
+export function evaluateBatchStudyMaterialRowAccess({
+  row,
+  hasBatchAccess = false,
+  matchesTargetStudent = false
+} = {}) {
+  if (!row || typeof row !== 'object') return false;
+
+  if (row.target_student_id != null && String(row.target_student_id).trim() !== '') {
+    if (!matchesTargetStudent) return false;
+  }
+
+  if (!row.batch_id || !hasBatchAccess) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Centralized ownership & enrollment check for Cloudinary assets referenced by
+ * /api/sign-url and /api/assets/secure-stream.
+ */
+export async function isStudentAuthorizedForCloudinaryAsset({
+  callerId,
+  role,
+  cleanUrl,
+  publicIdWithExt,
+  isAdminRoleFn,
+  supabaseAdmin,
+  stripSqlLikeWildcardsFn,
+  isStudentAuthorizedForExamFn,
+  hasStudentBatchAccessFn,
+  areStudentIdentitiesMatchingFn
+} = {}) {
+  if (typeof isAdminRoleFn === 'function' && isAdminRoleFn(role)) {
+    return true;
+  }
+
+  const safeCallerId = String(callerId || '').trim();
+  if (!safeCallerId) {
+    return false;
+  }
+
+  if (safeCallerId.length >= 8 && publicIdWithExt) {
+    const escapedCallerId = safeCallerId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|[/_-])${escapedCallerId}(?:[/_.-]|$)`).test(publicIdWithExt)) {
+      return true;
+    }
+  }
+
+  if (!supabaseAdmin) {
+    return false;
+  }
+
+  const safePublicId = typeof stripSqlLikeWildcardsFn === 'function'
+    ? stripSqlLikeWildcardsFn(publicIdWithExt || cleanUrl)
+    : String(publicIdWithExt || cleanUrl || '').replace(/[%_\\]/g, '').trim();
+
+  if (safePublicId) {
+    try {
+      const { data: subjRow } = await supabaseAdmin
+        .from('subjective_uploads')
+        .select('id, student_id')
+        .eq('student_id', safeCallerId)
+        .ilike('image_url', `%${safePublicId}%`)
+        .limit(1)
+        .maybeSingle();
+      if (subjRow) return true;
+    } catch (_) {}
+  }
+
+  try {
+    const [photoMatch, idCardMatch] = await Promise.all([
+      supabaseAdmin.from('students').select('id').eq('id', safeCallerId).eq('photo_url', cleanUrl).limit(1).maybeSingle(),
+      supabaseAdmin.from('students').select('id').eq('id', safeCallerId).eq('id_card_url', cleanUrl).limit(1).maybeSingle()
+    ]);
+    if (photoMatch?.data || idCardMatch?.data) return true;
+  } catch (_) {}
+
+  try {
+    const { data: qRows } = await supabaseAdmin
+      .from('questions')
+      .select('exam_id')
+      .eq('image_url', cleanUrl)
+      .limit(20);
+    const examIds = [...new Set((qRows || []).map((r) => r?.exam_id).filter(Boolean))];
+    for (const examId of examIds) {
+      if (typeof isStudentAuthorizedForExamFn === 'function' && await isStudentAuthorizedForExamFn(safeCallerId, examId, role)) {
+        return true;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const { data: matRows } = await supabaseAdmin
+      .from('study_materials')
+      .select('*')
+      .eq('file_url', cleanUrl)
+      .limit(20);
+    for (const row of matRows || []) {
+      const matchesTargetStudent = row?.target_student_id
+        ? (typeof areStudentIdentitiesMatchingFn === 'function'
+          ? await areStudentIdentitiesMatchingFn(safeCallerId, row.target_student_id)
+          : String(safeCallerId) === String(row.target_student_id))
+        : false;
+      const hasBatchAccess = row?.batch_id && row?.is_public !== true && typeof hasStudentBatchAccessFn === 'function'
+        ? await hasStudentBatchAccessFn(safeCallerId, row.batch_id)
+        : false;
+      if (evaluateStudyMaterialRowAccess({ row, hasBatchAccess, matchesTargetStudent })) {
+        return true;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const { data: bMatRows } = await supabaseAdmin
+      .from('batch_study_materials')
+      .select('id, batch_id, target_student_id')
+      .eq('file_url', cleanUrl)
+      .limit(20);
+    for (const row of bMatRows || []) {
+      const matchesTargetStudent = row?.target_student_id
+        ? (typeof areStudentIdentitiesMatchingFn === 'function'
+          ? await areStudentIdentitiesMatchingFn(safeCallerId, row.target_student_id)
+          : String(safeCallerId) === String(row.target_student_id))
+        : false;
+      if (row?.target_student_id && !matchesTargetStudent) {
+        continue;
+      }
+      const hasBatchAccess = row?.batch_id && typeof hasStudentBatchAccessFn === 'function'
+        ? await hasStudentBatchAccessFn(safeCallerId, row.batch_id)
+        : false;
+      if (evaluateBatchStudyMaterialRowAccess({ row, hasBatchAccess, matchesTargetStudent })) {
+        return true;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const { data: mainBatchRow } = await supabaseAdmin
+      .from('batches')
+      .select('id, status')
+      .eq('thumbnail_url', cleanUrl)
+      .limit(1)
+      .maybeSingle();
+    if (mainBatchRow && String(mainBatchRow.status || 'active').toLowerCase() === 'active') {
+      return true;
+    }
+  } catch (_) {}
+
+  try {
+    const { data: batchRow } = await supabaseAdmin
+      .from('course_batches')
+      .select('id')
+      .eq('banner_url', cleanUrl)
+      .limit(1)
+      .maybeSingle();
+    if (batchRow) return true;
+  } catch (_) {}
+
+  return false;
+}
 
 

@@ -185,8 +185,8 @@ export default function ScorecardVerificationView() {
               </div>
               <div className="flex items-center gap-3">
                 <Calendar className="w-4 h-4 text-cyan-400 print:text-black" />
-                <span className="text-xs uppercase text-slate-400 font-semibold print:text-gray-600">Date of Birth (DOB):</span>
-                <span className="text-sm font-bold text-white print:text-black">{student.dob || '—'}</span>
+                <span className="text-xs uppercase text-slate-400 font-semibold print:text-gray-600">Birth Year / Masked DOB:</span>
+                <span className="text-sm font-bold text-white print:text-black">{student.dob_masked || student.dob || 'Verified'}</span>
               </div>
             </div>
 

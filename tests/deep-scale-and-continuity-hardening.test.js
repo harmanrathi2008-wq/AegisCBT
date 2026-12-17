@@ -10,7 +10,13 @@ import path from 'node:path';
 import { NatAwareDualBucketLimiter } from '../services/natAwareRateLimit.js';
 import { hashVoucherCode } from '../services/paymentService.js';
 import { evaluateSoarPlaybook } from '../services/soarEngine.js';
-import { mergeExamAnswersPreservingSubjective } from '../services/securityHardeningHelpers.js';
+import {
+  mergeExamAnswersPreservingSubjective,
+  maskDobForPublicVerification,
+  evaluateStudyMaterialRowAccess,
+  evaluateBatchStudyMaterialRowAccess,
+  isStudentAuthorizedForCloudinaryAsset
+} from '../services/securityHardeningHelpers.js';
 import {
   enqueueOfflineDraft,
   getQueuedOfflineDraft,
@@ -269,3 +275,125 @@ test('Reverse-engineered exam & auth exploits are blocked (subjective injection,
   assert.ok(srvSrc.includes("const nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify'])"));
   assert.equal(srvSrc.includes('Number(req.query?.attemptNumber)'), false, '/api/exams/:id/questions must compute authoritativeAttemptNumber from DB');
 });
+
+test('Public scorecard verification masks full DOB credential while preserving birth year', () => {
+  assert.equal(maskDobForPublicVerification('2008-05-14'), '**/**/2008');
+  assert.equal(maskDobForPublicVerification('14-05-2008'), '**/**/2008');
+  assert.equal(maskDobForPublicVerification('14/05/2008'), '**/**/2008');
+  assert.equal(maskDobForPublicVerification('1999-12-31T00:00:00Z'), '**/**/1999');
+  assert.equal(maskDobForPublicVerification('invalid-date'), null);
+  assert.equal(maskDobForPublicVerification(null), null);
+
+  const srvSrc = readRel('server.js');
+  assert.ok(srvSrc.includes('dob_masked: dobMasked'), 'public-verify response must expose dob_masked rather than raw dob');
+  assert.equal(srvSrc.includes('dob: decryptedStudent.date_of_birth || decryptedStudent.dob || null'), false, 'public-verify must never leak full DOB login secret');
+
+  const viewSrc = readRel('src/pages/public/ScorecardVerificationView.jsx');
+  assert.ok(viewSrc.includes('student.dob_masked'));
+});
+
+test('Cloudinary asset authorization enforces target_student_id, batch enrollment, and multi-exam image reuse', async () => {
+  // Pure helper invariants
+  assert.equal(evaluateStudyMaterialRowAccess({ row: { id: 'm1', status: 'draft' }, hasBatchAccess: true }), false);
+  assert.equal(evaluateStudyMaterialRowAccess({ row: { id: 'm2' } }), true); // Legacy minimal schema
+  assert.equal(evaluateStudyMaterialRowAccess({ row: { id: 'm3', batch_id: 'b1' }, hasBatchAccess: false }), false);
+  assert.equal(evaluateStudyMaterialRowAccess({ row: { id: 'm4', batch_id: 'b1', is_public: true }, hasBatchAccess: false }), true);
+  assert.equal(evaluateStudyMaterialRowAccess({ row: { id: 'm5', batch_id: 'b1', is_public: true, target_student_id: 'stu-A' }, hasBatchAccess: true, matchesTargetStudent: false }), false);
+
+  assert.equal(evaluateBatchStudyMaterialRowAccess({ row: { id: 'bm1', batch_id: 'b1', target_student_id: 'stu-A' }, hasBatchAccess: true, matchesTargetStudent: false }), false);
+  assert.equal(evaluateBatchStudyMaterialRowAccess({ row: { id: 'bm1', batch_id: 'b1', target_student_id: 'stu-A' }, hasBatchAccess: true, matchesTargetStudent: true }), true);
+  assert.equal(evaluateBatchStudyMaterialRowAccess({ row: { id: 'bm2', batch_id: 'b1', target_student_id: null }, hasBatchAccess: true }), true);
+
+  // Mock Supabase builder supporting chained filters & limit/maybeSingle
+  const makeMockDb = (tableData) => ({
+    from: (table) => {
+      const filters = [];
+      const builder = {
+        select: () => builder,
+        eq: (col, val) => {
+          filters.push((row) => String(row?.[col] ?? '') === String(val ?? ''));
+          return builder;
+        },
+        ilike: () => builder,
+        limit: () => builder,
+        maybeSingle: async () => {
+          const rows = (tableData[table] || []).filter((r) => filters.every((fn) => fn(r)));
+          return { data: rows[0] || null, error: null };
+        },
+        then: (resolve, reject) => {
+          const rows = (tableData[table] || []).filter((r) => filters.every((fn) => fn(r)));
+          return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+        }
+      };
+      return builder;
+    }
+  });
+
+  const sharedMaterialUrl = 'https://res.cloudinary.com/demo/image/upload/v1/notes/personal_sheet.pdf';
+  const reusedQuestionImg = 'https://res.cloudinary.com/demo/image/upload/v1/diagrams/circuit.png';
+
+  const db = makeMockDb({
+    subjective_uploads: [],
+    students: [],
+    questions: [
+      { exam_id: 'exam-draft-other', image_url: reusedQuestionImg },
+      { exam_id: 'exam-enrolled', image_url: reusedQuestionImg }
+    ],
+    study_materials: [],
+    batch_study_materials: [
+      { id: 'bm-private', batch_id: 'batch-1', target_student_id: 'stu-owner', file_url: sharedMaterialUrl }
+    ],
+    batches: [],
+    course_batches: []
+  });
+
+  // Same-batch peer stu-intruder must be denied access to stu-owner's targeted file
+  const intruderAllowed = await isStudentAuthorizedForCloudinaryAsset({
+    callerId: 'stu-intruder',
+    role: 'student',
+    cleanUrl: sharedMaterialUrl,
+    publicIdWithExt: 'notes/personal_sheet.pdf',
+    isAdminRoleFn: () => false,
+    supabaseAdmin: db,
+    stripSqlLikeWildcardsFn: (s) => s,
+    isStudentAuthorizedForExamFn: async () => false,
+    hasStudentBatchAccessFn: async (_sid, bid) => bid === 'batch-1',
+    areStudentIdentitiesMatchingFn: async (a, b) => a === b
+  });
+  assert.equal(intruderAllowed, false, 'Enrolled peer must not access batch material targeted to another student');
+
+  // Target owner must be allowed
+  const ownerAllowed = await isStudentAuthorizedForCloudinaryAsset({
+    callerId: 'stu-owner',
+    role: 'student',
+    cleanUrl: sharedMaterialUrl,
+    publicIdWithExt: 'notes/personal_sheet.pdf',
+    isAdminRoleFn: () => false,
+    supabaseAdmin: db,
+    stripSqlLikeWildcardsFn: (s) => s,
+    isStudentAuthorizedForExamFn: async () => false,
+    hasStudentBatchAccessFn: async (_sid, bid) => bid === 'batch-1',
+    areStudentIdentitiesMatchingFn: async (a, b) => a === b
+  });
+  assert.equal(ownerAllowed, true, 'Target student in batch must access their targeted material');
+
+  // Student enrolled in second exam sharing diagram URL must succeed even when first row denies
+  const diagramAllowed = await isStudentAuthorizedForCloudinaryAsset({
+    callerId: 'stu-exam2',
+    role: 'student',
+    cleanUrl: reusedQuestionImg,
+    publicIdWithExt: 'diagrams/circuit.png',
+    isAdminRoleFn: () => false,
+    supabaseAdmin: db,
+    stripSqlLikeWildcardsFn: (s) => s,
+    isStudentAuthorizedForExamFn: async (_sid, eid) => eid === 'exam-enrolled',
+    hasStudentBatchAccessFn: async () => false,
+    areStudentIdentitiesMatchingFn: async (a, b) => a === b
+  });
+  assert.equal(diagramAllowed, true, 'Student enrolled in second exam reusing image_url must be authorized');
+
+  const srvSrc = readRel('server.js');
+  const assetHelperCalls = (srvSrc.match(/await isStudentAuthorizedForCloudinaryAsset\(/g) || []).length;
+  assert.equal(assetHelperCalls, 2, 'Both /api/sign-url and /api/assets/secure-stream must share isStudentAuthorizedForCloudinaryAsset');
+});
+

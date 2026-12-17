@@ -113,7 +113,9 @@ import {
   sanitizeBatchPolicyPayload,
   evaluateExamQuestions,
   extractRequestAuthToken,
-  hasCsrfExemptBearerToken
+  hasCsrfExemptBearerToken,
+  maskDobForPublicVerification,
+  isStudentAuthorizedForCloudinaryAsset
 } from './services/securityHardeningHelpers.js';
 import {
   isCompletedExamStatus,
@@ -6433,108 +6435,18 @@ app.post('/api/sign-url', verifyUserJWT, async (req, res) => {
 
     // Strict ownership / authorization check for all Cloudinary assets requested by non-admins
     if (!isAdminRole(req.role)) {
-      const callerId = String(req.user?.id || '').trim();
-      let authorized = false;
-
-      if (callerId && callerId.length >= 8) {
-        const escapedCallerId = callerId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (new RegExp(`(?:^|[/_-])${escapedCallerId}(?:[/_.-]|$)`).test(publicIdWithExt)) {
-          authorized = true;
-        }
-      }
-
-      if (!authorized && callerId) {
-        const cleanUrl = `${parsedUrl.origin}${parsedUrl.pathname}`;
-        // Check if asset belongs to a subjective upload owned by this student
-        const safePublicId = stripSqlLikeWildcards(publicIdWithExt);
-        if (safePublicId) {
-          try {
-            const { data: subjRow } = await supabaseAdmin
-              .from('subjective_uploads')
-              .select('id, student_id')
-              .eq('student_id', callerId)
-              .ilike('image_url', `%${safePublicId}%`)
-              .limit(1)
-              .maybeSingle();
-            if (subjRow) authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const [photoMatch, idCardMatch] = await Promise.all([
-              supabaseAdmin.from('students').select('id').eq('id', callerId).eq('photo_url', cleanUrl).limit(1).maybeSingle(),
-              supabaseAdmin.from('students').select('id').eq('id', callerId).eq('id_card_url', cleanUrl).limit(1).maybeSingle()
-            ]);
-            if (photoMatch?.data || idCardMatch?.data) authorized = true;
-          } catch (_) {}
-        }
-
-        // Check if asset is an authorized study material or question image
-        if (!authorized) {
-          try {
-            const { data: qRow } = await supabaseAdmin
-              .from('questions')
-              .select('exam_id')
-              .eq('image_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (qRow?.exam_id && (await isStudentAuthorizedForExam(callerId, qRow.exam_id, req.role))) {
-              authorized = true;
-            }
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: matRow } = await supabaseAdmin
-              .from('study_materials')
-              .select('id')
-              .eq('file_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (matRow) authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: bMatRow } = await supabaseAdmin
-              .from('batch_study_materials')
-              .select('id, batch_id')
-              .eq('file_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (bMatRow?.batch_id && (await hasStudentBatchAccess(callerId, bMatRow.batch_id))) {
-              authorized = true;
-            }
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: mainBatchRow } = await supabaseAdmin
-              .from('batches')
-              .select('id, status')
-              .eq('thumbnail_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (mainBatchRow && String(mainBatchRow.status || 'active').toLowerCase() === 'active') authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: batchRow } = await supabaseAdmin
-              .from('course_batches')
-              .select('id')
-              .eq('banner_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (batchRow) authorized = true;
-          } catch (_) {}
-        }
-      }
+      const authorized = await isStudentAuthorizedForCloudinaryAsset({
+        callerId: req.user?.id,
+        role: req.role,
+        cleanUrl: `${parsedUrl.origin}${parsedUrl.pathname}`,
+        publicIdWithExt,
+        isAdminRoleFn: isAdminRole,
+        supabaseAdmin,
+        stripSqlLikeWildcardsFn: stripSqlLikeWildcards,
+        isStudentAuthorizedForExamFn: isStudentAuthorizedForExam,
+        hasStudentBatchAccessFn: hasStudentBatchAccess,
+        areStudentIdentitiesMatchingFn: areStudentIdentitiesMatching
+      });
 
       if (!authorized) {
         return res.status(403).json({ error: 'Access Denied: You are not authorized to sign this asset.' });
@@ -6629,7 +6541,6 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
     }
 
     if (isCloudinary && !isAdminRole(req.role)) {
-      const callerId = String(req.user?.id || '').trim();
       const cleanUrl = `${parsed.origin}${parsed.pathname}`;
       const pathParts = parsed.pathname.split('/').filter(Boolean);
       const assetTypeIdx = pathParts.findIndex((seg) => ['upload', 'authenticated', 'private'].includes(seg));
@@ -6639,104 +6550,18 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       }
       const publicIdWithExt = remainingParts.join('/');
 
-      let authorized = false;
-      if (callerId && callerId.length >= 8 && publicIdWithExt) {
-        const escapedCallerId = callerId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (new RegExp(`(?:^|[/_-])${escapedCallerId}(?:[/_.-]|$)`).test(publicIdWithExt)) {
-          authorized = true;
-        }
-      }
-
-      if (!authorized && callerId) {
-        const safePublicId = stripSqlLikeWildcards(publicIdWithExt || cleanUrl);
-        if (safePublicId) {
-          try {
-            const { data: subjRow } = await supabaseAdmin
-              .from('subjective_uploads')
-              .select('id')
-              .eq('student_id', callerId)
-              .ilike('image_url', `%${safePublicId}%`)
-              .limit(1)
-              .maybeSingle();
-            if (subjRow) authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            // Parameterized equality checks (eliminates PostgREST .or() filter injection)
-            const [photoMatch, idCardMatch] = await Promise.all([
-              supabaseAdmin.from('students').select('id').eq('id', callerId).eq('photo_url', cleanUrl).limit(1).maybeSingle(),
-              supabaseAdmin.from('students').select('id').eq('id', callerId).eq('id_card_url', cleanUrl).limit(1).maybeSingle()
-            ]);
-            if (photoMatch?.data || idCardMatch?.data) authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: qRow } = await supabaseAdmin
-              .from('questions')
-              .select('exam_id')
-              .eq('image_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (qRow?.exam_id && (await isStudentAuthorizedForExam(callerId, qRow.exam_id, req.role))) {
-              authorized = true;
-            }
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: matRow } = await supabaseAdmin
-              .from('study_materials')
-              .select('id')
-              .eq('file_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (matRow) authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: bMatRow } = await supabaseAdmin
-              .from('batch_study_materials')
-              .select('id, batch_id')
-              .eq('file_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (bMatRow?.batch_id && (await hasStudentBatchAccess(callerId, bMatRow.batch_id))) {
-              authorized = true;
-            }
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: mainBatchRow } = await supabaseAdmin
-              .from('batches')
-              .select('id, status')
-              .eq('thumbnail_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (mainBatchRow && String(mainBatchRow.status || 'active').toLowerCase() === 'active') authorized = true;
-          } catch (_) {}
-        }
-
-        if (!authorized) {
-          try {
-            const { data: batchRow } = await supabaseAdmin
-              .from('course_batches')
-              .select('id')
-              .eq('banner_url', cleanUrl)
-              .limit(1)
-              .maybeSingle();
-            if (batchRow) authorized = true;
-          } catch (_) {}
-        }
-      }
+      const authorized = await isStudentAuthorizedForCloudinaryAsset({
+        callerId: req.user?.id,
+        role: req.role,
+        cleanUrl,
+        publicIdWithExt,
+        isAdminRoleFn: isAdminRole,
+        supabaseAdmin,
+        stripSqlLikeWildcardsFn: stripSqlLikeWildcards,
+        isStudentAuthorizedForExamFn: isStudentAuthorizedForExam,
+        hasStudentBatchAccessFn: hasStudentBatchAccess,
+        areStudentIdentitiesMatchingFn: areStudentIdentitiesMatching
+      });
 
       if (!authorized) {
         return res.status(403).json({ error: 'Access Denied: You are not authorized to stream this media asset.' });
@@ -19612,13 +19437,15 @@ app.get('/api/scorecard/public-verify', authLimiter, async (req, res) => {
         ? resultData.accuracy
         : (computedAttempted > 0 ? Math.round(((resultData.correct_count || 0) / computedAttempted) * 100) : null);
 
+    const dobMasked = maskDobForPublicVerification(decryptedStudent.date_of_birth || decryptedStudent.dob);
+
     return res.status(200).json({
       success: true,
       verified: true,
       student: {
         name: decryptedStudent.full_name || 'Candidate',
         application_no: decryptedStudent.application_id || decryptedStudent.application_no || 'N/A',
-        dob: decryptedStudent.date_of_birth || decryptedStudent.dob || null,
+        dob_masked: dobMasked,
         category: decryptedStudent.category || 'General',
         class_name: enrolledBatch.class_name || 'N/A',
         batch_name: enrolledBatch.title || 'General Batch'
