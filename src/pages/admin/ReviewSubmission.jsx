@@ -10,6 +10,13 @@ import { Shield, Clock, User, Mail, Phone, Calendar, Award, CheckCircle2, AlertT
 const parseOption = (opt) => {
   if (opt === null || opt === undefined) return { text: '', image_url: '', image_public_id: '' };
   if (typeof opt !== 'string') {
+    if (typeof opt === 'object' && !Array.isArray(opt)) {
+      return {
+        text: opt.text !== undefined && opt.text !== null ? String(opt.text) : '',
+        image_url: opt.image_url || '',
+        image_public_id: opt.image_public_id || ''
+      };
+    }
     return { text: String(opt), image_url: '', image_public_id: '' };
   }
   const trimmed = opt.trim();
@@ -24,6 +31,18 @@ const parseOption = (opt) => {
     } catch (e) {}
   }
   return { text: opt, image_url: '', image_public_id: '' };
+};
+
+const isStudentAnswerAttempted = (studentAns) => {
+  if (studentAns === undefined || studentAns === null || studentAns === '') return false;
+  if (typeof studentAns === 'string') return studentAns.trim().length > 0;
+  if (Array.isArray(studentAns)) return studentAns.length > 0;
+  if (typeof studentAns === 'object') {
+    const hasImages = Array.isArray(studentAns.images) && studentAns.images.length > 0;
+    const hasText = typeof studentAns.text === 'string' && studentAns.text.trim().length > 0;
+    return hasImages || hasText || Boolean(studentAns.image_url);
+  }
+  return true;
 };
 
 const normalizeOptionForComparison = (opt) => {
@@ -193,17 +212,19 @@ const ReviewSubmission = () => {
     try {
       const admin = JSON.parse(sessionStorage.getItem('admin') || '{}');
       const role = sessionStorage.getItem('role') || 'admin';
-      const apiBaseUrl = (import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : ''));
+      const apiBaseUrl = (import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/+$/, '');
 
       const token = await getAuthToken();
       const loginLogId = sessionStorage.getItem('loginLogId') || '';
       
       await fetch(`${apiBaseUrl}/api/audit-log`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`,
-          'X-Session-ID': loginLogId
+          'X-Session-ID': loginLogId,
+          'X-HRTA-CSRF': '1'
         },
         body: JSON.stringify({
           userId: admin.id || 'Unknown',
@@ -246,8 +267,11 @@ const ReviewSubmission = () => {
         setQuestions(data.questions || []);
         setAuditLogs(data.auditLogs || []);
         setAttemptNumber(data.submission.attempt_number || 1);
-        if (data.submission.marks_adjustments) {
-          setMarkOverrides(data.submission.marks_adjustments);
+        if (data.submission.marks_adjustments || data.submission.subjective_scores) {
+          setMarkOverrides({
+            ...(data.submission.marks_adjustments || {}),
+            ...(data.submission.subjective_scores || {})
+          });
         }
 
         // Load human-in-the-loop proctoring review queue (client-reported + server-observed signals)
@@ -454,25 +478,33 @@ const ReviewSubmission = () => {
   };
 
   // Shared function to calculate and save result
-  const calculateAndSave = async (newStatus) => {
+  const calculateAndSave = async (newStatus, overridesMap = markOverrides) => {
+    const activeOverrides = overridesMap && typeof overridesMap === 'object' ? overridesMap : {};
     let totalScore = 0;
     let totalMarks = 0;
     let correctCount = 0;
     let wrongCount = 0;
     let unattemptedCount = 0;
+    const subjectiveScores = {};
 
     questions.forEach(q => {
       if (q.status !== 'dropped') {
         totalMarks += (parseFloat(q.positive_marks) || parseFloat(exam.correct_marks) || 4);
       }
-      const studentAnswer = submission?.answers?.[q.id];
       const autoMark = calculateAutoMark(q);
-      const finalMark = markOverrides[q.id] !== undefined ? parseFloat(markOverrides[q.id]) : autoMark;
+      const rawOverride = activeOverrides[q.id];
+      const hasOverride = rawOverride !== undefined && rawOverride !== null && rawOverride !== '' && !Number.isNaN(Number(rawOverride));
+      const finalMark = hasOverride ? parseFloat(rawOverride) : autoMark;
+      if (q.question_type === 'subjective' && hasOverride) {
+        subjectiveScores[q.id] = finalMark;
+      }
       totalScore += finalMark;
       const studentAns = submission?.answers?.[q.id];
-      const hasAnswered = studentAns !== undefined && studentAns !== null && studentAns !== '' && (!Array.isArray(studentAns) || studentAns.length > 0);
+      const hasAnswered = isStudentAnswerAttempted(studentAns);
 
-      if (!hasAnswered) {
+      if (!hasAnswered && !hasOverride) {
+        unattemptedCount++;
+      } else if (!hasAnswered && q.question_type === 'subjective') {
         unattemptedCount++;
       } else if (finalMark > 0) {
         correctCount++;
@@ -491,7 +523,8 @@ const ReviewSubmission = () => {
       correct_count: correctCount,
       wrong_count: wrongCount,
       unattempted_count: unattemptedCount,
-      marks_adjustments: markOverrides,
+      marks_adjustments: activeOverrides,
+      subjective_scores: subjectiveScores,
     };
     if (newStatus === 'published') {
       payload.published_at = new Date().toISOString();
@@ -513,9 +546,9 @@ const ReviewSubmission = () => {
     }
   };
 
-  const saveOverridesToDatabase = async (newStatus = submission?.status) => {
+  const saveOverridesToDatabase = async (newStatus = submission?.status, overridesMap = markOverrides) => {
     try {
-      await calculateAndSave(newStatus);
+      await calculateAndSave(newStatus || submission?.status, overridesMap);
       toast.success("Marks auto-saved & score updated in database!");
     } catch (err) {
       console.error("Auto-save failed:", err);
@@ -827,7 +860,7 @@ const ReviewSubmission = () => {
                       setEditMode(false);
                       if (originalOverridesRef.current) {
                         setMarkOverrides(originalOverridesRef.current);
-                        await saveOverridesToDatabase(originalOverridesRef.current);
+                        await saveOverridesToDatabase(submission?.status, originalOverridesRef.current);
                       }
                     }}
                     className="px-4 py-2.5 min-h-[44px] rounded-full font-semibold text-slate-300 bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 transition-colors cursor-pointer text-xs uppercase tracking-wider"
@@ -1150,7 +1183,7 @@ const ReviewSubmission = () => {
         
         {questions.map((q, index) => {
           const studentAnswer = submission?.answers?.[q.id];
-          const hasAnswered = studentAnswer !== undefined && studentAnswer !== '';
+          const hasAnswered = isStudentAnswerAttempted(studentAnswer);
           const autoMark = calculateAutoMark(q);
           const hasOverride = markOverrides[q.id] !== undefined;
           const currentMark = hasOverride ? markOverrides[q.id] : autoMark;

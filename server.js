@@ -259,7 +259,8 @@ function handleFatalProcessError(err, type = 'UNCAUGHT_EXCEPTION') {
 
 process.on('unhandledRejection', (reason, promise) => {
   console.error('[UNHANDLED_REJECTION] Uncaught Promise Rejection at:', promise, 'reason:', reason?.stack || reason);
-  if (process.env.NODE_ENV === 'production') {
+  // Keep healthy pods alive under 100k load instead of cascading worker restarts on transient async errors.
+  if (process.env.EXIT_ON_UNHANDLED_REJECTION === 'true' && process.env.NODE_ENV === 'production') {
     handleFatalProcessError(reason, 'UNHANDLED_REJECTION');
   }
 });
@@ -439,7 +440,11 @@ app.use(protocolSmugglingGuardMiddleware);
 
 // Strict CORS & Domain Configuration (Set PRIMARY_DOMAIN / FRONTEND_URL / ALLOWED_ORIGINS in .env)
 const isDevEnv = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
-const CANONICAL_ORG_NAME = process.env.ORG_NAME || 'HRTA AEGIS';
+const CANONICAL_ORG_NAME = (process.env.INSTITUTE_NAME || process.env.ORG_NAME || process.env.VITE_ORG_NAME || 'HRTA AEGIS').trim();
+const CANONICAL_ID_PREFIX = String(process.env.INSTITUTE_SHORT_NAME || process.env.ORG_SHORT_NAME || 'HRTA')
+  .toUpperCase()
+  .replace(/[^A-Z0-9]/g, '')
+  .slice(0, 8) || 'HRTA';
 const CANONICAL_FRONTEND_ORIGIN = (process.env.PRIMARY_DOMAIN || process.env.FRONTEND_URL || 'https://YOUR_DOMAIN_HERE').replace(/\/+$/, '');
 const CANONICAL_ROOT_DOMAIN = (() => {
   try {
@@ -589,18 +594,7 @@ app.get(['/.well-known/security.txt', '/security.txt'], (req, res) => {
   return res.send(SECURITY_TXT_CONTENT);
 });
 
-// Canonical XML Sitemap Endpoint
-app.get('/sitemap.xml', (req, res) => {
-  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('X-Robots-Tag', 'all');
-  const sitemapPath = path.join(__dirname, 'public', 'sitemap.xml');
-  if (fs.existsSync(sitemapPath)) {
-    return res.sendFile(sitemapPath);
-  }
-  return res.status(404).send('Not Found');
-});
+// Canonical dynamic /sitemap.xml endpoint is mounted below with request-aware HTTPS base URL resolution.
 
 // Canonical robots.txt Endpoint
 app.get('/robots.txt', (req, res) => {
@@ -2678,16 +2672,31 @@ function verifyCSRF(req, res, next) {
     path === '/api/audit-log/batch' || relPath === '/audit-log/batch'
   );
 
-  // Exempt routes: public authentication, unauthenticated OTP, registration, webhooks, telemetry, and health/keepalive
+  // Exempt server-to-server webhook endpoints before browser Origin validation
+  if (
+    path.startsWith('/api/razorpay/webhook') || relPath.startsWith('/razorpay/webhook') ||
+    path.startsWith('/api/payments/webhooks') || relPath.startsWith('/payments/webhooks') ||
+    path.startsWith('/api/webhooks') || relPath.startsWith('/webhooks')
+  ) {
+    return next();
+  }
+
+  // Always block explicit untrusted Origin headers on browser state-changing requests (including auth/telemetry)
+  const explicitOrigin = req.headers.origin;
+  if (explicitOrigin && !isTrustedOrigin(explicitOrigin)) {
+    return res.status(403).json({
+      error: 'CSRF validation failed: Untrusted origin.',
+      code: 'CSRF_UNTRUSTED_ORIGIN'
+    });
+  }
+
+  // Exempt routes: public authentication, unauthenticated OTP, registration, telemetry, and health/keepalive
   if (
     path.startsWith('/api/student/login') || relPath.startsWith('/student/login') ||
     path.startsWith('/api/admin/login') || relPath.startsWith('/admin/login') ||
     isPublicAuthOtpRoute ||
     isPublicTelemetryRoute ||
     path.startsWith('/api/apply-student') || relPath.startsWith('/apply-student') ||
-    path.startsWith('/api/razorpay/webhook') || relPath.startsWith('/razorpay/webhook') ||
-    path.startsWith('/api/payments/webhooks') || relPath.startsWith('/payments/webhooks') ||
-    path.startsWith('/api/webhooks') || relPath.startsWith('/webhooks') ||
     path.startsWith('/api/csp-report') || relPath.startsWith('/csp-report') ||
     path.startsWith('/api/system/report-error') || relPath.startsWith('/system/report-error') ||
     path.startsWith('/api/health') || relPath.startsWith('/health') ||
@@ -2696,15 +2705,6 @@ function verifyCSRF(req, res, next) {
     path.startsWith('/internal/system/ping')
   ) {
     return next();
-  }
-
-  // Always block explicit untrusted Origin headers on state-changing requests
-  const explicitOrigin = req.headers.origin;
-  if (explicitOrigin && !isTrustedOrigin(explicitOrigin)) {
-    return res.status(403).json({
-      error: 'CSRF validation failed: Untrusted origin.',
-      code: 'CSRF_UNTRUSTED_ORIGIN'
-    });
   }
 
   // 1. Structurally valid Authorization Bearer header present (rejects trivial `Bearer x` CSRF bypasses)
@@ -3191,7 +3191,22 @@ function sanitizeDecryptedStudent(rawStudent, originalAppNo = null) {
   return dec;
 }
 
-// Module-level O(1) email lookup for encrypted student records (direct match -> Redis blind index -> bounded projection decrypt scan)
+function computeEmailBlindHash(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) return null;
+  try {
+    const key = (process.env.DATA_ENCRYPTION_KEY || getPrimaryJwtSecret() || '').trim();
+    if (!key) return null;
+    return crypto
+      .createHmac('sha256', deriveScopedHmacKey(key, 'student_email_blind_index'))
+      .update(cleanEmail)
+      .digest('hex');
+  } catch (_) {
+    return null;
+  }
+}
+
+// Module-level O(1) email lookup for encrypted student records (direct match -> blind hash -> Redis index -> keyset paginated scan)
 async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
   const cleanEmail = String(targetEmail || '').trim().toLowerCase();
   if (!cleanEmail || !cleanEmail.includes('@')) return [];
@@ -3217,7 +3232,28 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
     }
   } catch (_) {}
 
-  // b) Distributed blind-index cache (O(1) across pods for AES-256-GCM encrypted emails)
+  // b) Indexed DB email_blind_hash lookup (gracefully skipped if column not yet migrated)
+  const dbBlindHash = computeEmailBlindHash(cleanEmail);
+  if (dbBlindHash) {
+    try {
+      const { data: hashRows, error: hashErr } = await supabaseAdmin
+        .from('students')
+        .select('*')
+        .eq('email_blind_hash', dbBlindHash)
+        .limit(5);
+      if (!hashErr && hashRows && hashRows.length > 0) {
+        const verifiedHash = hashRows.filter((row) => {
+          const dec = sanitizeDecryptedStudent(row, originalAppNo);
+          return dec?.email && String(dec.email).trim().toLowerCase() === cleanEmail;
+        });
+        if (verifiedHash.length > 0) {
+          return verifiedHash.map((s) => sanitizeDecryptedStudent(s, originalAppNo));
+        }
+      }
+    } catch (_) {}
+  }
+
+  // c) Distributed blind-index cache (O(1) across pods for AES-256-GCM encrypted emails)
   const blindKey = `idx:student_email:${hashRateLimitIdentifier(cleanEmail)}`;
   const cachedStudentId = await distributedGet(blindKey);
   if (cachedStudentId && UUID_RE.test(String(cachedStudentId))) {
@@ -3240,18 +3276,23 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
     distributedDel(blindKey).catch(() => {});
   }
 
-  // c) Paginated narrow-projection fallback (select id, email ONLY; capped to avoid full-table OOM)
+  // d) Keyset-paginated narrow-projection fallback (avoids 5,000-row cliff & OOM)
   const PAGE_SIZE = 500;
-  const MAX_SCAN_ROWS = 5000;
+  const MAX_SCAN_PAGES = 200; // Up to 100,000 rows safely
   const matchedIds = [];
-  for (let offset = 0; offset < MAX_SCAN_ROWS; offset += PAGE_SIZE) {
-    const { data: batch, error: batchErr } = await supabaseAdmin
+  let cursorId = null;
+  for (let page = 0; page < MAX_SCAN_PAGES; page++) {
+    let query = supabaseAdmin
       .from('students')
       .select('id, email')
       .not('email', 'is', null)
       .order('id', { ascending: true })
-      .range(offset, offset + PAGE_SIZE - 1);
+      .limit(PAGE_SIZE);
+    if (cursorId) {
+      query = query.gt('id', cursorId);
+    }
 
+    const { data: batch, error: batchErr } = await query;
     if (batchErr || !batch || batch.length === 0) break;
 
     for (const row of batch) {
@@ -3263,12 +3304,13 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
         matchedIds.push(row.id);
       }
     }
+    cursorId = batch[batch.length - 1].id;
     if (matchedIds.length > 0 || batch.length < PAGE_SIZE) break;
   }
 
   if (matchedIds.length === 0) return [];
 
-  // Fetch full row(s) only for matched IDs and populate distributed blind-index cache for 24h
+  // Fetch full row(s) only for matched IDs, seed Redis index & lazily backfill email_blind_hash
   const { data: fullRows } = await supabaseAdmin
     .from('students')
     .select('*')
@@ -3276,6 +3318,14 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
 
   if (!fullRows || fullRows.length === 0) return [];
   distributedSet(blindKey, String(fullRows[0].id), 24 * 60 * 60).catch(() => {});
+  if (dbBlindHash) {
+    supabaseAdmin
+      .from('students')
+      .update({ email_blind_hash: dbBlindHash })
+      .in('id', matchedIds.slice(0, 5))
+      .then(() => {})
+      .catch(() => {});
+  }
   return fullRows.map((s) => {
     const dec = sanitizeDecryptedStudent(s, originalAppNo);
     dec.email = cleanEmail;
@@ -6041,7 +6091,7 @@ app.post('/api/admin/exams/:examId/snip-question', verifyAdminJWT, async (req, r
       topic: finalTopic,
       options: finalOptions,
       correct_answer: finalCorrectAnswer,
-      marks: safeMarks,
+      positive_marks: safeMarks,
       negative_marks: safeNegMarks,
       image_url: imageUrl,
       order_index: qNum,
@@ -7610,12 +7660,51 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
     examData.duration = examData.duration_minutes;
     examData.start_datetime = examData.start_datetime || examData.start_time || '';
     examData.end_datetime = examData.end_datetime || examData.end_time || '';
+
+    // 8. Fetch questions for this exam ordered canonically
+    const { data: questionsData, error: questionsErr } = await supabaseAdmin
+      .from('questions')
+      .select('*')
+      .eq('exam_id', actualExamId)
+      .order('order_index', { ascending: true });
+
+    if (questionsErr) {
+      console.error('[Exam Review] Error fetching questions:', questionsErr);
+      return res.status(500).json({ error: 'Failed to retrieve examination questions.' });
+    }
+
+    // 9. Determine attempt_number chronologically across completed attempts for this candidate + exam
+    let attempt_number = Number.isFinite(Number(resultData.attempt_number)) && Number(resultData.attempt_number) > 0
+      ? Number(resultData.attempt_number)
+      : 1;
+    if (resultData.student_id && actualExamId) {
+      const { data: attemptsData, error: attemptsErr } = await supabaseAdmin
+        .from('exam_results')
+        .select('id, submitted_at, created_at, status')
+        .eq('student_id', resultData.student_id)
+        .eq('exam_id', actualExamId);
+
+      if (!attemptsErr && Array.isArray(attemptsData) && attemptsData.length > 0) {
+        const relevant = attemptsData.filter(
+          (a) => a.id === resultData.id || isExamResultCompleted(a.status)
+        );
+        const sorted = [...relevant].sort(
+          (a, b) => new Date(a.submitted_at || a.created_at || 0) - new Date(b.submitted_at || b.created_at || 0)
+        );
+        const idx = sorted.findIndex((a) => a.id === resultData.id);
+        if (idx !== -1) {
+          attempt_number = idx + 1;
+        }
+      }
+    }
+
     // 10. Server-side per-question evaluation via unified canonical grading helper
     const reviewEval = evaluateExamQuestions({
       questions: questionsData || [],
       exam: examData,
       answers: resultData.answers || {},
       subjectiveScores: resultData.subjective_scores || {},
+      marksAdjustments: resultData.marks_adjustments || {},
       questionStatuses: resultData.question_statuses || {}
     });
 
@@ -8010,6 +8099,13 @@ app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
 const parseOption = (opt) => {
   if (opt === null || opt === undefined) return { text: '', image_url: '', image_public_id: '' };
   if (typeof opt !== 'string') {
+    if (typeof opt === 'object' && !Array.isArray(opt)) {
+      return {
+        text: opt.text !== undefined && opt.text !== null ? String(opt.text) : '',
+        image_url: opt.image_url || '',
+        image_public_id: opt.image_public_id || ''
+      };
+    }
     return { text: String(opt), image_url: '', image_public_id: '' };
   }
   const trimmed = opt.trim();
@@ -8304,6 +8400,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       exam,
       answers: finalAnswers,
       subjectiveScores: draft.subjective_scores || {},
+      marksAdjustments: draft.marks_adjustments || {},
       questionStatuses: req.body.timeSpent || draft.question_statuses || {}
     });
     const authoritativeStudentId = draft.student_id || user.id;
@@ -8524,20 +8621,33 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       }
     } catch (_) {}
 
-    // Revoke all active subjective QR upload sessions for this attempt
+    // Revoke all active subjective QR upload sessions and exam session tokens for this attempt
     try {
-      await supabaseAdmin
-        .from('subjective_session_revocations')
-        .upsert([
-          {
-            jti: `revoked_attempt_${targetDraftId}`,
-            attempt_id: targetDraftId,
-            exam_id: draft.exam_id,
-            student_id: authoritativeStudentId,
-            revoked_at: new Date().toISOString(),
-            expires_at: new Date(Date.now() + 86400000).toISOString()
-          }
-        ], { onConflict: 'jti' });
+      const revokedAtMs = Date.now();
+      const studentKeys = Array.from(new Set(
+        [authoritativeStudentId, user?.id].filter(Boolean).map((v) => String(v).trim().toLowerCase())
+      ));
+      const reqExamToken = req.headers['x-exam-session-token'] || req.body?.examSessionToken || '';
+      await Promise.allSettled([
+        supabaseAdmin
+          .from('subjective_session_revocations')
+          .upsert([
+            {
+              jti: `revoked_attempt_${targetDraftId}`,
+              attempt_id: targetDraftId,
+              exam_id: draft.exam_id,
+              student_id: authoritativeStudentId,
+              revoked_at: new Date(revokedAtMs).toISOString(),
+              expires_at: new Date(revokedAtMs + 86400000).toISOString()
+            }
+          ], { onConflict: 'jti' }),
+        ...studentKeys.map((sKey) =>
+          distributedSet(`revoked:exam_sess_before:${draft.exam_id}:${sKey}`, String(revokedAtMs), 86400)
+        ),
+        ...(typeof reqExamToken === 'string' && reqExamToken.length >= 20
+          ? [distributedSet(`revoked:exam_sess_tok:${crypto.createHash('sha256').update(reqExamToken.trim()).digest('hex')}`, '1', 86400)]
+          : [])
+      ]);
     } catch (_) {}
 
     // Mark personal assignment completed if active
@@ -8899,21 +9009,95 @@ const generateCoturnRestCredentials = (secret, userId, ttlSeconds = 86400) => {
   }
 };
 
+function createReadThroughTtlCache({ maxEntries = 10_000, ttlMs = 20_000, redisPrefix = '' } = {}) {
+  const store = new BoundedMap(maxEntries);
+  const inFlight = new Map();
+  const ttlSec = Math.max(1, Math.ceil(ttlMs / 1000));
+
+  return {
+    async getOrLoad(key, loader) {
+      const k = String(key);
+      const now = Date.now();
+      const hit = store.get(k);
+      if (hit && now < hit.expiresAt) {
+        return hit.value;
+      }
+      if (inFlight.has(k)) {
+        return inFlight.get(k);
+      }
+      const pending = (async () => {
+        if (redisPrefix && isRedisConfigured()) {
+          try {
+            const raw = await distributedGet(`${redisPrefix}:${k}`);
+            if (raw !== null && raw !== undefined) {
+              const parsed = JSON.parse(raw);
+              store.set(k, { value: parsed, expiresAt: Date.now() + ttlMs });
+              return parsed;
+            }
+          } catch (_) {}
+        }
+        const value = await loader();
+        store.set(k, { value, expiresAt: Date.now() + ttlMs });
+        if (redisPrefix && isRedisConfigured()) {
+          distributedSet(`${redisPrefix}:${k}`, JSON.stringify(value), ttlSec).catch(() => {});
+        }
+        return value;
+      })().finally(() => {
+        inFlight.delete(k);
+      });
+      inFlight.set(k, pending);
+      return pending;
+    },
+    invalidate(key) {
+      store.delete(String(key));
+    },
+    clear() {
+      store.clear();
+    }
+  };
+}
+
+const turnCredentialsCache = createReadThroughTtlCache({ maxEntries: 16, ttlMs: 60_000, redisPrefix: 'turn:creds:v1' });
+const studentAliasReadCache = createReadThroughTtlCache({ maxEntries: 150_000, ttlMs: 5 * 60 * 1000 });
+const examOpenAccessCache = createReadThroughTtlCache({ maxEntries: 5_000, ttlMs: 20_000 });
+const examAccessMatrixCache = createReadThroughTtlCache({ maxEntries: 256, ttlMs: 20_000 });
+const studentPublishedCatalogCache = createReadThroughTtlCache({ maxEntries: 64, ttlMs: 15_000 });
+const draftOverrideCache = createReadThroughTtlCache({ maxEntries: 150_000, ttlMs: 30_000 });
+const batchWorkspaceSharedCache = createReadThroughTtlCache({ maxEntries: 2_000, ttlMs: 20_000 });
+
+function invalidateExamAccessCaches(examId = null, batchId = null) {
+  if (examId) {
+    examOpenAccessCache.invalidate(String(examId));
+  } else {
+    examOpenAccessCache.clear();
+  }
+  examAccessMatrixCache.clear();
+  studentPublishedCatalogCache.clear();
+  draftOverrideCache.clear();
+  if (batchId) {
+    batchWorkspaceSharedCache.invalidate(String(batchId));
+  } else {
+    batchWorkspaceSharedCache.clear();
+  }
+}
+
 const getTURNCredentials = async () => {
   try {
-    const { data: credentials, error } = await supabaseAdmin
-      .from('turn_credentials')
-      .select('*')
-      .eq('is_active', true)
-      .gt('expires_at', new Date().toISOString())
-      .order('expires_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    return await turnCredentialsCache.getOrLoad('active', async () => {
+      const { data: credentials, error } = await supabaseAdmin
+        .from('turn_credentials')
+        .select('*')
+        .eq('is_active', true)
+        .gt('expires_at', new Date().toISOString())
+        .order('expires_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-    if (error || !credentials) {
-      return null;
-    }
-    return credentials;
+      if (error || !credentials) {
+        return null;
+      }
+      return credentials;
+    });
   } catch (err) {
     console.warn('[TURN] Error fetching credentials:', err.message);
     return null;
@@ -10179,62 +10363,74 @@ async function isStudentAuthorizedForExam(studentId, examId, role = 'student', a
     }
 
     try {
-      const orClauses = [];
-      if (studentId && UUID_RE.test(String(studentId).trim())) {
-        orClauses.push(`id.eq.${String(studentId).trim()}`, `user_id.eq.${String(studentId).trim()}`);
-      }
-      const safeAdd = stripSqlLikeWildcards(additionalIdentifier);
-      if (safeAdd) {
-        orClauses.push(`application_id.ilike.${safeAdd}`, `roll_no.ilike.${safeAdd}`);
-      }
-      const safeEmail = stripSqlLikeWildcards(userEmail);
-      if (safeEmail) {
-        orClauses.push(`email.ilike.${safeEmail}`);
-      }
+      const aliasCacheKey = [
+        studentId ? String(studentId).trim() : '',
+        additionalIdentifier ? String(additionalIdentifier).trim().toLowerCase() : '',
+        userEmail ? String(userEmail).trim().toLowerCase() : ''
+      ].join('|');
 
-      if (orClauses.length > 0) {
-        const { data: stRow } = await supabaseAdmin
-          .from('students')
-          .select('id, application_id, roll_no, user_id, email')
-          .or(orClauses.join(','))
-          .maybeSingle();
-
-        if (stRow) {
-          if (stRow.id && !candidateIds.includes(stRow.id)) candidateIds.push(stRow.id);
-          if (stRow.application_id && !candidateIds.includes(stRow.application_id)) candidateIds.push(stRow.application_id);
-          if (stRow.roll_no && !candidateIds.includes(stRow.roll_no)) candidateIds.push(stRow.roll_no);
-          if (stRow.user_id && !candidateIds.includes(stRow.user_id)) candidateIds.push(stRow.user_id);
+      const resolvedAliases = await studentAliasReadCache.getOrLoad(aliasCacheKey, async () => {
+        const orClauses = [];
+        if (studentId && UUID_RE.test(String(studentId).trim())) {
+          orClauses.push(`id.eq.${String(studentId).trim()}`, `user_id.eq.${String(studentId).trim()}`);
         }
+        const safeAdd = stripSqlLikeWildcards(additionalIdentifier);
+        if (safeAdd) {
+          orClauses.push(`application_id.ilike.${safeAdd}`, `roll_no.ilike.${safeAdd}`);
+        }
+        const safeEmail = stripSqlLikeWildcards(userEmail);
+        if (safeEmail) {
+          orClauses.push(`email.ilike.${safeEmail}`);
+        }
+
+        const aliases = [];
+        if (orClauses.length > 0) {
+          const { data: stRow } = await supabaseAdmin
+            .from('students')
+            .select('id, application_id, roll_no, user_id')
+            .or(orClauses.join(','))
+            .maybeSingle();
+
+          if (stRow) {
+            if (stRow.id) aliases.push(stRow.id);
+            if (stRow.application_id) aliases.push(stRow.application_id);
+            if (stRow.roll_no) aliases.push(stRow.roll_no);
+            if (stRow.user_id) aliases.push(stRow.user_id);
+          }
+        }
+        return aliases;
+      });
+
+      for (const aliasId of resolvedAliases || []) {
+        if (aliasId && !candidateIds.includes(aliasId)) candidateIds.push(aliasId);
       }
     } catch (_) {}
 
-    // 1. Direct personal assignment check (active assignments only)
-    const { data: directPersonal } = await supabaseAdmin
-      .from('personal_assignments')
-      .select('id, direct_access, bypass_secret_code, status')
-      .in('student_id', candidateIds)
-      .eq('exam_id', examId);
+    // 1 & 2 & 3. Run personal assignment, direct assignment, and batch enrollment lookups in parallel
+    const [{ data: directPersonal }, { data: directAssign }, { data: enrollments }] = await Promise.all([
+      supabaseAdmin
+        .from('personal_assignments')
+        .select('id, direct_access, bypass_secret_code, status')
+        .in('student_id', candidateIds)
+        .eq('exam_id', examId),
+      supabaseAdmin
+        .from('exam_assignments')
+        .select('id')
+        .in('student_id', candidateIds)
+        .eq('exam_id', examId)
+        .limit(1),
+      supabaseAdmin
+        .from('student_batch_enrollments')
+        .select('batch_id, status, expires_at')
+        .in('student_id', candidateIds)
+    ]);
 
     const hasActivePersonal = (directPersonal || []).some(
       (p) => !p.status || String(p.status).trim().toLowerCase() === 'active'
     );
     if (hasActivePersonal) return true;
 
-    // 2. Direct exam assignment check
-    const { data: directAssign } = await supabaseAdmin
-      .from('exam_assignments')
-      .select('id')
-      .in('student_id', candidateIds)
-      .eq('exam_id', examId)
-      .limit(1);
-
     if (directAssign && directAssign.length > 0) return true;
-
-    // 3. Batch enrollment check (strictly active + non-expired enrollments only)
-    const { data: enrollments } = await supabaseAdmin
-      .from('student_batch_enrollments')
-      .select('batch_id, status, expires_at')
-      .in('student_id', candidateIds);
 
     const activeBatchIds = (enrollments || [])
       .filter(e => e.batch_id && isEnrollmentCurrentlyActive(e))
@@ -10242,48 +10438,46 @@ async function isStudentAuthorizedForExam(studentId, examId, role = 'student', a
 
     if (activeBatchIds.length > 0) {
       const batchIds = activeBatchIds;
+      const [{ data: batchAccess }, { data: batchAssign }] = await Promise.all([
+        supabaseAdmin
+          .from('exam_batch_access')
+          .select('id')
+          .eq('exam_id', examId)
+          .in('batch_id', batchIds)
+          .limit(1),
+        supabaseAdmin
+          .from('exam_assignments')
+          .select('id')
+          .eq('exam_id', examId)
+          .in('batch_id', batchIds)
+          .is('student_id', null)
+          .limit(1)
+      ]);
 
-      // Check exam_batch_access
-      const { data: batchAccess } = await supabaseAdmin
-        .from('exam_batch_access')
-        .select('id')
-        .eq('exam_id', examId)
-        .in('batch_id', batchIds)
-        .limit(1);
-
-      if (batchAccess && batchAccess.length > 0) return true;
-
-      // Check exam_assignments for batch
-      const { data: batchAssign } = await supabaseAdmin
-        .from('exam_assignments')
-        .select('id')
-        .eq('exam_id', examId)
-        .in('batch_id', batchIds)
-        .is('student_id', null)
-        .limit(1);
-
-      if (batchAssign && batchAssign.length > 0) return true;
+      if ((batchAccess && batchAccess.length > 0) || (batchAssign && batchAssign.length > 0)) {
+        return true;
+      }
     }
 
-    // 4. Open / Unrestricted published mock exam fallback (NEVER allow draft/unpublished or personally-restricted exams)
-    const [examMetaRes, batchRes, assignRes, personalRes] = await Promise.all([
-      supabaseAdmin.from('exams').select('id, status').eq('id', examId).maybeSingle(),
-      supabaseAdmin.from('exam_batch_access').select('id').eq('exam_id', examId).limit(1),
-      supabaseAdmin.from('exam_assignments').select('id').eq('exam_id', examId).limit(1),
-      supabaseAdmin.from('personal_assignments').select('id').eq('exam_id', examId).limit(1)
-    ]);
+    // 4. Open / Unrestricted published mock exam fallback (cached per exam for 20s to survive 100k concurrent bursts)
+    const openAccessCheck = await examOpenAccessCache.getOrLoad(String(examId), async () => {
+      const [examMetaRes, batchRes, assignRes, personalRes] = await Promise.all([
+        supabaseAdmin.from('exams').select('id, status').eq('id', examId).maybeSingle(),
+        supabaseAdmin.from('exam_batch_access').select('id').eq('exam_id', examId).limit(1),
+        supabaseAdmin.from('exam_assignments').select('id').eq('exam_id', examId).limit(1),
+        supabaseAdmin.from('personal_assignments').select('id').eq('exam_id', examId).limit(1)
+      ]);
+      const examStatus = String(examMetaRes.data?.status || '').toLowerCase();
+      const isUnpublished = !examMetaRes.data || ['draft', 'unpublished', 'archived', 'private', 'disabled'].includes(examStatus);
+      const hasRestrictions = Boolean(
+        (batchRes.data && batchRes.data.length > 0) ||
+        (assignRes.data && assignRes.data.length > 0) ||
+        (personalRes.data && personalRes.data.length > 0)
+      );
+      return { allowed: !isUnpublished && !hasRestrictions };
+    });
 
-    const examStatus = String(examMetaRes.data?.status || '').toLowerCase();
-    const isUnpublished = !examMetaRes.data || ['draft', 'unpublished', 'archived', 'private', 'disabled'].includes(examStatus);
-    if (isUnpublished) {
-      return false;
-    }
-
-    const hasRestrictions =
-      (batchRes.data && batchRes.data.length > 0) ||
-      (assignRes.data && assignRes.data.length > 0) ||
-      (personalRes.data && personalRes.data.length > 0);
-    if (!hasRestrictions) {
+    if (openAccessCheck?.allowed) {
       return true;
     }
 
@@ -10337,39 +10531,13 @@ app.get('/api/student/profile', verifyUserJWT, async (req, res) => {
       } catch (_) {}
     }
 
-    // 3. Match by email (plaintext or encrypted)
+    // 3. Match by email via unified O(1) indexed + keyset-bounded encrypted lookup
     if (!student && userEmail) {
       try {
         const normalizedUserEmail = String(userEmail).trim().toLowerCase();
-        const escapedUserEmail = sanitizePostgrestValue(normalizedUserEmail).replace(/[\\%_]/g, '\\$&');
-        const { data: byEmail } = escapedUserEmail
-          ? await supabaseAdmin
-              .from('students')
-              .select('*')
-              .ilike('email', escapedUserEmail)
-              .maybeSingle()
-          : { data: null };
-        if (byEmail && String(byEmail.email || '').trim().toLowerCase() === normalizedUserEmail) {
-          student = byEmail;
-        } else {
-          // Scan active students in bounded pages to match encrypted email without silent 300-row cutoff
-          const PAGE_SIZE = 500;
-          const MAX_SCAN_ROWS = 5000;
-          for (let offset = 0; offset < MAX_SCAN_ROWS && !student; offset += PAGE_SIZE) {
-            const { data: studentPage, error: pageErr } = await supabaseAdmin
-              .from('students')
-              .select('*')
-              .range(offset, offset + PAGE_SIZE - 1);
-            if (pageErr || !Array.isArray(studentPage) || studentPage.length === 0) break;
-            for (const s of studentPage) {
-              const dec = decryptStudent(s);
-              if (dec && dec.email && dec.email.toLowerCase().trim() === normalizedUserEmail) {
-                student = s;
-                break;
-              }
-            }
-            if (studentPage.length < PAGE_SIZE) break;
-          }
+        const emailMatches = await findStudentsByEmailBounded(normalizedUserEmail);
+        if (emailMatches && emailMatches.length > 0) {
+          student = emailMatches[0];
         }
       } catch (_) {}
     }
@@ -10530,6 +10698,26 @@ function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+async function isExamSessionTokenRevoked(token, examId, studentId) {
+  if (!token || typeof token !== 'string' || !examId || !studentId) return true;
+  const parts = token.split('.');
+  const tokenTs = parts.length === 4 ? parseInt(parts[2], 10) : 0;
+  if (!Number.isFinite(tokenTs) || tokenTs <= 0) return true;
+  try {
+    const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+    const singleRevoked = await distributedGet(`revoked:exam_sess_tok:${tokenHash}`);
+    if (singleRevoked) return true;
+    const cutoffRaw = await distributedGet(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
+    if (cutoffRaw) {
+      const cutoffMs = Number(cutoffRaw);
+      if (Number.isFinite(cutoffMs) && tokenTs <= cutoffMs) {
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
 app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) => {
   const { examId } = req.params;
   const studentId = req.user?.id;
@@ -10539,27 +10727,22 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
       return res.status(403).json({ error: 'Access Denied: You are not assigned or enrolled in this exam.' });
     }
 
-    // Terminal access check for student role (SEC-05)
+    // Terminal access check for student role (SEC-05): always require valid, non-revoked examSessionToken
     if (!isAdminRole(req.role)) {
       const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '') || req.query.examSessionToken;
       const isValidToken = verifyExamSessionToken(examSessionToken, examId, studentId);
 
       if (!isValidToken) {
-        const [assignmentRes, lateReqRes] = await Promise.all([
-          supabaseAdmin.from('personal_assignments').select('*').eq('student_id', studentId).eq('exam_id', examId).eq('status', 'active').maybeSingle(),
-          supabaseAdmin.from('exam_late_requests').select('*').eq('student_id', studentId).eq('exam_id', examId).maybeSingle()
-        ]);
-        const hasDirectAccess = !!(
-          (assignmentRes.data && (assignmentRes.data.direct_access || assignmentRes.data.bypass_secret_code)) ||
-          (lateReqRes.data && lateReqRes.data.status === 'approved' && lateReqRes.data.direct_access)
-        );
-
-        if (!hasDirectAccess) {
-          return res.status(403).json({
-            error: 'Terminal access barrier: valid exam session token required. Please login with your Date of Birth password first.',
-            code: 'TERMINAL_SESSION_REQUIRED'
-          });
-        }
+        return res.status(403).json({
+          error: 'Terminal access barrier: valid exam session token required. Please login via the examination terminal first.',
+          code: 'TERMINAL_SESSION_REQUIRED'
+        });
+      }
+      if (await isExamSessionTokenRevoked(examSessionToken, examId, studentId)) {
+        return res.status(403).json({
+          error: 'Examination session token expired after submission. Please re-verify via the exam login terminal.',
+          code: 'TERMINAL_SESSION_REVOKED'
+        });
       }
     }
 
@@ -10870,10 +11053,11 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     const proctorFlags = resolveExamProctoringFlags(exam);
     const isProctoringActive = proctorFlags.proctoringEnabled;
 
-    const requiresFaceVerification = isProctoringActive && !hasDirectAccess;
+    // Direct Access waives DOB/access-code ONLY; biometric face verification still runs when proctoring is active
+    const requiresFaceVerification = isProctoringActive && !isAdminRole(req.role);
 
     if (requiresFaceVerification) {
-      // PARTIAL VERIFICATION: Step 1 (DOB) complete, Step 2 (Biometric Face) required
+      // PARTIAL VERIFICATION: Step 1 (DOB / Direct Pass) complete, Step 2 (Biometric Face) required
       const partialSignature = crypto
         .createHmac('sha256', secret)
         .update(`PARTIAL_STAGE_DOB:${examId}:${student.id || studentId}:${timestamp}`)
@@ -10885,9 +11069,9 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
         success: true,
         isPartial: true,
         verificationStage: 'FACE_VERIFICATION_REQUIRED',
-        message: 'DOB verified. Please proceed to Biometric Face Verification.',
+        message: 'Terminal verification step 1 complete. Please proceed to Biometric Face Verification.',
         partialExamToken,
-        directAccess: false,
+        directAccess: hasDirectAccess,
         exam: {
           id: exam.id,
           title: exam.title,
@@ -10972,27 +11156,22 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
       return res.status(403).json({ error: 'Access Denied: You are not assigned or enrolled in this exam.' });
     }
 
-    // Terminal access check for student role (SEC-05)
+    // Terminal access check for student role (SEC-05): require valid non-revoked examSessionToken
     if (!isAdminRole(req.role)) {
       const examSessionToken = req.headers['x-exam-session-token'] || req.body?.examSessionToken;
       const isValidToken = verifyExamSessionToken(examSessionToken, examId, studentId);
 
       if (!isValidToken) {
-        const [assignmentRes, lateReqRes] = await Promise.all([
-          supabaseAdmin.from('personal_assignments').select('*').eq('student_id', studentId).eq('exam_id', examId).eq('status', 'active').maybeSingle(),
-          supabaseAdmin.from('exam_late_requests').select('*').eq('student_id', studentId).eq('exam_id', examId).maybeSingle()
-        ]);
-        const hasDirectAccess = !!(
-          (assignmentRes.data && (assignmentRes.data.direct_access || assignmentRes.data.bypass_secret_code)) ||
-          (lateReqRes.data && lateReqRes.data.status === 'approved' && lateReqRes.data.direct_access)
-        );
-
-        if (!hasDirectAccess) {
-          return res.status(403).json({
-            error: 'Terminal access barrier: valid exam session token required. Please login with your Date of Birth password first.',
-            code: 'TERMINAL_SESSION_REQUIRED'
-          });
-        }
+        return res.status(403).json({
+          error: 'Terminal access barrier: valid exam session token required. Please login via the examination terminal first.',
+          code: 'TERMINAL_SESSION_REQUIRED'
+        });
+      }
+      if (await isExamSessionTokenRevoked(examSessionToken, examId, studentId)) {
+        return res.status(403).json({
+          error: 'Examination session token expired after submission. Please re-verify via the exam login terminal.',
+          code: 'TERMINAL_SESSION_REVOKED'
+        });
       }
     }
 
@@ -11242,23 +11421,25 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
           };
         }
         if (!windowCheck.allowed && windowCheck.code === 'EXAM_SCHEDULE_CLOSED') {
-          const [personalOverrideRes, lateApprovedRes] = await Promise.all([
-            supabaseAdmin
-              .from('personal_assignments')
-              .select('id')
-              .eq('student_id', studentId)
-              .eq('exam_id', examId)
-              .eq('status', 'active')
-              .limit(1),
-            supabaseAdmin
-              .from('exam_late_requests')
-              .select('id')
-              .eq('student_id', studentId)
-              .eq('exam_id', examId)
-              .eq('status', 'approved')
-              .limit(1)
-          ]);
-          const hasOverride = Boolean(personalOverrideRes?.data?.length || lateApprovedRes?.data?.length);
+          const hasOverride = await draftOverrideCache.getOrLoad(`${studentId}:${examId}`, async () => {
+            const [personalOverrideRes, lateApprovedRes] = await Promise.all([
+              supabaseAdmin
+                .from('personal_assignments')
+                .select('id')
+                .eq('student_id', studentId)
+                .eq('exam_id', examId)
+                .eq('status', 'active')
+                .limit(1),
+              supabaseAdmin
+                .from('exam_late_requests')
+                .select('id')
+                .eq('student_id', studentId)
+                .eq('exam_id', examId)
+                .eq('status', 'approved')
+                .limit(1)
+            ]);
+            return Boolean(personalOverrideRes?.data?.length || lateApprovedRes?.data?.length);
+          });
           if (!hasOverride) {
             return {
               status: 409,
@@ -12138,10 +12319,10 @@ app.post('/api/admin/students', verifyAdminJWT, async (req, res) => {
       }
     }
 
-    // Auto-generate a cryptographically secure unique application ID: HRTA-XXXXXX
+    // Auto-generate a cryptographically secure unique application ID: <PREFIX>-XXXXXX
     const generateAppId = () => {
       const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-      let id = 'HRTA-';
+      let id = `${CANONICAL_ID_PREFIX}-`;
       for (let i = 0; i < 6; i++) id += chars[crypto.randomInt(0, chars.length)];
       return id;
     };
@@ -13470,6 +13651,7 @@ app.post('/api/admin/grant-direct-exam-access', verifyAdminJWT, requireSuperAdmi
       console.warn('[Grant Direct Access] exam_late_requests sync warning:', lateErr.message);
     }
 
+    invalidateExamAccessCaches(examId);
     await logSecurityEvent('DIRECT_EXAM_ACCESS_GRANTED', `Direct pass granted for student ${studentId} on exam ${examId}`, req.user.id, req);
 
     res.json({
@@ -13507,6 +13689,7 @@ app.post('/api/admin/revoke-direct-exam-access', verifyAdminJWT, requireSuperAdm
       console.warn('[Revoke Direct Access] exam_late_requests revoke warning:', lateErr.message);
     }
 
+    invalidateExamAccessCaches(examId);
     await logSecurityEvent('DIRECT_EXAM_ACCESS_REVOKED', `Direct pass revoked for student ${studentId} on exam ${examId}`, req.user.id, req);
 
     res.json({ success: true, message: 'Direct exam access revoked.' });
@@ -13663,6 +13846,7 @@ app.put('/api/admin/policies/batch/:batchId', verifyAdminJWT, requireSuperAdmin,
 
     if (error) throw error;
     invalidateAccessPolicyCache();
+    invalidateExamAccessCaches(null, batchId);
     await logSecurityEvent('BATCH_POLICY_UPDATE', `Updated policy for batch ${batchId}`, req.user.id, req);
     res.json({ success: true, message: 'Batch policy updated.', batchPolicy: data });
   } catch (err) {
@@ -13961,10 +14145,13 @@ app.get('/api/admin/security/db-audit', verifyAdminJWT, requireSuperAdmin, async
 // 5. Admin: Sessions and Devices Management (Super Admin only, never exposes refresh_token_hash)
 app.get('/api/admin/sessions', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
   try {
+    const requestedLimit = Number.parseInt(req.query?.limit, 10);
+    const limit = Number.isFinite(requestedLimit) ? Math.min(500, Math.max(1, requestedLimit)) : 200;
     const { data: sessions, error } = await supabaseAdmin
       .from('session_activity')
       .select('id, user_id, role, ip_address, user_agent, device_info, last_active, is_revoked, expires_at, created_at')
-      .order('last_active', { ascending: false });
+      .order('last_active', { ascending: false })
+      .limit(limit);
 
     if (error) throw error;
     res.json(sessions || []);
@@ -14731,6 +14918,43 @@ app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) =
       updated_at: new Date().toISOString()
     };
 
+    if (sanitized.marks_adjustments !== undefined || sanitized.subjective_scores !== undefined) {
+      const { data: existingSub } = await supabaseAdmin
+        .from('exam_results')
+        .select('marks_adjustments, subjective_scores')
+        .eq('id', submissionId)
+        .maybeSingle();
+
+      if (sanitized.marks_adjustments && typeof sanitized.marks_adjustments === 'object') {
+        const prevAdj = existingSub?.marks_adjustments && typeof existingSub.marks_adjustments === 'object'
+          ? existingSub.marks_adjustments
+          : {};
+        const preservedMeta = {};
+        for (const metaKey of ['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown']) {
+          if (prevAdj[metaKey] !== undefined && sanitized.marks_adjustments[metaKey] === undefined) {
+            preservedMeta[metaKey] = prevAdj[metaKey];
+          }
+        }
+        sanitized.marks_adjustments = { ...preservedMeta, ...sanitized.marks_adjustments };
+
+        // Synchronize numeric per-question overrides into subjective_scores unless explicitly supplied
+        if (sanitized.subjective_scores === undefined) {
+          const syncedSubj = existingSub?.subjective_scores && typeof existingSub.subjective_scores === 'object'
+            ? { ...existingSub.subjective_scores }
+            : {};
+          for (const [k, v] of Object.entries(sanitized.marks_adjustments)) {
+            if (['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown'].includes(k)) continue;
+            if (v === undefined || v === null || v === '') {
+              delete syncedSubj[k];
+            } else if (Number.isFinite(Number(v))) {
+              syncedSubj[k] = Number(v);
+            }
+          }
+          sanitized.subjective_scores = syncedSubj;
+        }
+      }
+    }
+
     const { data: updatedSub, error: updateErr } = await supabaseAdmin
       .from('exam_results')
       .update(sanitized)
@@ -14763,7 +14987,7 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
   try {
     const { data: targetSub, error: targetFetchErr } = await supabaseAdmin
       .from('exam_results')
-      .select('id, exam_id, total_score, score, total_marks, percentage, rank, percentile, status, started_at, submitted_at, created_at')
+      .select('id, exam_id, total_score, score, total_marks, percentage, rank, percentile, status, started_at, submitted_at, created_at, marks_adjustments, subjective_scores')
       .eq('id', submissionId)
       .maybeSingle();
 
@@ -14776,15 +15000,55 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
       published_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
+    if (payload.marks_adjustments && typeof payload.marks_adjustments === 'object') {
+      const prevAdj = targetSub.marks_adjustments && typeof targetSub.marks_adjustments === 'object'
+        ? targetSub.marks_adjustments
+        : {};
+      const preservedMeta = {};
+      for (const metaKey of ['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown']) {
+        if (prevAdj[metaKey] !== undefined && payload.marks_adjustments[metaKey] === undefined) {
+          preservedMeta[metaKey] = prevAdj[metaKey];
+        }
+      }
+      payload.marks_adjustments = { ...preservedMeta, ...payload.marks_adjustments };
+      if (payload.subjective_scores === undefined) {
+        const syncedSubj = targetSub.subjective_scores && typeof targetSub.subjective_scores === 'object'
+          ? { ...targetSub.subjective_scores }
+          : {};
+        for (const [k, v] of Object.entries(payload.marks_adjustments)) {
+          if (['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown'].includes(k)) continue;
+          if (v === undefined || v === null || v === '') {
+            delete syncedSubj[k];
+          } else if (Number.isFinite(Number(v))) {
+            syncedSubj[k] = Number(v);
+          }
+        }
+        payload.subjective_scores = syncedSubj;
+      }
+    }
 
-    // Derive real cohort competition rank & NTA percentile when not manually supplied
+    // Derive real cohort competition rank & NTA percentile when not manually supplied (paginated past 5,000 rows for 100k exams)
     if (targetSub.exam_id && (payload.rank === undefined || payload.percentile === undefined)) {
-      const { data: examCohort } = await supabaseAdmin
-        .from('exam_results')
-        .select('id, total_score, score, total_marks, percentage, status, started_at, submitted_at, created_at')
-        .eq('exam_id', targetSub.exam_id)
-        .in('status', ['submitted', 'completed', 'published', 'reviewed'])
-        .limit(5000);
+      const cohortStatuses = ['submitted', 'completed', 'published', 'reviewed'];
+      const pageSize = 1000;
+      const maxCohortRows = 150_000;
+      const examCohort = [];
+      let offset = 0;
+
+      while (offset < maxCohortRows) {
+        const cohortQuery = supabaseAdmin
+          .from('exam_results')
+          .select('id, total_score, score, total_marks, percentage, status, started_at, submitted_at, created_at')
+          .eq('exam_id', targetSub.exam_id)
+          .in('status', cohortStatuses);
+        const pageRes = typeof cohortQuery.range === 'function'
+          ? await cohortQuery.range(offset, offset + pageSize - 1)
+          : await cohortQuery.limit(5000);
+        const batchRows = pageRes?.data || [];
+        examCohort.push(...batchRows);
+        if (typeof cohortQuery.range !== 'function' || batchRows.length < pageSize) break;
+        offset += pageSize;
+      }
 
       const mergedTarget = {
         ...targetSub,
@@ -14794,7 +15058,7 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
         status: 'published'
       };
       const mergedCohort = [
-        ...(examCohort || []).filter((r) => String(r.id) !== String(submissionId)),
+        ...examCohort.filter((r) => String(r.id) !== String(submissionId)),
         mergedTarget
       ];
       const standings = computeCohortStandings(mergedCohort);
@@ -14924,28 +15188,33 @@ app.post('/api/admin/results/:submissionId/toggle-access', verifyAdminJWT, async
   }
 });
 
-// Admin Active Proctoring Sessions Endpoint - STRICT REAL-TIME STATE MACHINE
+// Admin Active Proctoring Sessions Endpoint - STRICT REAL-TIME STATE MACHINE (Paginated for 100k concurrency)
 app.get('/api/admin/proctoring/active-sessions', verifyAdminJWT, async (req, res) => {
   try {
     const { examId, batchId } = req.query || {};
+    const limit = Math.min(250, Math.max(1, Number(req.query?.limit) || 100));
+    const offset = Math.max(0, Number(req.query?.offset) || 0);
     const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
 
-    // 1. Fetch only truly in-progress exam attempts started within the last 4 hours
+    // 1. Fetch paginated in-progress exam attempts started within the last 4 hours (avoids URI/memory explosion at 100k)
     let query = supabaseAdmin
       .from('exam_results')
-      .select('id, status, student_id, exam_id, started_at, students(id, full_name, application_id), exams(id, title, subject, duration_minutes)')
+      .select('id, status, student_id, exam_id, started_at, students(id, full_name, application_id), exams(id, title, subject, duration_minutes)', { count: 'exact' })
       .eq('status', 'in_progress')
       .gt('started_at', fourHoursAgo)
       .order('started_at', { ascending: false });
 
     if (examId) query = query.eq('exam_id', examId);
 
-    const { data: inProgressResults, error: ipError } = await query;
+    const pagedRes = typeof query.range === 'function'
+      ? await query.range(offset, offset + limit - 1)
+      : await query.limit(limit);
+    const { data: inProgressResults, error: ipError, count: totalActiveCount } = pagedRes;
     if (ipError) throw ipError;
 
-    // 2. Cross-verify against completed/submitted submissions to NEVER show finished students
-    const candidateIds = (inProgressResults || []).map(r => r.student_id).filter(Boolean);
-    let completedStudentIds = new Set();
+    // 2. Cross-verify against completed/submitted submissions (bounded exclusively to current page IDs)
+    const candidateIds = Array.from(new Set((inProgressResults || []).map(r => r.student_id).filter(Boolean)));
+    const completedStudentIds = new Set();
 
     if (candidateIds.length > 0) {
       const { data: finishedRecords } = await supabaseAdmin
@@ -14982,7 +15251,15 @@ app.get('/api/admin/proctoring/active-sessions', verifyAdminJWT, async (req, res
       });
     });
 
-    res.json({ success: true, activeSessions: Array.from(sessionMap.values()) });
+    res.json({
+      success: true,
+      activeSessions: Array.from(sessionMap.values()),
+      pagination: {
+        limit,
+        offset,
+        totalActive: typeof totalActiveCount === 'number' ? totalActiveCount : sessionMap.size
+      }
+    });
   } catch (err) {
     console.error('[Admin Proctoring Sessions API] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to fetch active proctoring sessions' });
@@ -15207,6 +15484,7 @@ app.post('/api/admin/personal-assignments', verifyAdminJWT, async (req, res) => 
       .select()
       .single();
     if (error) throw error;
+    invalidateExamAccessCaches(exam_id);
     res.status(201).json({ success: true, assignment: data });
   } catch (err) {
     res.status(500).json({ error: 'Failed to create personal assignment.' });
@@ -15226,6 +15504,7 @@ app.patch('/api/admin/personal-assignments/:id', verifyAdminJWT, async (req, res
       .select()
       .single();
     if (error) throw error;
+    invalidateExamAccessCaches(data?.exam_id);
     res.json({ success: true, assignment: data });
   } catch (err) {
     res.status(500).json({ error: 'Failed to update assignment.' });
@@ -15236,6 +15515,7 @@ app.delete('/api/admin/personal-assignments/:id', verifyAdminJWT, async (req, re
   try {
     const { error } = await supabaseAdmin.from('personal_assignments').delete().eq('id', req.params.id);
     if (error) throw error;
+    invalidateExamAccessCaches();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete assignment.' });
@@ -15252,46 +15532,55 @@ async function filterAuthorizedExamsForStudent(exams, studentId, enrolledBatchId
   const enrolledSet = new Set((enrolledBatchIds || []).filter(Boolean).map(String));
   const studentIdStr = studentId ? String(studentId).trim() : '';
 
-  const [batchAccessRes, examAssignRes, personalAssignRes] = await Promise.all([
-    supabaseAdmin.from('exam_batch_access').select('exam_id, batch_id').in('exam_id', examIds),
-    supabaseAdmin.from('exam_assignments').select('exam_id, batch_id, student_id').in('exam_id', examIds),
-    supabaseAdmin.from('personal_assignments').select('exam_id, student_id, status').in('exam_id', examIds)
-  ]);
+  const matrixKey = [...examIds].map(String).sort().join(',');
+  const { batchMap, assignMap, personalRestrictionSet, activePersonalMap } = await examAccessMatrixCache.getOrLoad(matrixKey, async () => {
+    const [batchAccessRes, examAssignRes, personalAssignRes] = await Promise.all([
+      supabaseAdmin.from('exam_batch_access').select('exam_id, batch_id').in('exam_id', examIds),
+      supabaseAdmin.from('exam_assignments').select('exam_id, batch_id, student_id').in('exam_id', examIds),
+      supabaseAdmin.from('personal_assignments').select('exam_id, student_id, status').in('exam_id', examIds)
+    ]);
 
-  const batchMap = new Map();
-  for (const row of (batchAccessRes.data || [])) {
-    if (!batchMap.has(row.exam_id)) batchMap.set(row.exam_id, []);
-    batchMap.get(row.exam_id).push(row.batch_id);
-  }
-
-  const assignMap = new Map();
-  for (const row of (examAssignRes.data || [])) {
-    if (!assignMap.has(row.exam_id)) assignMap.set(row.exam_id, []);
-    assignMap.get(row.exam_id).push(row);
-  }
-
-  const personalRestrictionMap = new Map();
-  const activePersonalMap = new Map();
-  for (const row of (personalAssignRes.data || [])) {
-    if (!personalRestrictionMap.has(row.exam_id)) personalRestrictionMap.set(row.exam_id, []);
-    personalRestrictionMap.get(row.exam_id).push(row.student_id);
-    if (!row.status || String(row.status).trim().toLowerCase() === 'active') {
-      if (!activePersonalMap.has(row.exam_id)) activePersonalMap.set(row.exam_id, []);
-      activePersonalMap.get(row.exam_id).push(row.student_id);
+    const bMap = new Map();
+    for (const row of (batchAccessRes.data || [])) {
+      if (!bMap.has(row.exam_id)) bMap.set(row.exam_id, []);
+      bMap.get(row.exam_id).push(String(row.batch_id));
     }
-  }
+
+    const aMap = new Map();
+    for (const row of (examAssignRes.data || [])) {
+      if (!aMap.has(row.exam_id)) aMap.set(row.exam_id, []);
+      aMap.get(row.exam_id).push(row);
+    }
+
+    const pRestrictSet = new Set();
+    const pActiveMap = new Map();
+    for (const row of (personalAssignRes.data || [])) {
+      pRestrictSet.add(row.exam_id);
+      if (!row.status || String(row.status).trim().toLowerCase() === 'active') {
+        if (!pActiveMap.has(row.exam_id)) pActiveMap.set(row.exam_id, new Set());
+        pActiveMap.get(row.exam_id).add(String(row.student_id));
+      }
+    }
+
+    return {
+      batchMap: bMap,
+      assignMap: aMap,
+      personalRestrictionSet: pRestrictSet,
+      activePersonalMap: pActiveMap
+    };
+  });
 
   return exams.filter(exam => {
     const bList = batchMap.get(exam.id) || [];
     const aList = assignMap.get(exam.id) || [];
-    const pRestrictList = personalRestrictionMap.get(exam.id) || [];
-    const pActiveList = activePersonalMap.get(exam.id) || [];
+    const hasPersonalRestriction = personalRestrictionSet.has(exam.id);
+    const pActiveSet = activePersonalMap.get(exam.id);
 
-    const hasRestrictions = bList.length > 0 || aList.length > 0 || pRestrictList.length > 0;
+    const hasRestrictions = bList.length > 0 || aList.length > 0 || hasPersonalRestriction;
     if (!hasRestrictions) return true;
 
-    if (studentIdStr && pActiveList.some(id => String(id) === studentIdStr)) return true;
-    if (bList.some(bid => enrolledSet.has(String(bid)))) return true;
+    if (studentIdStr && pActiveSet && pActiveSet.has(studentIdStr)) return true;
+    if (bList.some(bid => enrolledSet.has(bid))) return true;
     if (aList.some(row => {
       if (row.student_id && studentIdStr && String(row.student_id) === studentIdStr) return true;
       if (!row.student_id && row.batch_id && enrolledSet.has(String(row.batch_id))) return true;
@@ -15305,17 +15594,20 @@ async function filterAuthorizedExamsForStudent(exams, studentId, enrolledBatchId
 app.get('/api/student/exams', verifyUserJWT, async (req, res) => {
   try {
     const userId = req.user?.id;
-    const [{ data, error }, { data: enrRows }] = await Promise.all([
-      supabaseAdmin
-        .from('exams')
-        .select('*')
-        .in('status', ['published', 'active', 'live'])
-        .order('created_at', { ascending: false }),
+    const [data, { data: enrRows }] = await Promise.all([
+      studentPublishedCatalogCache.getOrLoad('active_exams', async () => {
+        const { data: rows, error } = await supabaseAdmin
+          .from('exams')
+          .select('*')
+          .in('status', ['published', 'active', 'live'])
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        return rows || [];
+      }),
       userId
         ? supabaseAdmin.from('student_batch_enrollments').select('batch_id, status, expires_at').eq('student_id', userId)
         : Promise.resolve({ data: [] })
     ]);
-    if (error) throw error;
     const activeBatchIds = (enrRows || [])
       .filter(e => e.batch_id && isEnrollmentCurrentlyActive(e))
       .map(e => e.batch_id);
@@ -15413,6 +15705,7 @@ app.patch('/api/admin/late-requests/:id', verifyAdminJWT, async (req, res) => {
       .select('id, exam_id, student_id, status, direct_access, updated_at')
       .single();
     if (error || !data) return res.status(404).json({ success: false, error: 'Late request not found' });
+    invalidateExamAccessCaches(data.exam_id);
 
     if (status === 'approved' && data.student_id && data.exam_id) {
       const { error: assignErr } = await supabaseAdmin
@@ -15496,12 +15789,16 @@ app.get('/api/student/exams-overview', verifyUserJWT, async (req, res) => {
     const userId = req.user?.id;
     if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
 
-    const [examsRes, resultsRes, assignRes, lateRes, enrRes] = await Promise.all([
-      supabaseAdmin
-        .from('exams')
-        .select('id, title, description, subject, duration_minutes, exam_type, correct_marks, negative_marks, total_marks, passing_percentage, status, start_datetime, end_datetime, lifetime_access, enable_proctoring, enable_ai_proctoring, strict_mode, created_at')
-        .eq('status', 'published')
-        .order('start_datetime', { ascending: true }),
+    const [publishedExams, resultsRes, assignRes, lateRes, enrRes] = await Promise.all([
+      studentPublishedCatalogCache.getOrLoad('published_overview', async () => {
+        const { data: rows, error } = await supabaseAdmin
+          .from('exams')
+          .select('id, title, description, subject, duration_minutes, exam_type, correct_marks, negative_marks, total_marks, passing_percentage, status, start_datetime, end_datetime, lifetime_access, enable_proctoring, enable_ai_proctoring, strict_mode, created_at')
+          .eq('status', 'published')
+          .order('start_datetime', { ascending: true });
+        if (error) throw error;
+        return rows || [];
+      }),
       supabaseAdmin
         .from('exam_results')
         .select('id, exam_id, status, percentage, total_score, total_marks, attempt_number, submitted_at, started_at')
@@ -15522,13 +15819,12 @@ app.get('/api/student/exams-overview', verifyUserJWT, async (req, res) => {
         .eq('student_id', userId)
     ]);
 
-    if (examsRes.error) throw examsRes.error;
     if (resultsRes.error) throw resultsRes.error;
 
     const activeBatchIds = (enrRes.data || [])
       .filter(e => e.batch_id && isEnrollmentCurrentlyActive(e))
       .map(e => e.batch_id);
-    const authorizedExams = await filterAuthorizedExamsForStudent(examsRes.data || [], userId, activeBatchIds, req.role);
+    const authorizedExams = await filterAuthorizedExamsForStudent(publishedExams || [], userId, activeBatchIds, req.role);
 
     res.json({
       success: true,
@@ -15689,18 +15985,21 @@ app.get('/api/student/leaderboard', verifyUserJWT, async (req, res) => {
     const userId = req.user?.id;
 
     if (!examId) {
-      const [{ data: exams, error }, { data: enrRows }] = await Promise.all([
-        supabaseAdmin
-          .from('published_exams')
-          .select('id, title, subject')
-          .eq('status', 'published')
-          .order('created_at', { ascending: false })
-          .limit(200),
+      const [exams, { data: enrRows }] = await Promise.all([
+        studentPublishedCatalogCache.getOrLoad('leaderboard_exams', async () => {
+          const { data: rows, error } = await supabaseAdmin
+            .from('published_exams')
+            .select('id, title, subject')
+            .eq('status', 'published')
+            .order('created_at', { ascending: false })
+            .limit(200);
+          if (error) throw error;
+          return rows || [];
+        }),
         !isAdmin && userId
           ? supabaseAdmin.from('student_batch_enrollments').select('batch_id, status, expires_at').eq('student_id', userId)
           : Promise.resolve({ data: [] })
       ]);
-      if (error) throw error;
       const activeBatchIds = (enrRows || [])
         .filter(e => isEnrollmentCurrentlyActive(e))
         .map(e => e.batch_id);
@@ -15719,33 +16018,35 @@ app.get('/api/student/leaderboard', verifyUserJWT, async (req, res) => {
       }
     }
 
-    const { data: results, error } = await supabaseAdmin
-      .from('exam_results')
-      .select(`
-        id,
-        student_id,
-        total_score,
-        total_marks,
-        percentage,
-        rank,
-        started_at,
-        submitted_at,
-        created_at,
-        students!exam_results_student_id_fkey (
-          full_name,
-          application_id
-        )
-      `)
-      .eq('exam_id', examId)
-      .eq('status', 'published')
-      .order('percentage', { ascending: false })
-      .limit(500);
+    const ranked = await batchWorkspaceSharedCache.getOrLoad(`leaderboard:${examId}`, async () => {
+      const { data: results, error } = await supabaseAdmin
+        .from('exam_results')
+        .select(`
+          id,
+          student_id,
+          total_score,
+          total_marks,
+          percentage,
+          rank,
+          started_at,
+          submitted_at,
+          created_at,
+          students!exam_results_student_id_fkey (
+            full_name,
+            application_id
+          )
+        `)
+        .eq('exam_id', examId)
+        .eq('status', 'published')
+        .order('percentage', { ascending: false })
+        .limit(500);
 
-    if (error) throw error;
-    const ranked = computeCompetitionLeaderboard(results || []).map((item) => ({
-      ...item,
-      students: item.students ? sanitizeStudentForCandidate(decryptStudent(item.students)) : null
-    }));
+      if (error) throw error;
+      return computeCompetitionLeaderboard(results || []).map((item) => ({
+        ...item,
+        students: item.students ? sanitizeStudentForCandidate(decryptStudent(item.students)) : null
+      }));
+    });
     res.json({ success: true, leaderboard: ranked });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Failed to load leaderboard standings' });
@@ -15951,6 +16252,7 @@ app.post('/api/admin/exams', verifyAdminJWT, async (req, res) => {
       .single();
 
     if (error) throw error;
+    invalidateExamAccessCaches(data?.id);
     await invalidateExamReadCaches(data?.id);
     res.json({ success: true, exam: data });
   } catch (err) {
@@ -15974,6 +16276,7 @@ app.patch('/api/admin/exams/:id/status', verifyAdminJWT, async (req, res) => {
       .eq('id', id);
 
     if (error) throw error;
+    invalidateExamAccessCaches(id);
     await invalidateExamReadCaches(id);
     res.json({ success: true, status: normalizedStatus });
   } catch (err) {
@@ -15992,6 +16295,7 @@ app.delete('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
       .eq('id', id);
 
     if (error) throw error;
+    invalidateExamAccessCaches(id);
     await invalidateExamReadCaches(id);
     res.json({ success: true, message: 'Exam deleted successfully' });
   } catch (err) {
@@ -16108,9 +16412,13 @@ app.get('/api/student/dashboard-data', verifyUserJWT, async (req, res) => {
     const effectiveId = studentRecord?.id || studentId;
     const safeStudentRecord = studentRecord ? sanitizeStudentForCandidate(decryptStudent(studentRecord)) : null;
 
-    // 2. Fetch Published Exams, Results, Assignments, Tasks & Active Batch Enrollments concurrently
-    const [examsRes, resultsRes, personalRes, requestsRes, tasksRes, enrollmentsRes] = await Promise.all([
-      supabaseAdmin.from('exams').select('*').eq('status', 'published').order('created_at', { ascending: false }),
+    // 2. Fetch Published Exams (cached 15s catalog), Results, Assignments, Tasks & Active Batch Enrollments concurrently
+    const [publishedDashboardExams, resultsRes, personalRes, requestsRes, tasksRes, enrollmentsRes] = await Promise.all([
+      studentPublishedCatalogCache.getOrLoad('dashboard_published_exams', async () => {
+        const { data: rows, error } = await supabaseAdmin.from('exams').select('*').eq('status', 'published').order('created_at', { ascending: false });
+        if (error) throw error;
+        return rows || [];
+      }),
       supabaseAdmin.from('exam_results').select('*, exams(title, subject)').eq('student_id', effectiveId),
       supabaseAdmin.from('personal_assignments').select('*').eq('student_id', effectiveId).eq('status', 'active'),
       supabaseAdmin.from('exam_late_requests').select('*').eq('student_id', effectiveId),
@@ -16122,7 +16430,7 @@ app.get('/api/student/dashboard-data', verifyUserJWT, async (req, res) => {
       .filter(e => e.batch_id && isEnrollmentCurrentlyActive(e))
       .map(e => e.batch_id);
 
-    const allExams = await filterAuthorizedExamsForStudent(examsRes.data || [], effectiveId, enrolledBatchIds, req.role);
+    const allExams = await filterAuthorizedExamsForStudent(publishedDashboardExams || [], effectiveId, enrolledBatchIds, req.role);
     const allResults = resultsRes.data || [];
     const personalAssignments = personalRes.data || [];
     const lateRequests = requestsRes.data || [];
@@ -16141,13 +16449,26 @@ app.get('/api/student/dashboard-data', verifyUserJWT, async (req, res) => {
       if (latestPublished?.rank != null) {
         overallRank = Number(latestPublished.rank);
       } else if (latestPublished?.exam_id) {
-        const { data: examPeers } = await supabaseAdmin
-          .from('exam_results')
-          .select('id, total_score, score, total_marks, percentage, status, started_at, submitted_at, created_at')
-          .eq('exam_id', latestPublished.exam_id)
-          .in('status', ['submitted', 'completed', 'published', 'reviewed'])
-          .limit(5000);
-        const standings = computeCohortStandings(examPeers || []);
+        const standings = await batchWorkspaceSharedCache.getOrLoad(`standings:${latestPublished.exam_id}`, async () => {
+          const cohortStatuses = ['submitted', 'completed', 'published', 'reviewed'];
+          const pageSize = 1000;
+          const maxRows = 150_000;
+          const rowsAll = [];
+          let offset = 0;
+          while (offset < maxRows) {
+            const q = supabaseAdmin
+              .from('exam_results')
+              .select('id, total_score, score, total_marks, percentage, status, started_at, submitted_at, created_at')
+              .eq('exam_id', latestPublished.exam_id)
+              .in('status', cohortStatuses);
+            const pRes = typeof q.range === 'function' ? await q.range(offset, offset + pageSize - 1) : await q.limit(5000);
+            const batchRows = pRes?.data || [];
+            rowsAll.push(...batchRows);
+            if (typeof q.range !== 'function' || batchRows.length < pageSize) break;
+            offset += pageSize;
+          }
+          return computeCohortStandings(rowsAll);
+        });
         overallRank = standings.get(String(latestPublished.id))?.rank ?? null;
       }
     }
@@ -17738,6 +18059,7 @@ app.post('/api/admin/students/:id/assign-exam', verifyAdminJWT, async (req, res)
       throw error;
     }
 
+    invalidateExamAccessCaches(targetExamId);
     await logSecurityEvent('exam_assigned', `Admin assigned exam ${targetExamId} to student ${studentId}`, req.user.id, req);
     res.json({ ok: true, assignment: data });
   } catch (err) {
@@ -18421,16 +18743,31 @@ app.get('/api/admin/exams/:examId/live-ops', verifyAdminJWT, async (req, res) =>
     let submitted = 0;
     let timeExtended = 0;
     if (isSupabaseConfigured) {
-      const { data: rows } = await supabaseAdmin
-        .from('exam_results')
-        .select('status, marks_adjustments')
-        .eq('exam_id', examId)
-        .limit(5000);
-      for (const r of rows || []) {
-        if (r.status === 'in_progress') active += 1;
-        else if (r.status === 'completed' || r.status === 'submitted') submitted += 1;
-        if (Number(r.marks_adjustments?.accommodations?.extraTimeMinutes) > 0) {
-          timeExtended += 1;
+      const [activeRes, submittedRes, extRes] = await Promise.all([
+        supabaseAdmin
+          .from('exam_results')
+          .select('id', { count: 'exact', head: true })
+          .eq('exam_id', examId)
+          .eq('status', 'in_progress'),
+        supabaseAdmin
+          .from('exam_results')
+          .select('id', { count: 'exact', head: true })
+          .eq('exam_id', examId)
+          .in('status', ['completed', 'submitted', 'published', 'reviewed']),
+        supabaseAdmin
+          .from('exam_results')
+          .select('marks_adjustments')
+          .eq('exam_id', examId)
+          .not('marks_adjustments->accommodations', 'is', null)
+          .limit(5000)
+      ]);
+      active = typeof activeRes?.count === 'number' ? activeRes.count : 0;
+      submitted = typeof submittedRes?.count === 'number' ? submittedRes.count : 0;
+      if (!extRes?.error) {
+        for (const r of extRes.data || []) {
+          if (Number(r.marks_adjustments?.accommodations?.extraTimeMinutes) > 0) {
+            timeExtended += 1;
+          }
         }
       }
     }
@@ -18556,39 +18893,77 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
       }
     }
 
-    const [bRes, examsRes, enrListRes, announcementsRes, materialsRes, policyRes, resultsRes] = await Promise.allSettled([
-      supabaseAdmin.from('batches').select('*').eq('id', batchId).maybeSingle(),
-      supabaseAdmin.from('exam_batch_access').select('exam_id, exams(*)').eq('batch_id', batchId),
-      supabaseAdmin.from('student_batch_enrollments').select('student_id, progress_score', { count: 'exact' }).eq('batch_id', batchId).eq('status', 'active').order('progress_score', { ascending: false }).limit(500),
+    // 2. SHARED + STUDENT-SCOPED WORKSPACE LOAD (Shared batch catalog/rank cached for 20s to prevent 100k DB storms)
+    const [sharedWorkspace, announcementsRes, materialsRes, resultsRes] = await Promise.allSettled([
+      batchWorkspaceSharedCache.getOrLoad(`ws:${batchId}`, async () => {
+        const [bRes, examsRes, enrCountRes, policyRes] = await Promise.all([
+          supabaseAdmin.from('batches').select('*').eq('id', batchId).maybeSingle(),
+          supabaseAdmin.from('exam_batch_access').select('exam_id, exams(*)').eq('batch_id', batchId),
+          supabaseAdmin.from('student_batch_enrollments').select('student_id', { count: 'exact', head: true }).eq('batch_id', batchId).eq('status', 'active'),
+          supabaseAdmin.from('batch_policies').select('*').eq('batch_id', batchId).maybeSingle()
+        ]);
+
+        const batchRow = bRes?.data || null;
+        if (!batchRow) return null;
+
+        const bExams = Array.isArray(examsRes?.data)
+          ? examsRes.data.map(item => item.exams || item).filter(Boolean).map(sanitizeExamForCandidate)
+          : [];
+        const bExamIds = Array.from(new Set(bExams.map(e => e.id).filter(Boolean)));
+
+        let qTotalCount = 0;
+        const cohortResults = [];
+        if (bExamIds.length > 0) {
+          const [{ count: qCount }] = await Promise.all([
+            supabaseAdmin.from('questions').select('id', { count: 'exact', head: true }).in('exam_id', bExamIds)
+          ]);
+          qTotalCount = typeof qCount === 'number' ? qCount : 0;
+
+          const cohortStatuses = ['submitted', 'completed', 'published', 'reviewed'];
+          const pageSize = 1000;
+          const maxRows = 50_000;
+          let offset = 0;
+          while (offset < maxRows) {
+            const cQuery = supabaseAdmin
+              .from('exam_results')
+              .select('id, student_id, exam_id, total_score, score, total_marks, percentage, status, started_at, submitted_at, created_at')
+              .in('exam_id', bExamIds)
+              .in('status', cohortStatuses);
+            const pageRes = typeof cQuery.range === 'function'
+              ? await cQuery.range(offset, offset + pageSize - 1)
+              : await cQuery.limit(5000);
+            const rows = pageRes?.data || [];
+            cohortResults.push(...rows);
+            if (typeof cQuery.range !== 'function' || rows.length < pageSize) break;
+            offset += pageSize;
+          }
+        }
+
+        return {
+          batch: batchRow,
+          batchExams: bExams,
+          realBatchQuestionsCount: qTotalCount,
+          totalBatchStudents: typeof enrCountRes?.count === 'number' ? enrCountRes.count : 0,
+          policyRes: policyRes || { data: null },
+          batchCohortResults: cohortResults,
+          studentRankMemo: new BoundedMap(150_000)
+        };
+      }),
       annQuery.order('created_at', { ascending: false }).limit(6),
       matQuery.order('created_at', { ascending: false }).limit(6),
-      supabaseAdmin.from('batch_policies').select('*').eq('batch_id', batchId).maybeSingle(),
       supabaseAdmin.from('exam_results').select('id, exam_id, total_score, score, total_marks, percentage, correct_count, wrong_count, unattempted_count, answers, status, created_at, started_at, submitted_at').eq('student_id', sId).order('created_at', { ascending: false })
     ]);
 
-    const batch = (bRes.status === 'fulfilled' && bRes.value.data) ? bRes.value.data : null;
+    const shared = sharedWorkspace.status === 'fulfilled' ? sharedWorkspace.value : null;
+    const batch = shared?.batch || null;
     if (!batch) {
       return res.status(404).json({ success: false, error: 'Batch not found.' });
     }
 
-    // Extract exams assigned to this batch (scrub secret_code before further processing)
-    let batchExams = [];
-    if (examsRes.status === 'fulfilled' && Array.isArray(examsRes.value.data)) {
-      batchExams = examsRes.value.data
-        .map(item => item.exams || item)
-        .filter(Boolean)
-        .map(sanitizeExamForCandidate);
-    }
-
+    const batchExams = shared.batchExams || [];
     const batchExamIds = new Set(batchExams.map(e => e.id));
-    let realBatchQuestionsCount = 0;
-    if (batchExamIds.size > 0) {
-      const { count: qCount } = await supabaseAdmin
-        .from('questions')
-        .select('id', { count: 'exact', head: true })
-        .in('exam_id', Array.from(batchExamIds));
-      realBatchQuestionsCount = typeof qCount === 'number' ? qCount : 0;
-    }
+    const realBatchQuestionsCount = shared.realBatchQuestionsCount || 0;
+    const policyRes = { status: 'fulfilled', value: shared.policyRes || { data: null } };
 
     // Filter student results for this batch
     let studentBatchResults = [];
@@ -18596,23 +18971,18 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
       studentBatchResults = resultsRes.value.data.filter(r => batchExamIds.has(r.exam_id));
     }
 
-    // Compute real Batch Rank strictly from completed exam performances across enrolled batch exams
+    // Compute real Batch Rank strictly from completed exam performances (memoized per batch cache window)
     let rank = null;
-    let totalBatchStudents = 0;
-    if (enrListRes.status === 'fulfilled' && Array.isArray(enrListRes.value.data)) {
-      totalBatchStudents = typeof enrListRes.value.count === 'number'
-        ? enrListRes.value.count
-        : enrListRes.value.data.length;
-    }
+    const totalBatchStudents = shared.totalBatchStudents || 0;
     if (batchExamIds.size > 0) {
-      const { data: batchCohortResults } = await supabaseAdmin
-        .from('exam_results')
-        .select('id, student_id, exam_id, total_score, score, total_marks, percentage, status, started_at, submitted_at, created_at')
-        .in('exam_id', Array.from(batchExamIds))
-        .in('status', ['submitted', 'completed', 'published', 'reviewed'])
-        .limit(5000);
-      const rankCalc = computeBatchStudentRank(batchCohortResults || [], sId);
-      rank = rankCalc.rank;
+      const rankKey = String(sId);
+      if (shared.studentRankMemo.has(rankKey)) {
+        rank = shared.studentRankMemo.get(rankKey);
+      } else {
+        const rankCalc = computeBatchStudentRank(shared.batchCohortResults || [], sId);
+        rank = rankCalc.rank;
+        shared.studentRankMemo.set(rankKey, rank);
+      }
     }
 
     // Compute Batch Progress % (Real: count submitted, completed, published, and reviewed attempts)
@@ -19195,6 +19565,7 @@ app.post('/api/batches/:id/assign-exam', verifyAdminJWT, async (req, res) => {
     if (assignErr) throw assignErr;
 
     invalidateAccessPolicyCache();
+    invalidateExamAccessCaches(targetExamId, batch_id);
     if (typeof invalidateExamReadCaches === 'function') {
       await invalidateExamReadCaches(targetExamId).catch(() => {});
     }
@@ -19514,6 +19885,31 @@ app.get('/api/admin/policies/student/:studentId', verifyAdminJWT, requireSuperAd
 
 // PUT /api/admin/policies/student/:studentId — Unified alias to canonical student override handler
 app.put('/api/admin/policies/student/:studentId', verifyAdminJWT, requireSuperAdmin, handleUpdateStudentPolicyOverride);
+
+app.get('/sitemap.xml', (req, res) => {
+  const configuredOrigin = (CANONICAL_FRONTEND_ORIGIN && !CANONICAL_FRONTEND_ORIGIN.includes('YOUR_DOMAIN_HERE'))
+    ? CANONICAL_FRONTEND_ORIGIN
+    : `${req.protocol || 'https'}://${req.get('host') || 'localhost:3000'}`;
+  const baseUrl = configuredOrigin.replace(/\/+$/, '');
+  const routes = [
+    { path: '/', changefreq: 'daily', priority: '1.0' },
+    { path: '/login', changefreq: 'monthly', priority: '0.8' },
+    { path: '/verify-scorecard', changefreq: 'weekly', priority: '0.8' },
+    { path: '/about', changefreq: 'monthly', priority: '0.7' },
+    { path: '/features', changefreq: 'monthly', priority: '0.7' },
+    { path: '/security', changefreq: 'monthly', priority: '0.7' },
+    { path: '/pricing', changefreq: 'monthly', priority: '0.6' },
+    { path: '/how-it-works', changefreq: 'monthly', priority: '0.6' },
+    { path: '/terms', changefreq: 'yearly', priority: '0.4' },
+    { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
+    { path: '/contact', changefreq: 'monthly', priority: '0.5' }
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes
+    .map((r) => `  <url>\n    <loc>${escapeHtml(baseUrl + r.path)}</loc>\n    <changefreq>${r.changefreq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`)
+    .join('\n')}\n</urlset>\n`;
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  return res.status(200).send(xml);
+});
 
 // API 404 & FRONTEND SPA SERVING
 app.all('/api/*', (req, res) => {

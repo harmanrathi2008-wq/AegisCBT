@@ -357,7 +357,40 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     ) {
       return { valid: false, error: 'marks_adjustments must be an object.' };
     }
-    sanitized.marks_adjustments = updates.marks_adjustments;
+    if (updates.marks_adjustments === null) {
+      sanitized.marks_adjustments = null;
+    } else {
+      const safeAdj = {};
+      for (const [k, v] of Object.entries(updates.marks_adjustments)) {
+        if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        safeAdj[k] = v;
+      }
+      sanitized.marks_adjustments = safeAdj;
+    }
+  }
+
+  if (updates.subjective_scores !== undefined) {
+    if (
+      updates.subjective_scores !== null &&
+      (typeof updates.subjective_scores !== 'object' || Array.isArray(updates.subjective_scores))
+    ) {
+      return { valid: false, error: 'subjective_scores must be an object.' };
+    }
+    if (updates.subjective_scores === null) {
+      sanitized.subjective_scores = null;
+    } else {
+      const cleanSubj = {};
+      for (const [qKey, rawScore] of Object.entries(updates.subjective_scores)) {
+        if (!qKey || qKey.length > 128 || qKey === '__proto__' || qKey === 'constructor' || qKey === 'prototype') continue;
+        if (rawScore === undefined || rawScore === null || rawScore === '') continue;
+        const num = Number(rawScore);
+        if (!Number.isFinite(num) || num < -1000 || num > 1000) {
+          return { valid: false, error: `Invalid subjective score for question ${qKey}.` };
+        }
+        cleanSubj[qKey] = Math.round(num * 100) / 100;
+      }
+      sanitized.subjective_scores = cleanSubj;
+    }
   }
 
   if (!forcePublish && updates.published_at !== undefined) {
@@ -479,10 +512,12 @@ export function evaluateExamQuestions({
   exam = {},
   answers = {},
   subjectiveScores = {},
+  marksAdjustments = {},
   questionStatuses = {}
 } = {}) {
   const safeAnswers = answers && typeof answers === 'object' ? answers : {};
   const safeSubjScores = subjectiveScores && typeof subjectiveScores === 'object' ? subjectiveScores : {};
+  const safeAdjustments = marksAdjustments && typeof marksAdjustments === 'object' ? marksAdjustments : {};
   const safeStatuses = questionStatuses && typeof questionStatuses === 'object' ? questionStatuses : {};
 
   let totalScore = 0;
@@ -533,6 +568,7 @@ export function evaluateExamQuestions({
         return studentAnswer.some((item) => normalizeOptionForComparison(item).length > 0);
       }
       if (typeof studentAnswer === 'object') {
+        if (Array.isArray(studentAnswer.images) && studentAnswer.images.length > 0) return true;
         return normalizeOptionForComparison(studentAnswer).length > 0;
       }
       return true;
@@ -541,25 +577,67 @@ export function evaluateExamQuestions({
     const timeSpentSec = parseInt(safeStatuses[q.id], 10) || 0;
     subjectBreakdown[subjectName].time_spent += timeSpentSec;
     const qType = q?.question_type || q?.type || 'mcq_single';
+    const rawOverride = q?.id !== undefined && q?.id !== null && Object.prototype.hasOwnProperty.call(safeAdjustments, q.id)
+      ? safeAdjustments[q.id]
+      : undefined;
+    const hasNumericOverride = rawOverride !== undefined && rawOverride !== null && rawOverride !== '' && Number.isFinite(Number(rawOverride));
+    const numericOverrideVal = hasNumericOverride ? Number(rawOverride) : 0;
 
     let isCorrect = false;
     let isPartial = false;
     let marksAwarded = 0;
 
-    if (!hasAnswered) {
+    if (!isDropped && hasNumericOverride && !isManualGradedQuestionType(qType)) {
+      marksAwarded = numericOverrideVal;
+      isCorrect = marksAwarded > 0;
+      totalScore += marksAwarded;
+      subjectBreakdown[subjectName].gained_marks += marksAwarded;
+      if (!hasAnswered) {
+        unattemptedCount++;
+        subjectBreakdown[subjectName].unattempted++;
+      } else if (isCorrect) {
+        correctCount++;
+        subjectBreakdown[subjectName].correct++;
+      } else {
+        wrongCount++;
+        subjectBreakdown[subjectName].incorrect++;
+      }
+    } else if (!hasAnswered) {
       unattemptedCount++;
       subjectBreakdown[subjectName].unattempted++;
-      marksAwarded = 0;
-    } else if (!isDropped) {
-      if (isManualGradedQuestionType(qType)) {
-        const manualScore = safeSubjScores[q.id];
+      if (!isDropped && isManualGradedQuestionType(qType)) {
+        const directSubj = safeSubjScores[q.id];
+        const manualScore = (directSubj !== undefined && directSubj !== null && directSubj !== '')
+          ? directSubj
+          : (hasNumericOverride ? numericOverrideVal : undefined);
         if (manualScore !== undefined && manualScore !== null && manualScore !== '') {
           const parsedManual = parseFloat(manualScore);
           marksAwarded = Number.isFinite(parsedManual) ? parsedManual : 0;
           isCorrect = marksAwarded > 0;
           totalScore += marksAwarded;
-          if (isCorrect) subjectBreakdown[subjectName].correct++;
-          else subjectBreakdown[subjectName].incorrect++;
+          subjectBreakdown[subjectName].gained_marks += marksAwarded;
+        }
+      } else {
+        marksAwarded = 0;
+      }
+    } else if (!isDropped) {
+      if (isManualGradedQuestionType(qType)) {
+        const directSubj = safeSubjScores[q.id];
+        const manualScore = (directSubj !== undefined && directSubj !== null && directSubj !== '')
+          ? directSubj
+          : (hasNumericOverride ? numericOverrideVal : undefined);
+        if (manualScore !== undefined && manualScore !== null && manualScore !== '') {
+          const parsedManual = parseFloat(manualScore);
+          marksAwarded = Number.isFinite(parsedManual) ? parsedManual : 0;
+          isCorrect = marksAwarded > 0;
+          totalScore += marksAwarded;
+          if (isCorrect) {
+            correctCount++;
+            subjectBreakdown[subjectName].correct++;
+          } else {
+            wrongCount++;
+            subjectBreakdown[subjectName].incorrect++;
+          }
           subjectBreakdown[subjectName].gained_marks += marksAwarded;
         } else {
           marksAwarded = 0;
@@ -775,7 +853,7 @@ export function hasCsrfExemptBearerToken(req) {
     /^[\w-]+\.[\w-]+\.\d+\.[a-f0-9]{32,}$/i.test(bearer) ||
     /^[a-f0-9]{32,}$/i.test(bearer);
 
-  return hasAuthCookies ? looksStructured : (looksStructured || bearer.length >= 24);
+  return looksStructured;
 }
 
 /**

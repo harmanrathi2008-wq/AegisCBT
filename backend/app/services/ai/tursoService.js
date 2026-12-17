@@ -5,7 +5,7 @@
 
 import crypto from 'crypto';
 import { v2 as cloudinary } from 'cloudinary';
-import tursoClient from '../../config/turso.js';
+import { getTursoClient } from '../../config/turso.js';
 import { isOwnedAiAttachmentPublicId } from '../../../../services/securityHardeningHelpers.js';
 import { getIstDayStartIso, toSqlUtcDatetime } from './aiQuotaService.js';
 
@@ -16,9 +16,10 @@ class TursoService {
    */
   async registerUploadedAssetForStudent(publicId, studentId, mimeType = 'image/jpeg') {
     const validId = this._assertStudentId(studentId);
-    if (!tursoClient || !publicId) return false;
+    const client = getTursoClient();
+    if (!client || !publicId) return false;
     try {
-      await tursoClient.execute({
+      await client.execute({
         sql: `
           INSERT OR REPLACE INTO ai_uploaded_assets (cloudinary_public_id, student_id, mime_type)
           VALUES (?, ?, ?);
@@ -43,11 +44,12 @@ class TursoService {
     if (isOwnedAiAttachmentPublicId(cleanId, validIds)) {
       return true;
     }
-    if (!tursoClient) return false;
+    const client = getTursoClient();
+    if (!client) return false;
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
-      const rs = await tursoClient.execute({
+      const rs = await client.execute({
         sql: `
           SELECT cloudinary_public_id
           FROM ai_uploaded_assets
@@ -93,12 +95,13 @@ class TursoService {
    */
   async listConversationsForStudent(studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
-    if (!tursoClient) return [];
+    const client = getTursoClient();
+    if (!client) return [];
 
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
-      const rs = await tursoClient.execute({
+      const rs = await client.execute({
         sql: `
           SELECT id, title, subject, message_count, created_at, updated_at, last_message_at
           FROM ai_conversations
@@ -133,7 +136,8 @@ class TursoService {
     const conversationId = `conv_${crypto.randomUUID()}`;
     const sanitizedTitle = (title || 'New Doubt').trim().substring(0, 120);
 
-    if (!tursoClient) {
+    const client = getTursoClient();
+    if (!client) {
       const err = new Error('AI conversation history storage is not configured.');
       err.code = 'AI_HISTORY_UNAVAILABLE';
       err.status = 503;
@@ -141,7 +145,7 @@ class TursoService {
     }
 
     try {
-      await tursoClient.execute({
+      await client.execute({
         sql: `
           INSERT INTO ai_conversations (id, student_id, title, subject, created_at, updated_at, last_message_at)
           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
@@ -167,12 +171,13 @@ class TursoService {
    */
   async getConversationForStudent(conversationId, studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
-    if (!conversationId || !tursoClient) return null;
+    const client = getTursoClient();
+    if (!conversationId || !client) return null;
 
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
-      const rs = await tursoClient.execute({
+      const rs = await client.execute({
         sql: `
           SELECT id, student_id, title, subject, summary, message_count, created_at, last_message_at
           FROM ai_conversations
@@ -205,13 +210,14 @@ class TursoService {
    */
   async getMessagesForStudentConversation(conversationId, studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
-    if (!conversationId || !tursoClient) return [];
+    const client = getTursoClient();
+    if (!conversationId || !client) return [];
 
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
       // 1. Fetch messages with full-chain JOIN ownership verification
-      const msgsRs = await tursoClient.execute({
+      const msgsRs = await client.execute({
         sql: `
           SELECT m.id, m.conversation_id, m.role, m.content, m.model_used, m.created_at
           FROM ai_messages m
@@ -227,7 +233,7 @@ class TursoService {
       if (!msgsRs.rows || msgsRs.rows.length === 0) return [];
 
       // 2. Fetch attachments associated with this conversation
-      const attsRs = await tursoClient.execute({
+      const attsRs = await client.execute({
         sql: `
           SELECT a.id, a.message_id, a.cloudinary_public_id, a.mime_type
           FROM ai_attachments a
@@ -298,7 +304,8 @@ class TursoService {
   async addMessagePairForStudentConversation(conversationId, { userContent, aiContent, modelUsed, attachments = [] }, studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
     const primaryId = validIds[0];
-    if (!tursoClient) return null;
+    const client = getTursoClient();
+    if (!client) return null;
 
     try {
       // First verify conversation belongs to student, or auto-create if missing/stale
@@ -318,7 +325,7 @@ class TursoService {
       const aiMsgId = `msg_${crypto.randomUUID()}`;
 
       // Insert user message
-      await tursoClient.execute({
+      await client.execute({
         sql: `
           INSERT INTO ai_messages (id, conversation_id, student_id, role, content, created_at)
           VALUES (?, ?, ?, 'user', ?, CURRENT_TIMESTAMP);
@@ -332,7 +339,7 @@ class TursoService {
           const cleanPublicId = String(att?.publicId || '').trim();
           if (cleanPublicId && (await this.isAssetOwnedByStudent(cleanPublicId, validIds))) {
             const attId = `att_${crypto.randomUUID()}`;
-            await tursoClient.execute({
+            await client.execute({
               sql: `
                 INSERT INTO ai_attachments (id, message_id, conversation_id, student_id, cloudinary_public_id, mime_type)
                 VALUES (?, ?, ?, ?, ?, ?);
@@ -344,7 +351,7 @@ class TursoService {
       }
 
       // Insert AI assistant response
-      await tursoClient.execute({
+      await client.execute({
         sql: `
           INSERT INTO ai_messages (id, conversation_id, student_id, role, content, model_used, created_at)
           VALUES (?, ?, ?, 'assistant', ?, ?, CURRENT_TIMESTAMP);
@@ -355,7 +362,7 @@ class TursoService {
       // Update conversation message count and last_message_at
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
-      await tursoClient.execute({
+      await client.execute({
         sql: `
           UPDATE ai_conversations
           SET message_count = message_count + 2,
@@ -393,7 +400,8 @@ class TursoService {
    */
   async renameConversationForStudent(conversationId, newTitle, studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
-    if (!conversationId || !newTitle || !tursoClient) return false;
+    const client = getTursoClient();
+    if (!conversationId || !newTitle || !client) return false;
 
     const sanitized = newTitle.trim().substring(0, 100);
     if (!sanitized) return false;
@@ -401,7 +409,7 @@ class TursoService {
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
-      const rs = await tursoClient.execute({
+      const rs = await client.execute({
         sql: `
           UPDATE ai_conversations
           SET title = ?, updated_at = CURRENT_TIMESTAMP
@@ -424,13 +432,14 @@ class TursoService {
    */
   async softDeleteConversationForStudent(conversationId, studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
-    if (!conversationId || !tursoClient) return false;
+    const client = getTursoClient();
+    if (!conversationId || !client) return false;
 
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
       // 1. Collect Cloudinary public_id list before deletion
-      const attsRs = await tursoClient.execute({
+      const attsRs = await client.execute({
         sql: `
           SELECT a.cloudinary_public_id
           FROM ai_attachments a
@@ -443,7 +452,7 @@ class TursoService {
       const publicIds = (attsRs.rows || []).map(r => r.cloudinary_public_id).filter(Boolean);
 
       // 2. Mark conversation deleted in Turso
-      const delRs = await tursoClient.execute({
+      const delRs = await client.execute({
         sql: `
           UPDATE ai_conversations
           SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
@@ -467,7 +476,7 @@ class TursoService {
             console.log(`[Cloudinary Cleanup] Destroyed image: ${pubId}`);
           } catch (cErr) {
             console.warn(`[Cloudinary Cleanup] Direct deletion failed for ${pubId}, queuing retry:`, cErr.message);
-            await tursoClient.execute({
+            await client.execute({
               sql: `
                 INSERT INTO ai_cleanup_queue (id, cloudinary_public_id, student_id, status, error_message)
                 VALUES (?, ?, ?, 'PENDING', ?);
@@ -490,13 +499,14 @@ class TursoService {
    */
   async wipeAllConversationsForStudent(studentIdOrIds) {
     const validIds = this._assertStudentIds(studentIdOrIds);
-    if (!tursoClient) return false;
+    const client = getTursoClient();
+    if (!client) return false;
 
     try {
       const lowerIds = validIds.map((id) => id.toLowerCase());
       const placeholders = lowerIds.map(() => '?').join(', ');
       // 1. Collect all Cloudinary public_ids for this student
-      const attsRs = await tursoClient.execute({
+      const attsRs = await client.execute({
         sql: `SELECT cloudinary_public_id FROM ai_attachments WHERE LOWER(student_id) IN (${placeholders});`,
         args: lowerIds
       });
@@ -504,7 +514,7 @@ class TursoService {
       const publicIds = (attsRs.rows || []).map(r => r.cloudinary_public_id).filter(Boolean);
 
       // 2. Soft delete all active conversations
-      await tursoClient.execute({
+      await client.execute({
         sql: `
           UPDATE ai_conversations
           SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
@@ -521,7 +531,7 @@ class TursoService {
           try {
             await cloudinary.uploader.destroy(pubId, { type: 'authenticated' });
           } catch (cErr) {
-            await tursoClient.execute({
+            await client.execute({
               sql: `
                 INSERT INTO ai_cleanup_queue (id, cloudinary_public_id, student_id, status, error_message)
                 VALUES (?, ?, ?, 'PENDING', ?);
@@ -545,7 +555,8 @@ class TursoService {
    * and anchors counting to explicit sinceTimestamp or current IST midnight (00:00:00 IST).
    */
   async getDailyUserMessageCount(studentIdOrIds, sinceTimestamp = null) {
-    if (!tursoClient) return 0;
+    const client = getTursoClient();
+    if (!client) return 0;
     const ids = Array.isArray(studentIdOrIds)
       ? studentIdOrIds.filter(Boolean).map(s => String(s).trim().toLowerCase())
       : (studentIdOrIds ? [String(studentIdOrIds).trim().toLowerCase()] : []);
@@ -566,7 +577,7 @@ class TursoService {
       `;
       const args = [...uniqueLowerIds, normalizedSince, normalizedSince];
 
-      const rs = await tursoClient.execute({ sql, args });
+      const rs = await client.execute({ sql, args });
       return Number(rs.rows[0]?.cnt || 0);
     } catch (err) {
       console.warn('[Turso Service] Error getting daily usage count:', err.message);

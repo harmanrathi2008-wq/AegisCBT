@@ -6,19 +6,29 @@ function getConfiguredConnectSources() {
     process.env.PRIMARY_DOMAIN,
     process.env.FRONTEND_URL,
     process.env.API_DOMAIN,
+    process.env.VITE_API_URL,
     process.env.PROCTOR_SERVICE_URL,
     process.env.TURN_SERVER_URL,
     process.env.WEBRTC_TURN_URL,
+    process.env.LIVEKIT_URL,
+    process.env.VITE_LIVEKIT_URL,
     process.env.SUPABASE_URL,
     process.env.VITE_SUPABASE_URL,
     process.env.SECURITY_SUPABASE_URL,
     process.env.VITE_SUPABASE_SHIELD_URL,
-    ...(process.env.ALLOWED_ORIGINS ? String(process.env.ALLOWED_ORIGINS).split(',') : [])
+    ...(process.env.ALLOWED_ORIGINS ? String(process.env.ALLOWED_ORIGINS).split(',') : []),
+    ...(process.env.CORS_ALLOWED_ORIGINS ? String(process.env.CORS_ALLOWED_ORIGINS).split(',') : [])
   ].filter(Boolean);
   const sources = new Set();
   for (const raw of urls) {
     try {
-      const normalized = String(raw).trim().replace(/^turn:/i, 'https://').replace(/^turns:/i, 'https://').replace(/^stun:/i, 'https://');
+      const normalized = String(raw)
+        .trim()
+        .replace(/^turn:/i, 'https://')
+        .replace(/^turns:/i, 'https://')
+        .replace(/^stun:/i, 'https://')
+        .replace(/^wss:\/\//i, 'https://')
+        .replace(/^ws:\/\//i, 'http://');
       const withScheme = /^https?:\/\//i.test(normalized) ? normalized : `https://${normalized}`;
       const parsed = new URL(withScheme);
       if (parsed.hostname && !parsed.hostname.toUpperCase().includes('YOUR_DOMAIN_HERE')) {
@@ -44,7 +54,7 @@ const helmetMiddleware = helmet({
       defaultSrc: ["'self'"],
       scriptSrc: [
         "'self'",
-        "'unsafe-inline'",
+        (_req, res) => (res?.locals?.nonce ? `'nonce-${res.locals.nonce}'` : "'self'"),
         "https://challenges.cloudflare.com",
         "https://static.cloudflareinsights.com",
         "https://checkout.razorpay.com",
@@ -53,7 +63,7 @@ const helmetMiddleware = helmet({
       ],
       scriptSrcElem: [
         "'self'",
-        "'unsafe-inline'",
+        (_req, res) => (res?.locals?.nonce ? `'nonce-${res.locals.nonce}'` : "'self'"),
         "https://challenges.cloudflare.com",
         "https://static.cloudflareinsights.com",
         "https://checkout.razorpay.com",
@@ -74,8 +84,28 @@ const helmetMiddleware = helmet({
       ],
       connectSrc: [
         "'self'",
-        "https:",
-        "wss:",
+        ...getConfiguredConnectSources(),
+        "https://challenges.cloudflare.com",
+        "https://static.cloudflareinsights.com",
+        "https://*.supabase.co",
+        "wss://*.supabase.co",
+        "https://*.livekit.cloud",
+        "wss://*.livekit.cloud",
+        "https://api.cloudinary.com",
+        "https://res.cloudinary.com",
+        "https://cdn.jsdelivr.net",
+        "https://tfhub.dev",
+        "https://www.kaggle.com",
+        "https://storage.googleapis.com",
+        "https://api.razorpay.com",
+        "https://lumberjack.razorpay.com",
+        "https://api.cashfree.com",
+        "https://sdk.cashfree.com",
+        "https://api.stripe.com",
+        "https://checkout.stripe.com",
+        ...(process.env.CSP_EXTRA_CONNECT_SRC
+          ? String(process.env.CSP_EXTRA_CONNECT_SRC).split(',').map((s) => s.trim()).filter(Boolean)
+          : []),
         ...(process.env.NODE_ENV !== 'production' ? ["ws://localhost:*", "http://localhost:*", "ws://127.0.0.1:*", "http://127.0.0.1:*"] : [])
       ],
       fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],

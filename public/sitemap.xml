@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <!-- Configure canonical URLs in deployment if indexing under a custom domain -->
+  <!-- Express dynamically serves /sitemap.xml with absolute URLs resolved from PRIMARY_DOMAIN/FRONTEND_URL; this static fallback preserves the route manifest. -->
   <url>
     <loc>/</loc>
     <changefreq>daily</changefreq>

@@ -79,6 +79,46 @@ test('RLS static audit: Migration 47 locks down active_visitor_sessions from ano
   assert.match(mig47, /SELECT\s+1\s+FROM\s+public\.admins\s+WHERE\s+admins\.id\s*=\s*auth\.uid\(\)/i);
 });
 
+test('RLS static audit: Migration 49 hardens un-RLS tables, drops permissive USING(true) policies, fixes admins helper, and pins search_path', () => {
+  const mig49 = fs.readFileSync(path.join(MIGRATIONS_DIR, '49_comprehensive_rls_security_hardening.sql'), 'utf8');
+  assert.match(mig49, /ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+email_blind_hash\s+TEXT/i);
+  assert.match(mig49, /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_students_email_blind_hash/i);
+  assert.match(mig49, /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.hrta_is_admin\(\)/i);
+  assert.match(mig49, /SET\s+search_path\s*=\s*public,\s*pg_temp/i);
+  assert.match(mig49, /admins\.user_id/i);
+  assert.match(mig49, /prosecdef\s*=\s*true/i);
+
+  for (const tbl of [
+    'plans',
+    'exam_sections',
+    'question_options',
+    'feature_flags',
+    'proctoring_policies',
+    'proctoring_incidents',
+    'proctoring_reviews',
+    'proctoring_model_versions',
+    'batch_doubts',
+    'batch_certificates',
+    'shield_security_events',
+    'proctor_snapshots',
+    'live_telemetry_events',
+    'student_ai_quotas',
+    'batch_policies',
+    'student_policy_overrides'
+  ]) {
+    assert.ok(mig49.includes(`'${tbl}'`), `Expected Migration 49 to explicitly harden table "${tbl}"`);
+  }
+});
+
+test('RLS static audit: Migration 50 adds 100k concurrent scale composite indexes', () => {
+  const mig50 = fs.readFileSync(path.join(MIGRATIONS_DIR, '50_scale_100k_indexes.sql'), 'utf8');
+  assert.match(mig50, /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_sbe_student_status_batch/i);
+  assert.match(mig50, /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_exam_results_exam_status_started/i);
+  assert.match(mig50, /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_exam_results_status_started/i);
+  assert.match(mig50, /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_exam_results_exam_status_score/i);
+  assert.match(mig50, /CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_proctoring_events_student_exam_occ/i);
+});
+
 // Live Multi-Role RLS Integration Suite (runs automatically when Supabase credentials are configured)
 const hasLiveSupabase = Boolean(
   process.env.SUPABASE_URL &&

@@ -3,7 +3,13 @@
  * Hierarchy: Global Policy -> Batch Tier Policy -> Student Override -> Effective Policy
  */
 
-import { setBoundedMapEntry } from './distributedStore.js';
+import {
+  setBoundedMapEntry,
+  distributedGetJson,
+  distributedSetJson,
+  distributedDel,
+  isRedisConfigured
+} from './distributedStore.js';
 
 const DEFAULT_GLOBAL_POLICY = {
   ai_chat_enabled: true,
@@ -30,24 +36,33 @@ const STRICTNESS_PRIORITY = {
 
 const GLOBAL_POLICY_TTL_MS = 60 * 1000;
 const STUDENT_POLICY_TTL_MS = 30 * 1000;
-const MAX_STUDENT_POLICY_CACHE = 10_000;
+const MAX_STUDENT_POLICY_CACHE = 150_000;
 
 let cachedGlobalPolicy = null;
 let cachedGlobalPolicyExpiresAt = 0;
+let inFlightGlobalPolicy = null;
 const studentPolicyCache = new Map();
+const inFlightStudentPolicies = new Map();
 
 export function invalidateAccessPolicyCache(studentId = null) {
   if (studentId) {
-    studentPolicyCache.delete(String(studentId));
+    const cleanId = String(studentId);
+    studentPolicyCache.delete(cleanId);
+    if (isRedisConfigured()) {
+      distributedDel(`policy:student:v1:${cleanId}`).catch(() => {});
+    }
   } else {
     cachedGlobalPolicy = null;
     cachedGlobalPolicyExpiresAt = 0;
     studentPolicyCache.clear();
+    if (isRedisConfigured()) {
+      distributedDel('policy:global:v1').catch(() => {});
+    }
   }
 }
 
 /**
- * Fetch global system policy with short-TTL cache and fallback
+ * Fetch global system policy with L1+Redis TTL cache, in-flight coalescing, and safe fallback
  */
 export async function getGlobalPolicy(supabaseAdmin) {
   if (!supabaseAdmin) return DEFAULT_GLOBAL_POLICY;
@@ -57,33 +72,57 @@ export async function getGlobalPolicy(supabaseAdmin) {
     return cachedGlobalPolicy;
   }
 
-  try {
-    const { data, error } = await supabaseAdmin
-      .from('system_policies')
-      .select('ai_chat_enabled, ai_daily_limit, ai_hourly_limit, ai_minute_limit, exams_enabled, assignments_enabled, study_materials_enabled, proctoring_strictness')
-      .eq('id', 'GLOBAL_DEFAULT')
-      .maybeSingle();
-
-    if (!error && data) {
-      const resolved = {
-        ai_chat_enabled: data.ai_chat_enabled ?? true,
-        ai_daily_limit: data.ai_daily_limit ?? 50,
-        ai_hourly_limit: data.ai_hourly_limit ?? 15,
-        ai_minute_limit: data.ai_minute_limit ?? 3,
-        exams_enabled: data.exams_enabled ?? true,
-        assignments_enabled: data.assignments_enabled ?? true,
-        study_materials_enabled: data.study_materials_enabled ?? true,
-        proctoring_strictness: data.proctoring_strictness ?? 'standard'
-      };
-      cachedGlobalPolicy = resolved;
-      cachedGlobalPolicyExpiresAt = now + GLOBAL_POLICY_TTL_MS;
-      return resolved;
-    }
-  } catch (err) {
-    console.warn('[AccessPolicy] Failed to load global policy from DB, using defaults:', err.message);
+  if (inFlightGlobalPolicy) {
+    return inFlightGlobalPolicy;
   }
 
-  return DEFAULT_GLOBAL_POLICY;
+  inFlightGlobalPolicy = (async () => {
+    if (isRedisConfigured()) {
+      try {
+        const remote = await distributedGetJson('policy:global:v1');
+        if (remote && typeof remote === 'object') {
+          cachedGlobalPolicy = remote;
+          cachedGlobalPolicyExpiresAt = Date.now() + GLOBAL_POLICY_TTL_MS;
+          return remote;
+        }
+      } catch (_) {}
+    }
+
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('system_policies')
+        .select('ai_chat_enabled, ai_daily_limit, ai_hourly_limit, ai_minute_limit, exams_enabled, assignments_enabled, study_materials_enabled, proctoring_strictness')
+        .eq('id', 'GLOBAL_DEFAULT')
+        .maybeSingle();
+
+      if (!error && data) {
+        const resolved = {
+          ai_chat_enabled: data.ai_chat_enabled ?? true,
+          ai_daily_limit: data.ai_daily_limit ?? 50,
+          ai_hourly_limit: data.ai_hourly_limit ?? 15,
+          ai_minute_limit: data.ai_minute_limit ?? 3,
+          exams_enabled: data.exams_enabled ?? true,
+          assignments_enabled: data.assignments_enabled ?? true,
+          study_materials_enabled: data.study_materials_enabled ?? true,
+          proctoring_strictness: data.proctoring_strictness ?? 'standard'
+        };
+        cachedGlobalPolicy = resolved;
+        cachedGlobalPolicyExpiresAt = Date.now() + GLOBAL_POLICY_TTL_MS;
+        if (isRedisConfigured()) {
+          distributedSetJson('policy:global:v1', resolved, Math.ceil(GLOBAL_POLICY_TTL_MS / 1000)).catch(() => {});
+        }
+        return resolved;
+      }
+    } catch (err) {
+      console.warn('[AccessPolicy] Failed to load global policy from DB, using defaults:', err.message);
+    }
+
+    return DEFAULT_GLOBAL_POLICY;
+  })().finally(() => {
+    inFlightGlobalPolicy = null;
+  });
+
+  return inFlightGlobalPolicy;
 }
 
 /**
@@ -188,117 +227,151 @@ export async function getEffectivePolicyForStudent(studentId, supabaseAdmin, { b
     if (cached && now < cached.expiresAt) {
       return cached.value;
     }
+    if (inFlightStudentPolicies.has(cacheKey)) {
+      return inFlightStudentPolicies.get(cacheKey);
+    }
   }
 
-  const globalPolicy = await getGlobalPolicy(supabaseAdmin);
+  const loadPromise = (async () => {
+    if (!bypassCache && supabaseAdmin && isRedisConfigured()) {
+      try {
+        const remote = await distributedGetJson(`policy:student:v1:${cacheKey}`);
+        if (remote && typeof remote === 'object' && remote.studentId) {
+          setBoundedMapEntry(
+            studentPolicyCache,
+            cacheKey,
+            { value: remote, expiresAt: Date.now() + STUDENT_POLICY_TTL_MS },
+            MAX_STUDENT_POLICY_CACHE
+          );
+          return remote;
+        }
+      } catch (_) {}
+    }
 
-  let batchPolicy = null;
-  let studentOverride = null;
+    const globalPolicy = await getGlobalPolicy(supabaseAdmin);
 
-  if (supabaseAdmin) {
-    try {
-      // Run student override + active batch enrollments in parallel instead of sequentially
-      const [overrideRes, enrollmentRes] = await Promise.all([
-        supabaseAdmin
-          .from('student_policy_overrides')
-          .select('ai_chat_enabled, ai_daily_limit, ai_hourly_limit, ai_minute_limit, exams_enabled, assignments_enabled, study_materials_enabled, proctoring_strictness, advanced_access')
-          .eq('student_id', studentId)
-          .maybeSingle(),
-        supabaseAdmin
-          .from('student_batch_enrollments')
-          .select(`
-            batch_id,
-            expires_at,
-            batches (
-              id,
-              title,
-              batch_type,
-              batch_policies (*)
-            )
-          `)
-          .eq('student_id', studentId)
-          .eq('status', 'active')
-      ]);
+    let batchPolicy = null;
+    let studentOverride = null;
 
-      studentOverride = overrideRes.data || null;
-      const enrollments = enrollmentRes.data;
+    if (supabaseAdmin) {
+      try {
+        // Run student override + active batch enrollments in parallel instead of sequentially
+        const [overrideRes, enrollmentRes] = await Promise.all([
+          supabaseAdmin
+            .from('student_policy_overrides')
+            .select('ai_chat_enabled, ai_daily_limit, ai_hourly_limit, ai_minute_limit, exams_enabled, assignments_enabled, study_materials_enabled, proctoring_strictness, advanced_access')
+            .eq('student_id', studentId)
+            .maybeSingle(),
+          supabaseAdmin
+            .from('student_batch_enrollments')
+            .select(`
+              batch_id,
+              expires_at,
+              batches (
+                id,
+                title,
+                batch_type,
+                batch_policies (*)
+              )
+            `)
+            .eq('student_id', studentId)
+            .eq('status', 'active')
+        ]);
 
-      if (enrollments && enrollments.length > 0) {
-        const nowTs = Date.now();
-        const batchList = enrollments
-          .filter(e => e.batches && (!e.expires_at || new Date(e.expires_at).getTime() > nowTs))
-          .map(e => {
-            const rawPolicy = Array.isArray(e.batches.batch_policies)
-              ? e.batches.batch_policies[0]
-              : e.batches.batch_policies;
-            return {
-              id: e.batches.id,
-              title: e.batches.title,
-              batch_type: e.batches.batch_type || 'NORMAL',
-              policy: rawPolicy || {}
-            };
-          });
+        studentOverride = overrideRes.data || null;
+        const enrollments = enrollmentRes.data;
 
-        batchPolicy = resolveMultiBatchPolicy(batchList);
+        if (enrollments && enrollments.length > 0) {
+          const nowTs = Date.now();
+          const batchList = enrollments
+            .filter(e => e.batches && (!e.expires_at || new Date(e.expires_at).getTime() > nowTs))
+            .map(e => {
+              const rawPolicy = Array.isArray(e.batches.batch_policies)
+                ? e.batches.batch_policies[0]
+                : e.batches.batch_policies;
+              return {
+                id: e.batches.id,
+                title: e.batches.title,
+                batch_type: e.batches.batch_type || 'NORMAL',
+                policy: rawPolicy || {}
+              };
+            });
+
+          batchPolicy = resolveMultiBatchPolicy(batchList);
+        }
+      } catch (err) {
+        console.warn(`[AccessPolicy] Error resolving policy for student ${studentId}:`, err.message);
       }
-    } catch (err) {
-      console.warn(`[AccessPolicy] Error resolving policy for student ${studentId}:`, err.message);
     }
+
+    // 3. Deterministic Hierarchy Cascade
+    const resolveField = (fieldName, defaultValue) => {
+      if (studentOverride && studentOverride[fieldName] !== null && studentOverride[fieldName] !== undefined) {
+        return { value: studentOverride[fieldName], source: 'STUDENT_OVERRIDE' };
+      }
+      if (batchPolicy && batchPolicy[fieldName] !== null && batchPolicy[fieldName] !== undefined) {
+        return { value: batchPolicy[fieldName], source: `BATCH_POLICY (${batchPolicy.primaryBatchType})` };
+      }
+      return { value: globalPolicy[fieldName] ?? defaultValue, source: 'GLOBAL_POLICY' };
+    };
+
+    const aiChat = resolveField('ai_chat_enabled', true);
+    const aiDaily = resolveField('ai_daily_limit', 50);
+    const aiHourly = resolveField('ai_hourly_limit', 15);
+    const aiMinute = resolveField('ai_minute_limit', 3);
+    const exams = resolveField('exams_enabled', true);
+    const assignments = resolveField('assignments_enabled', true);
+    const materials = resolveField('study_materials_enabled', true);
+    const strictness = resolveField('proctoring_strictness', 'standard');
+    const advanced = resolveField('advanced_access', false);
+
+    const effective = {
+      studentId,
+      aiChatEnabled: aiChat.value,
+      aiDailyLimit: aiDaily.value,
+      aiHourlyLimit: aiHourly.value,
+      aiMinuteLimit: aiMinute.value,
+      examsEnabled: exams.value,
+      assignmentsEnabled: assignments.value,
+      studyMaterialsEnabled: materials.value,
+      advancedAccess: advanced.value,
+      proctoringStrictness: strictness.value,
+      source: {
+        aiChat: aiChat.source,
+        aiDailyLimit: aiDaily.source,
+        aiHourlyLimit: aiHourly.source,
+        aiMinuteLimit: aiMinute.source,
+        exams: exams.source,
+        assignments: assignments.source,
+        studyMaterials: materials.source,
+        advancedAccess: advanced.source,
+        proctoringStrictness: strictness.source
+      }
+    };
+
+    if (supabaseAdmin) {
+      setBoundedMapEntry(
+        studentPolicyCache,
+        cacheKey,
+        { value: effective, expiresAt: Date.now() + STUDENT_POLICY_TTL_MS },
+        MAX_STUDENT_POLICY_CACHE
+      );
+      if (isRedisConfigured()) {
+        distributedSetJson(
+          `policy:student:v1:${cacheKey}`,
+          effective,
+          Math.ceil(STUDENT_POLICY_TTL_MS / 1000)
+        ).catch(() => {});
+      }
+    }
+
+    return effective;
+  })().finally(() => {
+    inFlightStudentPolicies.delete(cacheKey);
+  });
+
+  if (!bypassCache && supabaseAdmin) {
+    inFlightStudentPolicies.set(cacheKey, loadPromise);
   }
-
-  // 3. Deterministic Hierarchy Cascade
-  const resolveField = (fieldName, defaultValue) => {
-    if (studentOverride && studentOverride[fieldName] !== null && studentOverride[fieldName] !== undefined) {
-      return { value: studentOverride[fieldName], source: 'STUDENT_OVERRIDE' };
-    }
-    if (batchPolicy && batchPolicy[fieldName] !== null && batchPolicy[fieldName] !== undefined) {
-      return { value: batchPolicy[fieldName], source: `BATCH_POLICY (${batchPolicy.primaryBatchType})` };
-    }
-    return { value: globalPolicy[fieldName] ?? defaultValue, source: 'GLOBAL_POLICY' };
-  };
-
-  const aiChat = resolveField('ai_chat_enabled', true);
-  const aiDaily = resolveField('ai_daily_limit', 50);
-  const aiHourly = resolveField('ai_hourly_limit', 15);
-  const aiMinute = resolveField('ai_minute_limit', 3);
-  const exams = resolveField('exams_enabled', true);
-  const assignments = resolveField('assignments_enabled', true);
-  const materials = resolveField('study_materials_enabled', true);
-  const strictness = resolveField('proctoring_strictness', 'standard');
-  const advanced = resolveField('advanced_access', false);
-
-  const effective = {
-    studentId,
-    aiChatEnabled: aiChat.value,
-    aiDailyLimit: aiDaily.value,
-    aiHourlyLimit: aiHourly.value,
-    aiMinuteLimit: aiMinute.value,
-    examsEnabled: exams.value,
-    assignmentsEnabled: assignments.value,
-    studyMaterialsEnabled: materials.value,
-    advancedAccess: advanced.value,
-    proctoringStrictness: strictness.value,
-    source: {
-      aiChat: aiChat.source,
-      aiDailyLimit: aiDaily.source,
-      aiHourlyLimit: aiHourly.source,
-      aiMinuteLimit: aiMinute.source,
-      exams: exams.source,
-      assignments: assignments.source,
-      studyMaterials: materials.source,
-      advancedAccess: advanced.source,
-      proctoringStrictness: strictness.source
-    }
-  };
-
-  if (supabaseAdmin) {
-    setBoundedMapEntry(
-      studentPolicyCache,
-      cacheKey,
-      { value: effective, expiresAt: Date.now() + STUDENT_POLICY_TTL_MS },
-      MAX_STUDENT_POLICY_CACHE
-    );
-  }
-
-  return effective;
+  return loadPromise;
 }

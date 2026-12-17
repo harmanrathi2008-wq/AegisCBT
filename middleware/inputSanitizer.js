@@ -8,7 +8,7 @@ import { sanitizeObjectKeys, DEFAULT_MAX_OBJECT_DEPTH } from '../services/securi
 
 export const MAX_PAYLOAD_DEPTH = DEFAULT_MAX_OBJECT_DEPTH;
 
-const SAFE_BINARY_DATA_URI_RE = /^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|audio\/(?:mpeg|mp3|wav|ogg|webm));base64,/i;
+const SAFE_BINARY_DATA_URI_RE = /^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|audio\/(?:mpeg|mp3|wav|ogg|webm));base64,[A-Za-z0-9+/=\r\n\t ]+$/i;
 const BINARY_PAYLOAD_KEYS = new Set([
   'imageData',
   'faceSnapshot',

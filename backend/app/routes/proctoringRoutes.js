@@ -222,18 +222,36 @@ async function verifyStudentExamAccess(db, studentId, examId, preResolvedIds = n
     .from('student_batch_enrollments')
     .select('batch_id, status, expires_at')
     .in('student_id', candidateIds);
-  if (enrollmentError || !enrollments?.length) return false;
 
-  const batchIds = enrollments
-    .filter((e) => e.batch_id && isEnrollmentCurrentlyActive(e))
-    .map(({ batch_id }) => batch_id);
-  if (batchIds.length === 0) return false;
+  if (!enrollmentError && enrollments?.length) {
+    const batchIds = enrollments
+      .filter((e) => e.batch_id && isEnrollmentCurrentlyActive(e))
+      .map(({ batch_id }) => batch_id);
+    if (batchIds.length > 0) {
+      const [{ data: batchAccess }, { data: batchAssignments }] = await Promise.all([
+        db.from('exam_batch_access').select('id').eq('exam_id', examId).in('batch_id', batchIds).limit(1),
+        db.from('exam_assignments').select('id').eq('exam_id', examId).in('batch_id', batchIds).is('student_id', null).limit(1)
+      ]);
+      if (batchAccess?.length || batchAssignments?.length) return true;
+    }
+  }
 
-  const [{ data: batchAccess }, { data: batchAssignments }] = await Promise.all([
-    db.from('exam_batch_access').select('id').eq('exam_id', examId).in('batch_id', batchIds).limit(1),
-    db.from('exam_assignments').select('id').eq('exam_id', examId).in('batch_id', batchIds).is('student_id', null).limit(1)
+  // Open / unrestricted published mock exam fallback (never allows draft/unpublished/private or restricted exams)
+  const [examMetaRes, batchRes, assignRes, personalRes] = await Promise.all([
+    db.from('exams').select('id, status').eq('id', examId).maybeSingle(),
+    db.from('exam_batch_access').select('id').eq('exam_id', examId).limit(1),
+    db.from('exam_assignments').select('id').eq('exam_id', examId).limit(1),
+    db.from('personal_assignments').select('id').eq('exam_id', examId).limit(1)
   ]);
-  return Boolean(batchAccess?.length || batchAssignments?.length);
+
+  const examStatus = String(examMetaRes?.data?.status || '').toLowerCase();
+  const isUnpublished = !examMetaRes?.data || ['draft', 'unpublished', 'archived', 'private', 'disabled'].includes(examStatus);
+  if (isUnpublished) return false;
+
+  const hasRestrictions = Boolean(
+    batchRes?.data?.length || assignRes?.data?.length || personalRes?.data?.length
+  );
+  return !hasRestrictions;
 }
 
 const defaultPolicy = {
@@ -281,19 +299,50 @@ router.get('/policy/:examId', async (req, res) => {
       }
     }
 
-    // 1. Query dedicated exam-specific policy table when present (use real schema columns only)
-    const [policyRes, examRes] = await Promise.all([
-      db
-        .from('proctoring_policies')
-        .select('*')
-        .eq('exam_id', examId)
-        .maybeSingle(),
-      db
-        .from('exams')
-        .select('id, enable_proctoring, enable_ai_proctoring, strict_mode, proctoring_settings')
-        .eq('id', examId)
-        .maybeSingle()
-    ]);
+    // 1. Query dedicated exam-specific policy table with short bounded L1 cache + in-flight coalescing
+    if (!router._policyReadCache) {
+      router._policyReadCache = new Map();
+      router._policyInFlight = new Map();
+    }
+    const nowMs = Date.now();
+    const cachedPolicyEntry = router._policyReadCache.get(examId);
+    let policyRes;
+    let examRes;
+    if (cachedPolicyEntry && nowMs < cachedPolicyEntry.expiresAt) {
+      ({ policyRes, examRes } = cachedPolicyEntry);
+    } else if (router._policyInFlight.has(examId)) {
+      ({ policyRes, examRes } = await router._policyInFlight.get(examId));
+    } else {
+      const pendingPolicyLoad = Promise.all([
+        db
+          .from('proctoring_policies')
+          .select('*')
+          .eq('exam_id', examId)
+          .maybeSingle(),
+        db
+          .from('exams')
+          .select('id, enable_proctoring, enable_ai_proctoring, strict_mode, proctoring_settings')
+          .eq('id', examId)
+          .maybeSingle()
+      ]).then(([pRes, eRes]) => {
+        if (!eRes.error && (eRes.data || pRes.data)) {
+          if (router._policyReadCache.size >= 2000) {
+            const oldestKey = router._policyReadCache.keys().next().value;
+            if (oldestKey !== undefined) router._policyReadCache.delete(oldestKey);
+          }
+          router._policyReadCache.set(examId, {
+            policyRes: pRes,
+            examRes: eRes,
+            expiresAt: Date.now() + 30_000
+          });
+        }
+        return { policyRes: pRes, examRes: eRes };
+      }).finally(() => {
+        router._policyInFlight.delete(examId);
+      });
+      router._policyInFlight.set(examId, pendingPolicyLoad);
+      ({ policyRes, examRes } = await pendingPolicyLoad);
+    }
 
     if (examRes.error && !policyRes.data) {
       return res.status(500).json({ success: false, error: 'Failed to query exam proctoring configuration.' });

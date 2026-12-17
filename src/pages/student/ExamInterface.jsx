@@ -3,7 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import QRCode from "qrcode";
 import { supabase } from "../../lib/supabase";
 import { getAuthToken, generateDynamicCsrf } from "../../lib/authToken";
-import { apiClient } from "../../lib/api";
+import { apiClient, API_BASE_URL } from "../../lib/api";
 import { toast } from "sonner";
 import { confirmDialog } from "../../components/ui/ConfirmDialog";
 import {
@@ -39,11 +39,16 @@ import {
   AlertCircle
 } from "lucide-react";
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? window.location.origin : ''));
-
 const parseOption = (opt) => {
   if (opt === null || opt === undefined) return { text: '', image_url: '', image_public_id: '' };
   if (typeof opt !== 'string') {
+    if (typeof opt === 'object' && !Array.isArray(opt)) {
+      return {
+        text: opt.text !== undefined && opt.text !== null ? String(opt.text) : '',
+        image_url: opt.image_url || '',
+        image_public_id: opt.image_public_id || ''
+      };
+    }
     return { text: String(opt), image_url: '', image_public_id: '' };
   }
   const trimmed = opt.trim();
@@ -516,9 +521,12 @@ export default function ExamInterface() {
       const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
       const res = await fetch(`${API_BASE_URL}/api/audit-log/batch`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          'Authorization': `Bearer ${token}`,
+          'X-HRTA-CSRF': '1',
+          'X-CSRF-Token': generateDynamicCsrf(token)
         },
         body: JSON.stringify({ events: batch })
       });
@@ -541,9 +549,12 @@ export default function ExamInterface() {
         const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
         const response = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/lock`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
+            'Authorization': `Bearer ${token}`,
+            'X-HRTA-CSRF': '1',
+            'X-CSRF-Token': generateDynamicCsrf(token)
           },
           body: JSON.stringify({
             draftId: draftId || null,
@@ -2433,12 +2444,19 @@ export default function ExamInterface() {
     return () => { cancelled = true; };
   }, [isOnline, draftId, examId]);
 
-  // Poll live invigilator exam-hall broadcasts (sanitized plain text)
+  // Poll live invigilator exam-hall broadcasts (sanitized plain text, jittered for 100k concurrency)
   useEffect(() => {
     if (!examId || !draftId || !isOnline) return;
     let active = true;
-    const pollBroadcasts = async () => {
-      if (isSubmittedRef.current) return;
+    let timeoutId = null;
+
+    const scheduleNext = (delayMs) => {
+      if (!active || isSubmittedRef.current) return;
+      timeoutId = setTimeout(tick, delayMs);
+    };
+
+    const tick = async () => {
+      if (!active || isSubmittedRef.current) return;
       try {
         const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
         const res = await fetch(`${API_BASE_URL}/api/student/exams/${encodeURIComponent(examId)}/broadcasts`, {
@@ -2449,21 +2467,29 @@ export default function ExamInterface() {
           setActiveBroadcasts(data.broadcasts);
         }
       } catch (_) {}
+      scheduleNext(23000 + Math.floor(Math.random() * 6000));
     };
-    pollBroadcasts();
-    const interval = setInterval(pollBroadcasts, 25000);
+
+    scheduleNext(500 + Math.floor(Math.random() * 4000));
     return () => {
       active = false;
-      clearInterval(interval);
+      if (timeoutId) clearTimeout(timeoutId);
     };
   }, [examId, draftId, isOnline]);
 
-  // Periodic 15-second background sync for timeSpent/timeLeft progress (bounded & calm)
+  // Periodic jittered ~15-second background sync for timeSpent/timeLeft progress (prevents thundering herds)
   useEffect(() => {
     if (!draftId || !isOnline) return;
+    let active = true;
+    let syncTimeoutId = null;
 
-    const periodicSyncInterval = setInterval(async () => {
-      if (isSubmittedRef.current) return;
+    const scheduleSync = (delayMs) => {
+      if (!active || isSubmittedRef.current) return;
+      syncTimeoutId = setTimeout(runSync, delayMs);
+    };
+
+    const runSync = async () => {
+      if (!active || isSubmittedRef.current) return;
       try {
         const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
         const mergedAnswers = { ...(committedResponsesRef.current || {}), ...(responsesRef.current || {}) };
@@ -2487,9 +2513,14 @@ export default function ExamInterface() {
           })
         });
       } catch (_) {}
-    }, 15000);
+      scheduleSync(13000 + Math.floor(Math.random() * 5000));
+    };
 
-    return () => clearInterval(periodicSyncInterval);
+    scheduleSync(13000 + Math.floor(Math.random() * 5000));
+    return () => {
+      active = false;
+      if (syncTimeoutId) clearTimeout(syncTimeoutId);
+    };
   }, [draftId, isOnline, examId]);
 
   // Active Question Time Tracker

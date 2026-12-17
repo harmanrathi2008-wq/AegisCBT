@@ -407,7 +407,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
       normalizedEventLower === 'payment_failed_webhook';
 
     if (isRevokeEvent) {
-      const isFailOnly = eventType === 'payment.failed' || eventType === 'PAYMENT_FAILED_WEBHOOK';
+      const isFailOnly = normalizedEventLower === 'payment.failed' || normalizedEventLower === 'payment_failed_webhook';
       if (isFailOnly && order.status === 'verified') {
         await persistWebhookDelivery({
           startedAtMs,
@@ -464,9 +464,9 @@ export function createPaymentWebhookAdminRoutes(deps) {
         return res.status(200).json({ received: true, action: 'failed_voucher_released', status: 'failed' });
       }
 
-      const statusTarget = eventType.includes('dispute') || eventType.includes('chargeback')
+      const statusTarget = normalizedEventLower.includes('dispute') || normalizedEventLower.includes('chargeback')
         ? 'disputed'
-        : (eventType.includes('fail') ? 'failed' : 'refunded');
+        : (normalizedEventLower.includes('fail') ? 'failed' : 'refunded');
       await revokeEnrollmentForOrder({
         order,
         newOrderStatus: statusTarget,

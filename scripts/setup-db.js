@@ -51,10 +51,25 @@ function main() {
   const opts = parseArgs(process.argv);
   const files = buildSqlPlan();
 
-  console.log(`[setup:db] Discovered ${files.length} SQL migration file(s):`);
+  console.log(`[setup:db] Discovered ${files.length} SQL migration file(s) (deterministic order):`);
+  const seenPrefixes = new Map();
   files.forEach((f, idx) => {
+    const base = path.basename(f);
+    const match = base.match(/^(\d+)_/);
+    if (match) {
+      const prefix = match[1];
+      const list = seenPrefixes.get(prefix) || [];
+      list.push(base);
+      seenPrefixes.set(prefix, list);
+    }
     console.log(`  ${String(idx + 1).padStart(2, '0')}. ${path.relative(ROOT_DIR, f)}`);
   });
+  const sharedPrefixes = Array.from(seenPrefixes.entries()).filter(([, list]) => list.length > 1);
+  if (sharedPrefixes.length > 0) {
+    console.log(
+      `[setup:db] Note: Historical shared numeric prefixes (${sharedPrefixes.map(([p]) => p).join(', ')}) are deterministically ordered via localeCompare; use "npm run setup:db" rather than raw "supabase db push".`
+    );
+  }
 
   if (opts.bundlePath) {
     const resolvedOut = path.resolve(ROOT_DIR, opts.bundlePath);

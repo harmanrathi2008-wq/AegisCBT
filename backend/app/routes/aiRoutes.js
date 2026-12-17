@@ -1679,6 +1679,39 @@ async function handleDoubtSolverRequest(req, res) {
       });
     }
 
+    if (base64Image !== undefined && base64Image !== null && base64Image !== '') {
+      if (typeof base64Image !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid image payload format.'
+        });
+      }
+      if (base64Image.length > 7_000_000) {
+        return res.status(413).json({
+          success: false,
+          error: 'Uploaded image exceeds maximum 5 MB limit.'
+        });
+      }
+      const ALLOWED_AI_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+      const normalizedMime = String(mimeType || '').trim().toLowerCase().split(';')[0];
+      if (normalizedMime && !ALLOWED_AI_IMAGE_MIMES.has(normalizedMime)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Unsupported image format. Allowed: PNG, JPEG, WEBP, GIF.'
+        });
+      }
+      const dataPrefixMatch = base64Image.trim().match(/^data:([^;,\s]+);base64,/i);
+      if (dataPrefixMatch) {
+        const inlineMime = String(dataPrefixMatch[1] || '').toLowerCase();
+        if (!ALLOWED_AI_IMAGE_MIMES.has(inlineMime)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Unsupported embedded image MIME type.'
+          });
+        }
+      }
+    }
+
     if (typeof promptText === 'string' && promptText.trim()) {
       const guardrail = sanitizeAndGuardrailCheck(promptText);
       if (!guardrail.safe) {

@@ -1,69 +1,62 @@
 ================================================================================
-AegisCBT (HRTA AEGIS Open-Source & Commercial Dual License Agreement)
+AegisCBT — Open-Source & Commercial Dual License Agreement
 SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-HRTA-Commercial
 ================================================================================
 
-Original Concept, Ecosystem & Copyright (c) 2026 Harman Rathi (HRTA AEGIS)
-Official Commercial Licensing Contact: support@hrtacbt.in
+Copyright (c) 2026 Harman Rathi (HRTA AEGIS)
+Commercial Licensing Contact: support@hrtacbt.in
+
+This software is dual-licensed. You may choose EITHER Option 1 (Open Source
+under GNU AGPL-3.0-or-later) OR Option 2 (Separate Commercial License).
 
 --------------------------------------------------------------------------------
-1. MANDATORY OPEN-SOURCE COPYLEFT OPTION (GNU AGPL v3.0 or later)
+OPTION 1: GNU AFFERO GENERAL PUBLIC LICENSE (AGPL-3.0-or-later)
 --------------------------------------------------------------------------------
-You may freely copy, modify, study, run, and distribute this software at zero
-cost ONLY under the strict reciprocal terms of the GNU Affero General Public
-License, Version 3.0 or any later version (AGPL-3.0-or-later), as published by
-the Free Software Foundation (https://www.gnu.org/licenses/agpl-3.0.txt),
-subject to ALL of the following mandatory conditions:
+You may use, copy, modify, host, and distribute this software under the terms
+of the GNU Affero General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version:
 
-  (a) COMPLETE SOURCE CODE DISCLOSURE (NO CLOSED-SOURCE DERIVATIVES):
-      If you modify, fork, extend, integrate, distribute, or operate this
-      software (including running an online examination system, website, API,
-      or institutional portal over a network for candidates or third parties),
-      you MUST publicly release the COMPLETE Corresponding Source Code of ALL
-      files in your modified system and integrated examination application
-      under AGPL-3.0-or-later.
+  https://www.gnu.org/licenses/agpl-3.0.txt
 
-  (b) NETWORK INTERACTION CLAUSE (AGPL-3.0 SECTION 13):
-      Offering access to a modified or customized version of this software
-      over a network (SaaS, web portal, institutional testing portal) triggers
-      full Corresponding Source Code availability to all network users.
-
-  (c) MANDATORY ATTRIBUTION PRESERVATION:
-      You must retain all copyright notices, this LICENSE file, and the NOTICE
-      file in full, prominently crediting:
-          Developed by Harman Rathi (HRTA AEGIS)
+Key obligations under AGPL-3.0-or-later (summarized; the official FSF text
+governs in full):
+  - Network Interaction (Section 13): If you modify the Program, your modified
+    version must prominently offer all users interacting with it remotely
+    through a computer network an opportunity to receive the Corresponding
+    Source of your version.
+  - Preservation of Notices (Section 7(b)): All copyright notices, this LICENSE
+    file, and reasonable legal notices and author attributions in the NOTICE
+    file ("Developed by Harman Rathi (HRTA AEGIS)") must remain intact.
+  - No Further Restrictions: No additional non-AGPL restrictions are imposed
+    when using or redistributing this software under Option 1.
 
 --------------------------------------------------------------------------------
-2. COMMERCIAL / CLOSED-SOURCE EXCEPTION (WRITTEN APPROVAL REQUIRED)
+OPTION 2: COMMERCIAL / PROPRIETARY LICENSE (LicenseRef-HRTA-Commercial)
 --------------------------------------------------------------------------------
-If you DO NOT wish to open-source your modifications, custom modules, or private
-examination system source code under AGPL-3.0:
+If your organization cannot comply with the copyleft or network-source
+requirements of AGPL-3.0-or-later (for example, keeping proprietary forks or
+closed institutional extensions private), you must obtain a separate written
+Commercial License from the copyright holder prior to deployment or distribution:
 
-  1. You MUST email support@hrtacbt.in BEFORE deploying, distributing, or
-     operating any closed-source or proprietary derivative.
-  2. In your email to support@hrtacbt.in, send/disclose your source code and
-     intended closed-source modifications/deployment details for review.
-  3. Only AFTER receiving explicit written approval and a signed Commercial
-     License grant from Harman Rathi (HRTA AEGIS) via support@hrtacbt.in may
-     you keep modified or integrated code closed-source.
-
-Without explicit prior written approval from support@hrtacbt.in, ALL usage,
-modification, hosting, or deployment remains strictly bound by AGPL-3.0 and
-its mandatory complete source-code disclosure rules. Any closed-source usage
-without written commercial authorization constitutes copyright infringement and
-automatically terminates your license rights.
+  Contact: support@hrtacbt.in
 
 --------------------------------------------------------------------------------
-3. NO WARRANTY & COMPLETE ZERO-LIABILITY DISCLAIMER ("USE AT YOUR OWN RISK")
+DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY (AGPL-3.0 SECTIONS 15 & 16)
 --------------------------------------------------------------------------------
-THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, NON-INFRINGEMENT, OR SECURITY.
+THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY APPLICABLE LAW.
+EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT HOLDERS AND/OR OTHER
+PARTIES PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY OF ANY KIND, EITHER
+EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE. THE ENTIRE RISK AS TO
+THE QUALITY AND PERFORMANCE OF THE PROGRAM IS WITH YOU. SHOULD THE PROGRAM
+PROVE DEFECTIVE, YOU ASSUME THE COST OF ALL NECESSARY SERVICING, REPAIR OR
+CORRECTION.
 
-UNDER NO CIRCUMSTANCE, CONDITION, OR LEGAL THEORY (INCLUDING CONTRACT, TORT, OR
-NEGLIGENCE) SHALL HARMAN RATHI (HRTA AEGIS) OR ANY CONTRIBUTOR HAVE ANY
-RESPONSIBILITY OR LIABILITY FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES, INCLUDING BUT NOT LIMITED TO EXAM
-DISRUPTIONS, SCORING OR PROCTORING DISPUTES, SERVER OUTAGES, SECURITY BREACHES,
-DATA LOSS, OR BUSINESS LOSSES ARISING FROM USE, MODIFICATION, OR HOSTING OF THIS
-SOFTWARE. YOU USE, MODIFY, AND DEPLOY THIS SOFTWARE 100% AT YOUR OWN RISK.
+IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING WILL ANY
+COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MODIFIES AND/OR CONVEYS THE PROGRAM AS
+PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY GENERAL, SPECIAL,
+INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE OR INABILITY TO USE
+THE PROGRAM (INCLUDING BUT NOT LIMITED TO EXAMINATION DISRUPTIONS, SCORING OR
+PROCTORING DISPUTES, LOSS OF DATA OR DATA BEING RENDERED INACCURATE, SECURITY
+INCIDENTS, OR LOSSES SUSTAINED BY YOU OR THIRD PARTIES).

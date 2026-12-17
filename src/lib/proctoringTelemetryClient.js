@@ -300,7 +300,17 @@ export function startTelemetryHeartbeat({
 
   stopTelemetryHeartbeat(key);
 
-  const fire = async () => {
+  const baseInterval = Math.max(10000, Number(intervalMs) || 25000);
+  const ctrl = { timerId: null, stopped: false };
+  heartbeatTimers.set(key, ctrl);
+
+  const scheduleNext = (delayMs) => {
+    if (ctrl.stopped) return;
+    ctrl.timerId = window.setTimeout(runHeartbeat, delayMs);
+  };
+
+  const runHeartbeat = async () => {
+    if (ctrl.stopped) return;
     try {
       const state = typeof getTrackState === 'function' ? getTrackState() : {};
       await sendProctoringHeartbeat({
@@ -312,21 +322,24 @@ export function startTelemetryHeartbeat({
     } catch (_) {
       // Transient network drops are tolerated; server only flags prolonged silence during active saves
     }
+    const jittered = Math.max(10000, baseInterval + Math.floor(Math.random() * 4000 - 2000));
+    scheduleNext(jittered);
   };
 
-  // Initial liveness ping after session bootstrap
-  fire();
-  const timerId = window.setInterval(fire, Math.max(10000, Number(intervalMs) || 25000));
-  heartbeatTimers.set(key, timerId);
+  // Jitter initial liveness ping so 100k simultaneous exam launches distribute smoothly
+  scheduleNext(800 + Math.floor(Math.random() * 3200));
 
   return () => stopTelemetryHeartbeat(key);
 }
 
 export function stopTelemetryHeartbeat(examId) {
   const key = String(examId || '').trim();
-  const timerId = heartbeatTimers.get(key);
-  if (timerId) {
-    window.clearInterval(timerId);
+  const entry = heartbeatTimers.get(key);
+  if (entry) {
+    entry.stopped = true;
+    if (entry.timerId) {
+      window.clearTimeout(entry.timerId);
+    }
     heartbeatTimers.delete(key);
   }
 }

@@ -50,7 +50,7 @@ export function extractCandidateIdentityKey(req) {
   }
 
   const sessionId = req.headers?.['x-session-id'] || req.headers?.['x-exam-session-token'];
-  if (sessionId && String(sessionId).trim()) {
+  if (sessionId && String(sessionId).trim().length >= 8) {
     return `sess:${hashIdentifier(sessionId)}`;
   }
 

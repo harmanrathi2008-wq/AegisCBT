@@ -1,9 +1,27 @@
 {
   "name": "aegiscbt",
+  "description": "Self-hostable institutional Computer-Based Testing (CBT), human-reviewed proctoring, and verifiable scorecard ecosystem.",
   "private": false,
   "license": "AGPL-3.0-or-later",
   "author": "Harman Rathi (HRTA AEGIS)",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/harmanrathi2008-wq/AEGIS-ECOSYSTEM.git"
+  },
+  "keywords": [
+    "cbt",
+    "examination",
+    "proctoring",
+    "assessment",
+    "edtech",
+    "supabase",
+    "react",
+    "express"
+  ],
   "type": "module",
   "scripts": {
     "dev": "node -e \"process.env.NODE_ENV='development'; process.env.PORT=process.env.PORT||'3000'; import('./server.js')\"",

@@ -24,7 +24,10 @@ COPY --from=builder --chown=node:node /app/middleware ./middleware
 COPY --from=builder --chown=node:node /app/services ./services
 COPY --from=builder --chown=node:node /app/src/lib ./src/lib
 COPY --from=builder --chown=node:node /app/scripts ./scripts
+COPY --from=builder --chown=node:node /app/supabase ./supabase
 COPY --from=builder --chown=node:node /app/public ./public
+
+RUN mkdir -p /app/data /app/scratch && chown -R node:node /app/data /app/scratch
 
 USER node
 

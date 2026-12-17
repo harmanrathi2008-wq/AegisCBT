@@ -6,7 +6,8 @@
 import { signLogEntry, computeAuditEntryHash } from './cryptoService.js';
 import { acquireDistributedLease, distributedDel, isRedisConfigured } from './distributedStore.js';
 
-const MAX_AUDIT_QUEUE_SIZE = 5000;
+const MAX_AUDIT_QUEUE_SIZE = 50_000;
+const MAX_AUDIT_BATCH_SIZE = 50;
 const AUDIT_CHAIN_LOCK_KEY = 'audit_log_chain_lock';
 
 class AuditLogQueue {
@@ -15,6 +16,7 @@ class AuditLogQueue {
     this.isProcessing = false;
     this.latestSignature = null;
     this.latestHash = null;
+    this.lastAssignedTimestampMs = 0;
     this.supabaseClient = null;
     this.totalLogsProcessed = 0;
     this.droppedCount = 0;
@@ -25,11 +27,11 @@ class AuditLogQueue {
   }
 
   async getLatestHeadFromDb() {
-    if (!this.supabaseClient) return { signature: '', entryHash: '' };
+    if (!this.supabaseClient) return { signature: '', entryHash: '', createdAt: '' };
     try {
       const { data: lastLog, error } = await this.supabaseClient
         .from('signed_audit_logs')
-        .select('signature, entry_hash')
+        .select('signature, entry_hash, created_at')
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -37,24 +39,26 @@ class AuditLogQueue {
       if (!error && lastLog) {
         return {
           signature: lastLog.signature || '',
-          entryHash: lastLog.entry_hash || ''
+          entryHash: lastLog.entry_hash || '',
+          createdAt: lastLog.created_at || ''
         };
       }
       // Compatibility fallback for DBs that have not yet run Migration 39
       const { data: legacyLog } = await this.supabaseClient
         .from('signed_audit_logs')
-        .select('signature')
+        .select('signature, created_at')
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       return {
         signature: legacyLog?.signature || '',
-        entryHash: ''
+        entryHash: '',
+        createdAt: legacyLog?.created_at || ''
       };
     } catch (err) {
       console.warn('[Audit Log Queue] Failed to query latest head from DB:', err.message);
     }
-    return { signature: '', entryHash: '' };
+    return { signature: '', entryHash: '', createdAt: '' };
   }
 
   async _acquireChainLock(maxWaitMs = 2500) {
@@ -108,7 +112,7 @@ class AuditLogQueue {
     if (this.isProcessing || this.queue.length === 0) return;
     this.isProcessing = true;
 
-    const { eventData, resolve, reject } = this.queue.shift();
+    const batch = this.queue.splice(0, MAX_AUDIT_BATCH_SIZE);
     let heldDistributedLock = false;
 
     try {
@@ -117,67 +121,80 @@ class AuditLogQueue {
       }
 
       const distributedMode = isRedisConfigured();
+      let headCreatedAtMs = 0;
       if (distributedMode) {
         heldDistributedLock = await this._acquireChainLock(2500);
         const head = await this.getLatestHeadFromDb();
         this.latestSignature = head.signature;
         this.latestHash = head.entryHash;
+        headCreatedAtMs = head.createdAt ? Date.parse(head.createdAt) || 0 : 0;
       } else if (this.latestSignature === null) {
         const head = await this.getLatestHeadFromDb();
         this.latestSignature = head.signature;
         this.latestHash = head.entryHash;
+        headCreatedAtMs = head.createdAt ? Date.parse(head.createdAt) || 0 : 0;
       }
 
-      const previousSignature = this.latestSignature || '';
-      const prevHash = this.latestHash || '';
-      const logContent = {
-        event_type: eventData.eventType || 'UNKNOWN',
-        description: eventData.description || '',
-        user_id: eventData.userId || null,
-        ip_address: eventData.ip || 'Unknown',
-        user_agent: eventData.userAgent || 'Unknown'
-      };
+      let runningSig = this.latestSignature || '';
+      let runningHash = this.latestHash || '';
+      const baseTimeMs = Math.max(Date.now(), this.lastAssignedTimestampMs + 1, headCreatedAtMs + 1);
+      this.lastAssignedTimestampMs = baseTimeMs + batch.length - 1;
+      const payloadsWithHash = [];
+      const legacyPayloads = [];
 
-      const signature = signLogEntry(logContent, previousSignature);
-      const entryHash = computeAuditEntryHash(logContent, prevHash);
-      const createdAt = new Date().toISOString();
+      for (let i = 0; i < batch.length; i++) {
+        const { eventData } = batch[i];
+        const logContent = {
+          event_type: eventData.eventType || 'UNKNOWN',
+          description: eventData.description || '',
+          user_id: eventData.userId || null,
+          ip_address: eventData.ip || 'Unknown',
+          user_agent: eventData.userAgent || 'Unknown'
+        };
 
-      const payloadWithHash = {
-        event_type: logContent.event_type,
-        description: logContent.description,
-        user_id: logContent.user_id,
-        ip_address: logContent.ip_address,
-        user_agent: logContent.user_agent,
-        previous_signature: previousSignature,
-        signature,
-        prev_hash: prevHash,
-        entry_hash: entryHash,
-        created_at: createdAt
-      };
+        const signature = signLogEntry(logContent, runningSig);
+        const entryHash = computeAuditEntryHash(logContent, runningHash);
+        const createdAt = new Date(baseTimeMs + i).toISOString();
 
-      let { data, error } = await this.supabaseClient
-        .from('signed_audit_logs')
-        .insert(payloadWithHash)
-        .select()
-        .single();
-
-      // Graceful compatibility if Migration 39 columns have not been applied yet
-      if (error && /column .* does not exist/i.test(error.message || '')) {
-        const legacyPayload = {
+        payloadsWithHash.push({
           event_type: logContent.event_type,
           description: logContent.description,
           user_id: logContent.user_id,
           ip_address: logContent.ip_address,
           user_agent: logContent.user_agent,
-          previous_signature: previousSignature,
+          previous_signature: runningSig,
+          signature,
+          prev_hash: runningHash,
+          entry_hash: entryHash,
+          created_at: createdAt
+        });
+
+        legacyPayloads.push({
+          event_type: logContent.event_type,
+          description: logContent.description,
+          user_id: logContent.user_id,
+          ip_address: logContent.ip_address,
+          user_agent: logContent.user_agent,
+          previous_signature: runningSig,
           signature,
           created_at: createdAt
-        };
+        });
+
+        runningSig = signature;
+        runningHash = entryHash;
+      }
+
+      let { data, error } = await this.supabaseClient
+        .from('signed_audit_logs')
+        .insert(payloadsWithHash)
+        .select();
+
+      // Graceful compatibility if Migration 39 columns have not been applied yet
+      if (error && /column .* does not exist/i.test(error.message || '')) {
         const retry = await this.supabaseClient
           .from('signed_audit_logs')
-          .insert(legacyPayload)
-          .select()
-          .single();
+          .insert(legacyPayloads)
+          .select();
         data = retry.data;
         error = retry.error;
       }
@@ -185,20 +202,28 @@ class AuditLogQueue {
       if (error) {
         this.latestSignature = null;
         this.latestHash = null;
-        console.error('[Audit Log Queue] Insert error:', error.message);
-        reject(error);
+        console.error('[Audit Log Queue] Batch insert error:', error.message);
+        for (const item of batch) {
+          item.reject(error);
+        }
       } else {
-        this.latestSignature = signature;
-        this.latestHash = entryHash;
-        this.totalLogsProcessed++;
-        this._emitExternalWormCheckpoint(data || payloadWithHash).catch(() => {});
-        resolve(data);
+        this.latestSignature = runningSig;
+        this.latestHash = runningHash;
+        this.totalLogsProcessed += batch.length;
+        const insertedRows = Array.isArray(data) ? data : [];
+        for (let i = 0; i < batch.length; i++) {
+          const row = insertedRows[i] || payloadsWithHash[i];
+          this._emitExternalWormCheckpoint(row).catch(() => {});
+          batch[i].resolve(row);
+        }
       }
     } catch (err) {
       this.latestSignature = null;
       this.latestHash = null;
       console.error('[Audit Log Queue] Processing exception:', err.message);
-      reject(err);
+      for (const item of batch) {
+        item.reject(err);
+      }
     } finally {
       if (heldDistributedLock) {
         await distributedDel(`lease:${AUDIT_CHAIN_LOCK_KEY}`).catch(() => {});

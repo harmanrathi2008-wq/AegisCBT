@@ -14,6 +14,9 @@ const ALLOWED_QUESTION_TYPES = new Set([
   'mcq_single',
   'mcq_multiple',
   'numerical',
+  'numerical_integer',
+  'numerical_decimal',
+  'true_false',
   'subjective'
 ]);
 
@@ -226,13 +229,25 @@ export function parseAndValidateQuestionsCsv(csvText) {
     // Preserve LaTeX math expressions while stripping script/HTML tags
     const questionText = sanitizeImportCell(obj.question_text || obj.question || '', { maxLen: 2000, blockFormulaPrefix: false });
     const rawType = sanitizeImportCell(obj.question_type || obj.type || 'mcq_single', { maxLen: 32 }).toLowerCase();
-    const questionType = rawType === 'single' ? 'mcq_single' : rawType === 'multiple' ? 'mcq_multiple' : rawType;
+    const TYPE_ALIASES = {
+      single: 'mcq_single',
+      multiple: 'mcq_multiple',
+      integer: 'numerical_integer',
+      decimal: 'numerical_decimal',
+      boolean: 'true_false',
+      tf: 'true_false'
+    };
+    const questionType = TYPE_ALIASES[rawType] || rawType;
     const options = [obj.option_a, obj.option_b, obj.option_c, obj.option_d]
       .map((opt) => sanitizeImportCell(opt || '', { maxLen: 400, blockFormulaPrefix: false }))
       .filter(Boolean);
     const correctAnswer = sanitizeImportCell(obj.correct_answer || obj.answer || '', { maxLen: 400, blockFormulaPrefix: false });
-    const positiveMarks = Number(obj.positive_marks || 4);
-    const negativeMarks = Number(obj.negative_marks || 0);
+    const positiveMarks = (obj.positive_marks !== undefined && String(obj.positive_marks).trim() !== '')
+      ? Number(obj.positive_marks)
+      : 4;
+    const negativeMarks = (obj.negative_marks !== undefined && String(obj.negative_marks).trim() !== '')
+      ? Number(obj.negative_marks)
+      : 0;
     const topic = sanitizeImportCell(obj.topic || obj.subject || 'General', { maxLen: 80 });
 
     const rowErrors = [];

@@ -28,6 +28,13 @@ import { API_BASE_URL } from "../../lib/api";
 const parseOption = (opt) => {
   if (opt === null || opt === undefined) return { text: "", image_url: "", image_public_id: "" };
   if (typeof opt !== "string") {
+    if (typeof opt === "object" && !Array.isArray(opt)) {
+      return {
+        text: opt.text !== undefined && opt.text !== null ? String(opt.text) : "",
+        image_url: opt.image_url || "",
+        image_public_id: opt.image_public_id || ""
+      };
+    }
     return { text: String(opt), image_url: "", image_public_id: "" };
   }
   const trimmed = opt.trim();
@@ -279,6 +286,7 @@ export default function ExamReviewInterface() {
 
   const qType = current.question_type || current.type || "mcq_single";
   const isNumerical = qType === "numerical_integer" || qType === "numerical_decimal" || qType === "numerical";
+  const isSubjective = qType === "subjective" || qType === "descriptive" || qType === "short" || qType === "long_answer";
 
   // Check if option is selected by student
   const isOptionChosenByStudent = (opt) => {
@@ -556,10 +564,60 @@ export default function ExamReviewInterface() {
             {/* OPTIONS COMPARISON SECTION */}
             <div className="border-t border-white/[0.08] pt-5 space-y-3">
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                Options & Candidate Evaluation
+                {isSubjective ? "Subjective Response & Evaluation Rubric" : "Options & Candidate Evaluation"}
               </div>
 
-              {isNumerical ? (
+              {isSubjective ? (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl border bg-black border-white/[0.08]">
+                    <div className="text-[11px] font-semibold uppercase mb-2 text-slate-400">Your Typed Response</div>
+                    <div className="text-sm text-slate-100 whitespace-pre-wrap bg-[#090D16] p-3.5 rounded-xl border border-white/[0.08]">
+                      {typeof current.student_answer === "object" && current.student_answer?.text
+                        ? current.student_answer.text
+                        : (typeof current.student_answer === "string" && current.student_answer.trim()
+                            ? current.student_answer
+                            : <span className="text-slate-500 italic">No typed response submitted</span>)}
+                    </div>
+                  </div>
+
+                  {Array.isArray(current.student_answer?.images) && current.student_answer.images.length > 0 && (
+                    <div className="p-4 rounded-2xl border bg-black border-white/[0.08]">
+                      <div className="text-[11px] font-semibold uppercase mb-2 text-slate-400">
+                        Uploaded Handwritten Pages ({current.student_answer.images.length})
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {current.student_answer.images.map((img, i) => {
+                          const imgSrc = typeof img === "string" ? img : (img?.secure_url || img?.url || "");
+                          if (!imgSrc) return null;
+                          return (
+                            <div
+                              key={img?.id || i}
+                              onClick={() => { setZoomedImage(imgSrc); setZoomScale(1); }}
+                              className="bg-[#090D16] p-2 rounded-xl border border-white/[0.08] cursor-zoom-in flex flex-col items-center gap-1.5 hover:border-cyan-500/40 transition-colors"
+                            >
+                              <img
+                                src={imgSrc}
+                                alt={`Uploaded Page ${img?.page_number || i + 1}`}
+                                className="max-h-36 w-full object-contain rounded-lg bg-white p-1"
+                              />
+                              <span className="text-[11px] font-mono text-cyan-300">Page {img?.page_number || i + 1} (Tap to zoom)</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {(current.model_answer || current.correct_answer) && (
+                    <div className="p-4 rounded-2xl border bg-emerald-500/10 border-emerald-500/35">
+                      <div className="text-[11px] font-semibold uppercase mb-1.5 text-emerald-300">Evaluation Rubric / Model Answer</div>
+                      <div className="text-sm text-emerald-100 whitespace-pre-wrap">
+                        {current.model_answer || current.correct_answer}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : isNumerical ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className={`p-4 rounded-2xl border ${
                     !current.is_attempted

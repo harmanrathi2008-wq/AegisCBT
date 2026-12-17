@@ -61,12 +61,12 @@ cp .env.example .env
 3. **Apply SQL Migrations in the Correct Order:**
    Open **Supabase Dashboard → SQL Editor** and run the migrations inside `supabase/migrations/`.
 
-   > **Important Ordering Note:** Run `05_hrta_shield_schema.sql` **first** because it creates the core base tables (`students`, `admins`, `exams`, `questions`, `exam_results`), then apply the remaining migrations in numeric order:
+   > **Important Ordering Note:** Use `npm run setup:db -- --apply` (or `--bundle=full_schema.sql`), which automatically runs `05_hrta_shield_schema.sql` **first** to create the core base tables (`students`, `admins`, `exams`, `questions`, `exam_results`), then applies every remaining migration in deterministic numeric order (do not use raw `supabase db push` due to historical shared numeric prefixes `07_`, `08_`, `23_`, `26_`, `27_`):
    > 1. `05_hrta_shield_schema.sql` *(creates core tables)*
    > 2. `03_immutable_signed_logs.sql` → `04_security_hardening.sql` → `06_peak_security_hardening.sql`
    > 3. `07_multitenant_ai_proctoring_schema.sql` → `07_subjective_unified_system.sql`
    > 4. `08_proctoring_policy_and_review.sql` → `08_student_batches_and_access.sql`
-   > 5. `09_` through `47_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → `40_` → `41_` → `42_` → `43_` → `44_` → `45_schema_reconciliation_and_rls_cleanup.sql` → `46_outbound_webhooks_persistence.sql` → `47_rls_telemetry_lockdown_and_scale_indexes.sql`).
+   > 5. `09_` through `49_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → ... → `47_rls_telemetry_lockdown_and_scale_indexes.sql` → `49_comprehensive_rls_security_hardening.sql`).
 
 4. **Verify RLS Policies & Immutability Automatically:**
    ```bash

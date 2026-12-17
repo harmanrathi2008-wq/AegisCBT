@@ -9,12 +9,17 @@ import {
   deriveEphemeralSessionKey,
   validateExamAcceptanceWindow
 } from '../services/examIntegrityService.js';
-import { getAuditSecret, getSecret } from '../services/cryptoService.js';
+import { getAuditSecret, getSecret, verifyLogChainDetailed } from '../services/cryptoService.js';
 import {
   isSafeStripeCheckoutUrl,
   sanitizeExamResultUpdatePayload,
-  sanitizeBatchPolicyPayload
+  sanitizeBatchPolicyPayload,
+  evaluateExamQuestions,
+  hasCsrfExemptBearerToken
 } from '../services/securityHardeningHelpers.js';
+import { extractCandidateIdentityKey } from '../services/natAwareRateLimit.js';
+import { INSTANCE_ID } from '../services/distributedStore.js';
+import { parseAndValidateQuestionsCsv } from '../services/bulkImportService.js';
 import { sanitizeCsvCell, sanitizeCsvText } from '../middleware/dlpEgressShield.js';
 import { verifyLiveKitWebhookJwt } from '../backend/app/routes/proctoringRoutes.js';
 import { sanitizeSvgContent } from '../src/lib/svgSanitizer.js';
@@ -254,4 +259,250 @@ test('8. Route-level authorization & CSRF hardening checks hold across server mo
 
   // Proctoring fallback does not treat submitted/completed results within 4h as active
   assert.doesNotMatch(proctorRoutesSrc, /fourHoursAgo/);
+});
+
+test('9. Subjective handwritten images, marks_adjustments sync, and exam review endpoint completeness', () => {
+  const evalOut = evaluateExamQuestions({
+    questions: [
+      { id: 'q-subj-1', question_type: 'subjective', positive_marks: 10, negative_marks: 0, topic: 'Physics' },
+      { id: 'q-mcq-1', question_type: 'mcq_single', options: [{ text: 'Option A' }, { text: 'Option B' }], correct_answer: JSON.stringify(['Option A']), positive_marks: 4, negative_marks: 1 }
+    ],
+    answers: {
+      'q-subj-1': { type: 'subjective', text: '', images: [{ secure_url: 'https://res.cloudinary.com/demo/image/upload/page1.jpg' }] },
+      'q-mcq-1': { text: 'Option A' }
+    },
+    marksAdjustments: { 'q-subj-1': 7 }
+  });
+
+  assert.equal(evalOut.totalScore, 11);
+  assert.equal(evalOut.unattemptedCount, 0);
+  assert.equal(evalOut.evaluatedQuestions[0].is_attempted, true);
+  assert.equal(evalOut.evaluatedQuestions[0].marks_awarded, 7);
+  assert.equal(evalOut.evaluatedQuestions[1].is_correct, true);
+
+  const validSubj = sanitizeExamResultUpdatePayload({
+    subjective_scores: { 'q-subj-1': 8.5 },
+    marks_adjustments: { 'q-subj-1': 8.5, ai_risk_score: 12 }
+  });
+  assert.equal(validSubj.valid, true);
+  assert.equal(validSubj.payload.subjective_scores['q-subj-1'], 8.5);
+
+  const badSubj = sanitizeExamResultUpdatePayload({ subjective_scores: { 'q-subj-1': 50000 } });
+  assert.equal(badSubj.valid, false);
+
+  const serverSrc = fs.readFileSync(path.resolve('server.js'), 'utf8');
+  const revIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId/review'");
+  assert.ok(revIdx > 0);
+  const revSlice = serverSrc.slice(revIdx, revIdx + 12000);
+  assert.match(revSlice, /\.from\('questions'\)/);
+  assert.match(revSlice, /marksAdjustments:\s*resultData\.marks_adjustments/);
+  assert.match(revSlice, /attempt_number/);
+
+  const snipIdx = serverSrc.indexOf('/snip-question');
+  assert.ok(snipIdx > 0);
+  const snipSlice = serverSrc.slice(snipIdx, snipIdx + 6000);
+  assert.match(snipSlice, /positive_marks:\s*safeMarks/);
+});
+
+test('10. WAF strict media base64 validation, CSRF bearer tightening, and rate-limiter static bypass blocks', async () => {
+  assert.equal(hasCsrfExemptBearerToken({ headers: { authorization: 'Bearer ' + 'z'.repeat(32) }, cookies: {} }), false);
+  assert.equal(hasCsrfExemptBearerToken({ headers: { authorization: 'Bearer headerPart.payloadPart.signaturePart' }, cookies: {} }), true);
+
+  assert.equal(extractCandidateIdentityKey({ headers: { 'x-session-id': 'tiny' } }), null);
+  assert.ok(INSTANCE_ID.includes(`-${process.pid}-`), 'INSTANCE_ID must include process.pid to prevent PM2/cluster lease collisions');
+
+  const csvRes = parseAndValidateQuestionsCsv(
+    'question_text,question_type,correct_answer,positive_marks,negative_marks\n' +
+    '"Find integer root of x^2 - 9 = 0",numerical_integer,3,0,0\n' +
+    '"True or False question sample",true_false,true,2,0.5\n'
+  );
+  assert.equal(csvRes.ok, true);
+  assert.equal(csvRes.validRows[0].positive_marks, 0);
+  assert.equal(csvRes.validRows[1].question_type, 'true_false');
+
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'test';
+  try {
+    const { isSafeMediaDataUri, inspectPayload } = await import('../middleware/inspectionEngine.js');
+    const { isExamOrTelemetryRoute } = await import('../middleware/rateLimiters.js');
+
+    assert.equal(isSafeMediaDataUri('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='), true);
+    assert.equal(isSafeMediaDataUri('data:image/png;base64,iVBORw0KGgo=<script>alert(1)</script>'), false);
+    assert.equal(isSafeMediaDataUri('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), false);
+    assert.notEqual(inspectPayload({ name: 'data:image/png;base64,abc=<script>alert(1)</script>' }), null);
+
+    assert.equal(isExamOrTelemetryRoute({ method: 'POST', originalUrl: '/api/verify-otp/bypass.png' }), false);
+    assert.equal(isExamOrTelemetryRoute({ method: 'GET', originalUrl: '/api/admin/users' }), false);
+    assert.equal(isExamOrTelemetryRoute({ method: 'GET', originalUrl: '/assets/logo.png' }), true);
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+  }
+
+  const headersSrc = fs.readFileSync(path.resolve('middleware/securityHeaders.js'), 'utf8');
+  assert.match(headersSrc, /getConfiguredConnectSources\(\)/);
+  const scriptBlock = headersSrc.slice(headersSrc.indexOf('scriptSrc:'), headersSrc.indexOf('scriptSrcAttr:'));
+  const connectBlock = headersSrc.slice(headersSrc.indexOf('connectSrc:'), headersSrc.indexOf('fontSrc:'));
+  assert.equal(scriptBlock.includes("'unsafe-inline'"), false);
+  assert.equal(connectBlock.includes('"https:"'), false);
+  assert.equal(connectBlock.includes('"wss:"'), false);
+
+  const paymentWebhookSrc = fs.readFileSync(path.resolve('backend/app/routes/paymentWebhookAdminRoutes.js'), 'utf8');
+  assert.match(paymentWebhookSrc, /normalizedEventLower\.includes\('dispute'\)/);
+  assert.match(paymentWebhookSrc, /normalizedEventLower\.includes\('chargeback'\)/);
+
+  const tursoSrc = fs.readFileSync(path.resolve('backend/app/config/turso.js'), 'utf8');
+  const tursoSvcSrc = fs.readFileSync(path.resolve('backend/app/services/ai/tursoService.js'), 'utf8');
+  assert.match(tursoSrc, /export function getTursoClient\(\)/);
+  assert.match(tursoSvcSrc, /getTursoClient\(\)/);
+});
+
+test('11. Round 2 scale & security hardening: sanitizer smuggling guard, batch audit chaining, policy coalescing, server scale fixes, and client jitter', async () => {
+  const { sanitizeString } = await import('../middleware/inputSanitizer.js');
+  assert.equal(
+    sanitizeString('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='),
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='
+  );
+  const smuggledDataUri = sanitizeString('data:image/png;base64,iVBORw0KGgo=<script>alert(1)</script> onclick=evil()');
+  assert.equal(smuggledDataUri.includes('<script>'), false);
+  assert.equal(smuggledDataUri.includes('data-blocked-onclick='), true);
+
+  const prevRedisUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevRedisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+
+  const { auditLogQueue } = await import('../services/auditLogQueue.js');
+  const { getEffectivePolicyForStudent, invalidateAccessPolicyCache } = await import('../services/accessPolicyService.js');
+
+  try {
+    const insertedRows = [];
+    const makeAuditBuilder = () => {
+      let pendingSelect = false;
+      const builder = {
+        select() {
+          pendingSelect = true;
+          return builder;
+        },
+        order() { return builder; },
+        limit() { return builder; },
+        maybeSingle() {
+          if (pendingSelect) {
+            const head = insertedRows.length > 0 ? insertedRows[insertedRows.length - 1] : null;
+            return Promise.resolve({ data: head, error: null });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
+        insert(rows) {
+          const batchArr = (Array.isArray(rows) ? rows : [rows]).map((r) => {
+            const row = { id: insertedRows.length + 1, ...r };
+            insertedRows.push(row);
+            return row;
+          });
+          return {
+            select: async () => ({ data: batchArr, error: null })
+          };
+        }
+      };
+      return builder;
+    };
+
+    const mockAuditClient = { from: () => makeAuditBuilder() };
+    auditLogQueue.resetCache();
+    auditLogQueue.lastAssignedTimestampMs = 0;
+
+    await Promise.all(
+      Array.from({ length: 12 }, (_, idx) =>
+        auditLogQueue.enqueue({
+          eventType: 'SCALE_TEST_EVENT',
+          description: `Concurrent audit event #${idx}`,
+          userId: `student-${idx}`,
+          ip: '203.0.113.10',
+          userAgent: 'TestHarness/1.0'
+        }, mockAuditClient)
+      )
+    );
+    await auditLogQueue.drain(3000);
+
+    assert.equal(insertedRows.length, 12);
+    assert.ok(auditLogQueue.getStats().maxCapacity >= 50_000);
+    const verification = verifyLogChainDetailed(insertedRows);
+    assert.equal(verification.isValid, true);
+    assert.equal(verification.refMismatches, 0);
+    assert.equal(verification.sigMismatches, 0);
+    assert.equal(verification.hashMismatches, 0);
+
+    // Policy cache single-flight coalescing verification
+    invalidateAccessPolicyCache();
+    const queryCounts = {
+      system_policies: 0,
+      student_policy_overrides: 0,
+      student_batch_enrollments: 0
+    };
+    const delayResolve = (value) => new Promise((r) => setTimeout(() => r(value), 10));
+    const mockPolicyDb = {
+      from(table) {
+        if (Object.prototype.hasOwnProperty.call(queryCounts, table)) {
+          queryCounts[table] += 1;
+        }
+        const b = {
+          select() { return b; },
+          eq() { return b; },
+          maybeSingle() {
+            if (table === 'system_policies') {
+              return delayResolve({ data: { ai_chat_enabled: true, ai_daily_limit: 40 }, error: null });
+            }
+            return delayResolve({ data: null, error: null });
+          },
+          then(resolve) {
+            return delayResolve({ data: [], error: null }).then(resolve);
+          }
+        };
+        return b;
+      }
+    };
+
+    const policyResults = await Promise.all(
+      Array.from({ length: 10 }, () => getEffectivePolicyForStudent('stu-coalesce-100k', mockPolicyDb))
+    );
+    assert.equal(policyResults.length, 10);
+    assert.equal(policyResults[0].aiDailyLimit, 40);
+    assert.equal(queryCounts.system_policies, 1);
+    assert.equal(queryCounts.student_policy_overrides, 1);
+    assert.equal(queryCounts.student_batch_enrollments, 1);
+  } finally {
+    auditLogQueue.resetCache();
+    auditLogQueue.setClient(null);
+    invalidateAccessPolicyCache();
+    if (prevRedisUrl !== undefined) process.env.UPSTASH_REDIS_REST_URL = prevRedisUrl;
+    if (prevRedisToken !== undefined) process.env.UPSTASH_REDIS_REST_TOKEN = prevRedisToken;
+  }
+
+  const serverSrc = fs.readFileSync(path.resolve('server.js'), 'utf8');
+  const sitemapMatches = serverSrc.match(/app\.get\(\s*['"]\/sitemap\.xml['"]/g) || [];
+  assert.equal(sitemapMatches.length, 1, 'Expected only one canonical /sitemap.xml route without static shadowing');
+  assert.match(serverSrc, /EXIT_ON_UNHANDLED_REJECTION === 'true'/);
+  assert.match(serverSrc, /examAccessMatrixCache\.getOrLoad/);
+  assert.match(serverSrc, /batchWorkspaceSharedCache\.getOrLoad/);
+
+  const liveOpsStart = serverSrc.indexOf("app.get('/api/admin/exams/:examId/live-ops'");
+  assert.ok(liveOpsStart > 0);
+  const liveOpsSlice = serverSrc.slice(liveOpsStart, liveOpsStart + 1400);
+  assert.match(liveOpsSlice, /head:\s*true/);
+  assert.match(liveOpsSlice, /count:\s*'exact'/);
+
+  const activeSessStart = serverSrc.indexOf("app.get('/api/admin/proctoring/active-sessions'");
+  assert.ok(activeSessStart > 0);
+  const activeSessSlice = serverSrc.slice(activeSessStart, activeSessStart + 2500);
+  assert.match(activeSessSlice, /\.range\(offset,\s*offset \+ limit - 1\)/);
+  assert.match(activeSessSlice, /totalActive/);
+
+  const proctorSrc = fs.readFileSync(path.resolve('backend/app/routes/proctoringRoutes.js'), 'utf8');
+  assert.match(proctorSrc, /_policyReadCache/);
+
+  const examUiSrc = fs.readFileSync(path.resolve('src/pages/student/ExamInterface.jsx'), 'utf8');
+  assert.match(examUiSrc, /23000 \+ Math\.floor\(Math\.random\(\) \* 6000\)/);
+  assert.match(examUiSrc, /13000 \+ Math\.floor\(Math\.random\(\) \* 5000\)/);
+
+  const telemetryClientSrc = fs.readFileSync(path.resolve('src/lib/proctoringTelemetryClient.js'), 'utf8');
+  assert.match(telemetryClientSrc, /800 \+ Math\.floor\(Math\.random\(\) \* 3200\)/);
 });

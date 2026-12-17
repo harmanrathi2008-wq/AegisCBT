@@ -130,10 +130,10 @@ let redisCircuitOpenUntil = 0;
 let redisRateLimitFallbackCount = 0;
 let lastRedisRateLimitError = null;
 
-export const INSTANCE_ID =
-  process.env.RENDER_INSTANCE_ID ||
-  process.env.HOSTNAME ||
-  `hrta-pod-${crypto.randomBytes(6).toString('hex')}`;
+const HOST_TAG = String(process.env.RENDER_INSTANCE_ID || process.env.HOSTNAME || 'hrta-pod')
+  .replace(/[^a-zA-Z0-9_-]/g, '')
+  .slice(0, 32) || 'hrta-pod';
+export const INSTANCE_ID = `${HOST_TAG}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
 
 export function getRedisConfig(env = process.env) {
   const rawUrl = (

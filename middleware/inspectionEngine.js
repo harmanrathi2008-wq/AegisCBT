@@ -307,7 +307,18 @@ const BINARY_OR_MEDIA_KEYS = new Set([
   'pdfData', 'pdfBase64', 'audioData', 'attachmentData', 'base64', 'dataUrl', 'croppedImage'
 ]);
 
-const SAFE_MEDIA_DATA_URI_RE = /^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|audio\/(?:mpeg|mp3|wav|ogg|webm));base64,/i;
+const SAFE_MEDIA_DATA_URI_PREFIX_RE = /^data:(?:image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|audio\/(?:mpeg|mp3|wav|ogg|webm));base64,/i;
+const STRICT_BASE64_BODY_RE = /^[A-Za-z0-9+/=\r\n]+$/;
+
+export function isSafeMediaDataUri(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  const prefixMatch = trimmed.match(SAFE_MEDIA_DATA_URI_PREFIX_RE);
+  if (!prefixMatch) return false;
+  const body = trimmed.slice(prefixMatch[0].length);
+  if (!body || body.length > 20 * 1024 * 1024) return false;
+  return STRICT_BASE64_BODY_RE.test(body);
+}
 
 /**
  * Recursively inspects object/array/string for threat signatures (up to depth 12)
@@ -316,7 +327,7 @@ export function inspectPayload(value, depth = 0) {
   if (depth > 12 || !value) return null;
 
   if (typeof value === 'string') {
-    if (SAFE_MEDIA_DATA_URI_RE.test(value)) {
+    if (isSafeMediaDataUri(value)) {
       return null;
     }
     return inspectStringChunked(value);
@@ -326,7 +337,7 @@ export function inspectPayload(value, depth = 0) {
       if (typeof key === 'string') {
         if (SQLI_PATTERN.test(key)) return { type: 'SQL_INJECTION', payload: key };
         if (PATH_TRAVERSAL_PATTERN.test(key)) return { type: 'PATH_TRAVERSAL', payload: key };
-        if (BINARY_OR_MEDIA_KEYS.has(key) && typeof child === 'string' && SAFE_MEDIA_DATA_URI_RE.test(child)) {
+        if (BINARY_OR_MEDIA_KEYS.has(key) && typeof child === 'string' && isSafeMediaDataUri(child)) {
           continue;
         }
       }

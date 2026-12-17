@@ -54,6 +54,14 @@ if (!tursoClient) {
   tursoClient = initLocalLibsqlFallback();
 }
 
+export function getTursoClient() {
+  return tursoClient;
+}
+
+export function isTursoAvailable() {
+  return Boolean(tursoClient);
+}
+
 export const isTursoConfigured = Boolean(tursoClient);
 
 async function ensureTursoSchema(client) {
@@ -215,4 +223,15 @@ export async function initTursoTables() {
   }
 }
 
-export default tursoClient;
+const tursoClientProxy = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (!tursoClient) return undefined;
+      const val = Reflect.get(tursoClient, prop, tursoClient);
+      return typeof val === 'function' ? val.bind(tursoClient) : val;
+    }
+  }
+);
+
+export default tursoClient ? tursoClientProxy : null;
