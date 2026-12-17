@@ -2781,6 +2781,7 @@ const paymentFlow = createPaymentFlowService({
   decryptStudent,
   stripSqlLikeWildcards,
   invalidateAccessPolicyCache,
+  invalidateExamAccessCaches,
   paymentSecurityTelemetry,
   pushSecurityEvent,
   auditLogQueue,
@@ -2837,7 +2838,8 @@ app.use('/api', createBatchRoutes({
   canonicalFrontendOrigin: CANONICAL_FRONTEND_ORIGIN,
   canonicalOrgName: CANONICAL_ORG_NAME,
   paymentSecurityTelemetry,
-  paymentFlow
+  paymentFlow,
+  invalidateExamAccessCaches
 }));
 
 // Persist registered SSRF-safe webhook endpoints in Supabase PostgreSQL with AES-256-GCM encrypted secrets
@@ -2909,7 +2911,8 @@ app.use('/api', createSuperAdminRoutes({
   verifyAdminJWT,
   requireSuperAdmin,
   decryptStudent,
-  invalidateAccessPolicyCache
+  invalidateAccessPolicyCache,
+  invalidateExamAccessCaches
 }));
 
 // Global Session Logout & Token Revocation Endpoint (consolidated for admin, student, and generic logout)
@@ -8652,19 +8655,22 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
 
     // Mark personal assignment completed if active
     try {
-      const { data: activeAssign } = await supabaseAdmin
+      const retakeCandidateIds = Array.from(new Set(
+        [authoritativeStudentId, user?.id].filter(Boolean).map((v) => String(v).trim())
+      ));
+      const { data: activeAssigns } = await supabaseAdmin
         .from('personal_assignments')
         .select('id')
-        .eq('student_id', user.id)
+        .in('student_id', retakeCandidateIds.length > 0 ? retakeCandidateIds : [user.id])
         .eq('exam_id', draft.exam_id)
-        .eq('status', 'active')
-        .maybeSingle();
+        .eq('status', 'active');
 
-      if (activeAssign) {
+      const assignIds = (activeAssigns || []).map((a) => a.id).filter(Boolean);
+      if (assignIds.length > 0) {
         await supabaseAdmin
           .from('personal_assignments')
           .update({ status: 'completed', updated_at: new Date().toISOString() })
-          .eq('id', activeAssign.id);
+          .in('id', assignIds);
       }
     } catch (e) {
       console.error('Error completing personal assignment in background:', e.message);
@@ -9076,6 +9082,9 @@ function invalidateExamAccessCaches(examId = null, batchId = null) {
   draftOverrideCache.clear();
   if (batchId) {
     batchWorkspaceSharedCache.invalidate(String(batchId));
+    batchWorkspaceSharedCache.invalidate(`ws:${String(batchId)}`);
+  } else if (examId) {
+    batchWorkspaceSharedCache.invalidate(`leaderboard:${String(examId)}`);
   } else {
     batchWorkspaceSharedCache.clear();
   }
@@ -12258,12 +12267,21 @@ app.delete('/api/student/exams/:examId/subjective-image', verifyUserJWT, async (
         updated_at: new Date().toISOString()
       };
 
-      const { error: updateErr } = await supabaseAdmin
+      const { data: updatedDraftRows, error: updateErr } = await supabaseAdmin
         .from('exam_results')
         .update({ answers })
-        .eq('id', draftId);
+        .eq('id', draftId)
+        .eq('exam_id', examId)
+        .eq('student_id', studentId)
+        .eq('status', 'in_progress')
+        .select('id');
 
       if (updateErr) throw updateErr;
+      if (!updatedDraftRows || updatedDraftRows.length === 0) {
+        const conflictErr = new Error('Exam attempt is no longer active; image deletion rejected.');
+        conflictErr.statusCode = 409;
+        throw conflictErr;
+      }
 
       // Broadcast Realtime deletion
       try {
@@ -12389,6 +12407,14 @@ app.post('/api/admin/students', verifyAdminJWT, async (req, res) => {
     }
 
     seedStudentEmailBlindIndex(normalizedEmail, data.id);
+    const createdBlindHash = computeEmailBlindHash(normalizedEmail);
+    if (createdBlindHash && data?.id) {
+      supabaseAdmin
+        .from('students')
+        .update({ email_blind_hash: createdBlindHash })
+        .eq('id', data.id)
+        .then(() => {}, () => {});
+    }
     await logSecurityEvent('candidate_create', `Admin created candidate ${safeInput.full_name || 'Candidate'} (${application_id})`, req.user.id, req);
     res.json({ ...sanitizeStudentForCandidate(decryptStudent(data)) });
   } catch (err) {
@@ -12448,6 +12474,14 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
     if (priorEmail) invalidateStudentEmailBlindIndex(priorEmail);
     if (newPlainEmail) {
       seedStudentEmailBlindIndex(newPlainEmail, id);
+      const updatedBlindHash = computeEmailBlindHash(newPlainEmail);
+      if (updatedBlindHash) {
+        supabaseAdmin
+          .from('students')
+          .update({ email_blind_hash: updatedBlindHash })
+          .eq('id', id)
+          .then(() => {}, () => {});
+      }
     }
 
     await logSecurityEvent('candidate_update', `Admin updated candidate ${id}`, req.user.id, req);
@@ -18455,6 +18489,11 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
             code: 'TERMINAL_SESSION_REQUIRED'
           });
         }
+      } else if (await isExamSessionTokenRevoked(examSessionToken, id, studentId)) {
+        return res.status(403).json({
+          error: 'Examination session token expired after submission. Please re-verify via the exam login terminal.',
+          code: 'TERMINAL_SESSION_REVOKED'
+        });
       }
     }
 

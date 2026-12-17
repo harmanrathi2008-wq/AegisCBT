@@ -22,6 +22,9 @@ import { INSTANCE_ID } from '../services/distributedStore.js';
 import { parseAndValidateQuestionsCsv } from '../services/bulkImportService.js';
 import { sanitizeCsvCell, sanitizeCsvText } from '../middleware/dlpEgressShield.js';
 import { verifyLiveKitWebhookJwt } from '../backend/app/routes/proctoringRoutes.js';
+import { createGatewayOrder, fetchGatewayPaymentStatus } from '../services/paymentService.js';
+import { createPaymentFlowService } from '../backend/app/services/paymentFlowService.js';
+import { processOutboxBatch } from '../services/notificationOutboxService.js';
 import { sanitizeSvgContent } from '../src/lib/svgSanitizer.js';
 
 function signHs256Jwt(payload, secret) {
@@ -505,4 +508,259 @@ test('11. Round 2 scale & security hardening: sanitizer smuggling guard, batch a
 
   const telemetryClientSrc = fs.readFileSync(path.resolve('src/lib/proctoringTelemetryClient.js'), 'utf8');
   assert.match(telemetryClientSrc, /800 \+ Math\.floor\(Math\.random\(\) \* 3200\)/);
+});
+
+test('12. Round 3 Audit: Payment identity/fail-closed activation, webhook events, blind-index lookup, outbox batching & CAS guards', async () => {
+  // 1. Gateway network exceptions never reject uncaught from paymentService
+  const throwingFetch = async () => {
+    throw new Error('ECONNRESET upstream timeout');
+  };
+  const orderErr = await createGatewayOrder({
+    gateway: 'stripe',
+    amountPaise: 19900,
+    currency: 'INR',
+    receiptNo: 'AEGIS-REC-20260101-AABBCCDD',
+    batch: { id: '11111111-1111-4111-8111-111111111111', title: 'Test Batch' },
+    student: { id: '22222222-2222-4222-8222-222222222222', full_name: 'Candidate', email: 'c@example.com' },
+    env: { STRIPE_SECRET_KEY: 'sk_test_mock_only' },
+    fetchImpl: throwingFetch
+  });
+  assert.equal(orderErr.ok, false);
+  assert.match(orderErr.error, /Failed to contact Stripe checkout API/i);
+
+  const statusErr = await fetchGatewayPaymentStatus({
+    gateway: 'razorpay',
+    gatewayOrderId: 'order_mock123',
+    expectedAmountPaise: 19900,
+    expectedCurrency: 'INR',
+    env: { RAZORPAY_KEY_ID: 'rzp_test_id', RAZORPAY_KEY_SECRET: 'rzp_test_sec' },
+    fetchImpl: throwingFetch
+  });
+  assert.equal(statusErr.ok, false);
+  assert.equal(statusErr.verified, false);
+  assert.match(statusErr.error, /Failed to contact Razorpay/i);
+
+  // Expired Stripe session resolves cleanly as status 'failed'
+  const expiredStripeFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      id: 'cs_test_expired',
+      amount_total: 19900,
+      currency: 'inr',
+      payment_status: 'unpaid',
+      status: 'expired',
+      client_reference_id: 'AEGIS-REC-20260101-AABBCCDD',
+      metadata: { student_id: '22222222-2222-4222-8222-222222222222' }
+    })
+  });
+  const expiredRes = await fetchGatewayPaymentStatus({
+    gateway: 'stripe',
+    gatewayOrderId: 'cs_test_expired',
+    expectedAmountPaise: 19900,
+    expectedCurrency: 'INR',
+    expectedStudentId: '22222222-2222-4222-8222-222222222222',
+    expectedReceiptNo: 'AEGIS-REC-20260101-AABBCCDD',
+    env: { STRIPE_SECRET_KEY: 'sk_test_mock_only' },
+    fetchImpl: expiredStripeFetch
+  });
+  assert.equal(expiredRes.ok, true);
+  assert.equal(expiredRes.verified, false);
+  assert.equal(expiredRes.status, 'failed');
+
+  // 2. finalizeVerifiedPaymentOrder fails closed if both upsert and fallback insert fail to activate enrollment
+  const invalidatedAccessStudents = [];
+  const invalidatedExamCaches = [];
+  const mockFailEnrollmentDb = {
+    rpc: async () => ({ data: null, error: null }),
+    from(table) {
+      return {
+        update() { return this; },
+        upsert: async () => ({ error: { message: 'upsert denied' } }),
+        insert: async () => ({ error: { message: 'insert denied' } }),
+        select() { return this; },
+        eq() { return this; },
+        in() { return this; },
+        maybeSingle: async () => {
+          if (table === 'batch_payment_orders') {
+            return {
+              data: {
+                id: '33333333-3333-4333-8333-333333333333',
+                student_id: '22222222-2222-4222-8222-222222222222',
+                batch_id: '11111111-1111-4111-8111-111111111111',
+                gateway: 'stripe',
+                status: 'verified'
+              },
+              error: null
+            };
+          }
+          if (table === 'batches') {
+            return { data: { id: '11111111-1111-4111-8111-111111111111', access_duration_days: 90 }, error: null };
+          }
+          return { data: null, error: null };
+        }
+      };
+    }
+  };
+  const flowFail = createPaymentFlowService({
+    supabaseAdmin: mockFailEnrollmentDb,
+    decryptStudent: (s) => s,
+    stripSqlLikeWildcards: (s) => s,
+    invalidateAccessPolicyCache: (id) => invalidatedAccessStudents.push(id),
+    invalidateExamAccessCaches: (examId, batchId) => invalidatedExamCaches.push({ examId, batchId }),
+    paymentSecurityTelemetry: { ordersVerified: 0, autoRevocations: 0 },
+    pushSecurityEvent: () => {},
+    auditLogQueue: { enqueue: () => {} },
+    outboundWebhookManager: { emit: async () => {} }
+  });
+  const failFinal = await flowFail.finalizeVerifiedPaymentOrder({
+    order: {
+      id: '33333333-3333-4333-8333-333333333333',
+      student_id: '22222222-2222-4222-8222-222222222222',
+      batch_id: '11111111-1111-4111-8111-111111111111',
+      gateway: 'stripe'
+    }
+  });
+  assert.equal(failFinal.ok, false);
+  assert.match(failFinal.error, /enrollment failed to activate/i);
+
+  const mockHealEnrollmentDb = {
+    ...mockFailEnrollmentDb,
+    from(table) {
+      let op = 'select';
+      return {
+        update() { op = 'update'; return this; },
+        upsert: async () => ({ error: null }),
+        select() { return this; },
+        eq() { return this; },
+        in() { return this; },
+        maybeSingle: async () => {
+          if (table === 'batch_payment_orders') {
+            if (op === 'update') {
+              return { data: null, error: null };
+            }
+            return {
+              data: {
+                id: '33333333-3333-4333-8333-333333333333',
+                student_id: '22222222-2222-4222-8222-222222222222',
+                batch_id: '11111111-1111-4111-8111-111111111111',
+                gateway: 'stripe',
+                status: 'verified'
+              },
+              error: null
+            };
+          }
+          if (table === 'batches') {
+            return { data: { id: '11111111-1111-4111-8111-111111111111', access_duration_days: 30 }, error: null };
+          }
+          return { data: null, error: null };
+        }
+      };
+    }
+  };
+  const flowOk = createPaymentFlowService({
+    supabaseAdmin: mockHealEnrollmentDb,
+    decryptStudent: (s) => s,
+    stripSqlLikeWildcards: (s) => s,
+    invalidateAccessPolicyCache: (id) => invalidatedAccessStudents.push(id),
+    invalidateExamAccessCaches: (examId, batchId) => invalidatedExamCaches.push({ examId, batchId }),
+    paymentSecurityTelemetry: { ordersVerified: 0, autoRevocations: 0 },
+    pushSecurityEvent: () => {},
+    auditLogQueue: { enqueue: () => {} },
+    outboundWebhookManager: { emit: async () => {} }
+  });
+  const okHealed = await flowOk.finalizeVerifiedPaymentOrder({
+    order: {
+      id: '33333333-3333-4333-8333-333333333333',
+      student_id: '22222222-2222-4222-8222-222222222222',
+      batch_id: '11111111-1111-4111-8111-111111111111',
+      gateway: 'stripe'
+    }
+  });
+  assert.equal(okHealed.ok, true);
+  assert.equal(okHealed.alreadyFinalized, true);
+  assert.equal(invalidatedExamCaches.some((c) => c.batchId === '11111111-1111-4111-8111-111111111111'), true);
+
+  // 3. Outbox pulls 50 items per batch and dispatches claims concurrently without shared state corruption
+  let queriedLimit = 0;
+  const dispatchedEmails = [];
+  const sampleItems = Array.from({ length: 4 }, (_, i) => ({
+    id: `outbox-${i}`,
+    recipient_email: `student${i}@example.com`,
+    template_type: 'STUDENT_LOGIN_OTP',
+    payload: { fullName: `Student ${i}`, otp: '123456', expiresMinutes: 5 },
+    status: 'PENDING',
+    attempts: 0,
+    max_attempts: 5,
+    next_retry_at: '2020-01-01T00:00:00.000Z'
+  }));
+  const mockOutboxDb = {
+    from() {
+      let mode = 'select';
+      let eqId = null;
+      return {
+        select() { return this; },
+        update() { mode = 'update'; return this; },
+        eq(_k, v) { if (_k === 'id') eqId = v; return this; },
+        in() { return this; },
+        lte() { return this; },
+        lt() { return this; },
+        order() { return this; },
+        limit(n) {
+          queriedLimit = n;
+          return Promise.resolve({ data: sampleItems, error: null });
+        },
+        then(resolve) {
+          if (mode === 'update') {
+            return Promise.resolve({ data: [{ id: eqId }], error: null }).then(resolve);
+          }
+          return Promise.resolve({ data: sampleItems, error: null }).then(resolve);
+        }
+      };
+    }
+  };
+  await processOutboxBatch(
+    mockOutboxDb,
+    async (mail) => {
+      dispatchedEmails.push(mail.to);
+    },
+    { skipLease: true, drainCyclesRemaining: 0 }
+  );
+  assert.equal(queriedLimit, 50);
+  assert.equal(dispatchedEmails.length, 4);
+
+  // 4. Static structural invariants across updated routes & server
+  const payRoutesSrc = fs.readFileSync(path.resolve('backend/app/routes/paymentRoutes.js'), 'utf8');
+  assert.match(payRoutesSrc, /collectCandidateStudentUuids/);
+  assert.match(payRoutesSrc, /serializeCheckoutOp\(`verify:/);
+  assert.match(payRoutesSrc, /student:\s*\{\s*\.\.\.student,\s*id:\s*sId\s*\}/);
+  assert.match(payRoutesSrc, /ensureActiveBatchEnrollment/);
+
+  const webhookSrc = fs.readFileSync(path.resolve('backend/app/routes/paymentWebhookAdminRoutes.js'), 'utf8');
+  assert.match(webhookSrc, /payment_intent\.payment_failed/);
+  assert.match(webhookSrc, /checkout\.session\.expired/);
+  assert.match(webhookSrc, /payment_user_dropped_webhook/);
+
+  const aiRoutesSrc = fs.readFileSync(path.resolve('backend/app/routes/aiRoutes.js'), 'utf8');
+  assert.match(aiRoutesSrc, /computeAiEmailBlindHash/);
+  assert.match(aiRoutesSrc, /\.eq\('email_blind_hash',\s*blindHash\)/);
+  assert.match(aiRoutesSrc, /query\s*=\s*query\.gt\('id',\s*cursorId\)/);
+  assert.match(aiRoutesSrc, /escapeHtml\(process\.env\.ORG_NAME/);
+
+  const batchRoutesSrc = fs.readFileSync(path.resolve('backend/app/routes/batchRoutes.js'), 'utf8');
+  assert.match(batchRoutesSrc, /invalidateExamAccessCaches\?\.\(null,\s*id\)/);
+  assert.match(batchRoutesSrc, /invalidateExamAccessCaches\?\.\(null,\s*bData\.id\)/);
+
+  const superAdminSrc = fs.readFileSync(path.resolve('backend/app/routes/superAdminRoutes.js'), 'utf8');
+  assert.match(superAdminSrc, /invalidateExamAccessCaches\?\.\(examId,\s*batchId\)/);
+
+  const serverSrc = fs.readFileSync(path.resolve('server.js'), 'utf8');
+  assert.match(serverSrc, /batchWorkspaceSharedCache\.invalidate\(`ws:\$\{String\(batchId\)\}`\)/);
+  const subjDeleteIdx = serverSrc.indexOf("app.delete('/api/student/exams/:examId/subjective-image'");
+  assert.ok(subjDeleteIdx > 0);
+  const subjDeleteSlice = serverSrc.slice(subjDeleteIdx, subjDeleteIdx + 3500);
+  assert.match(subjDeleteSlice, /\.eq\('exam_id',\s*examId\)/);
+  assert.match(subjDeleteSlice, /\.eq\('student_id',\s*studentId\)/);
+  assert.match(subjDeleteSlice, /\.eq\('status',\s*'in_progress'\)/);
+  assert.match(serverSrc, /retakeCandidateIds\s*=\s*Array\.from/);
+  assert.match(serverSrc, /isExamSessionTokenRevoked\(examSessionToken,\s*id,\s*studentId\)/);
 });

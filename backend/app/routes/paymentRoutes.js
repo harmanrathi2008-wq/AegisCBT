@@ -46,12 +46,29 @@ export function createPaymentRoutes(deps) {
     reserveVoucherForStudent,
     releaseVoucherSlot,
     linkVoucherRedemptionOrder,
+    ensureActiveBatchEnrollment,
     finalizeVerifiedPaymentOrder,
     revokeEnrollmentForOrder
   } = paymentFlow;
 
   const router = express.Router();
   const checkoutOrderMutexTails = new Map();
+
+  function collectCandidateStudentUuids(authId, student) {
+    return Array.from(new Set(
+      [authId, student?.id, student?.user_id]
+        .map((v) => String(v || '').trim())
+        .filter((v) => v && UUID_RE.test(v))
+    ));
+  }
+
+  async function isOrderOwnedByCaller(order, callerId, callerEmail) {
+    if (!order) return false;
+    if (String(order.student_id) === String(callerId)) return true;
+    const student = await resolveStudentRecordForCheckout(callerId, callerEmail);
+    const candidateIds = collectCandidateStudentUuids(callerId, student);
+    return candidateIds.includes(String(order.student_id || '').trim());
+  }
 
   async function serializeCheckoutOp(key, fn) {
     const prev = checkoutOrderMutexTails.get(key) || Promise.resolve();
@@ -186,8 +203,10 @@ export function createPaymentRoutes(deps) {
           return res.status(400).json({ error: UNIFORM_VOUCHER_ERROR, code: 'VOUCHER_NOT_ELIGIBLE' });
         }
         voucher = vLookup.voucher;
-        if (sId && UUID_RE.test(String(sId))) {
-          studentUsageCount = await getStudentVoucherUsageCount(voucher.id, sId);
+        const resolvedStudent = sId ? await resolveStudentRecordForCheckout(sId, req.user?.email) : null;
+        const candidateIds = collectCandidateStudentUuids(sId, resolvedStudent);
+        if (candidateIds.length > 0) {
+          studentUsageCount = await getStudentVoucherUsageCount(voucher.id, candidateIds);
         }
       }
 
@@ -242,18 +261,11 @@ export function createPaymentRoutes(deps) {
         return res.status(400).json({ error: 'Valid batchId UUID is required.' });
       }
 
-      return await serializeCheckoutOp(`${sId}:${cleanBatchId}`, async () => {
-        const [batchRes, existingEnrRes, student] = await Promise.all([
+      const [batchRes, student] = await Promise.all([
         supabaseAdmin
           .from('batches')
           .select('id, title, class_name, price_paise, currency, tax_percent, access_policy, access_duration_days, status')
           .eq('id', batchId)
-          .maybeSingle(),
-        supabaseAdmin
-          .from('student_batch_enrollments')
-          .select('id, status, expires_at')
-          .eq('student_id', sId)
-          .eq('batch_id', batchId)
           .maybeSingle(),
         resolveStudentRecordForCheckout(sId, req.user?.email)
       ]);
@@ -264,128 +276,248 @@ export function createPaymentRoutes(deps) {
       if (isStudentAccountBlocked(student)) {
         return res.status(403).json({ error: 'Student account is suspended.' });
       }
-      if (existingEnrRes.data && isEnrollmentCurrentlyActive(existingEnrRes.data)) {
-        return res.status(409).json({ error: 'You already have active access to this batch.', code: 'ALREADY_ENROLLED' });
-      }
-      if (existingEnrRes.data && ['suspended', 'revoked', 'banned'].includes(String(existingEnrRes.data.status || '').toLowerCase())) {
-        return res.status(403).json({ error: 'Your enrollment for this batch is suspended. Contact your administrator.', code: 'ENROLLMENT_SUSPENDED' });
-      }
 
-      // Expire stale (>30m) unpaid orders and release reserved vouchers
-      const staleCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-      try {
-        const { data: staleOrders } = await supabaseAdmin
+      const candidateStudentIds = collectCandidateStudentUuids(sId, student);
+      const lockBase = candidateStudentIds.length > 1 ? [...candidateStudentIds].sort().join('|') : sId;
+
+      return await serializeCheckoutOp(`${lockBase}:${cleanBatchId}`, async () => {
+        const { data: enrollmentRows } = await supabaseAdmin
+          .from('student_batch_enrollments')
+          .select('id, status, expires_at')
+          .in('student_id', candidateStudentIds)
+          .eq('batch_id', batchId)
+          .limit(10);
+
+        const enrollments = Array.isArray(enrollmentRows) ? enrollmentRows : [];
+        if (enrollments.some((enr) => isEnrollmentCurrentlyActive(enr))) {
+          return res.status(409).json({ error: 'You already have active access to this batch.', code: 'ALREADY_ENROLLED' });
+        }
+        if (enrollments.some((enr) => ['suspended', 'revoked', 'banned'].includes(String(enr.status || '').toLowerCase()))) {
+          return res.status(403).json({ error: 'Your enrollment for this batch is suspended. Contact your administrator.', code: 'ENROLLMENT_SUSPENDED' });
+        }
+
+        // Expire stale (>30m) unpaid orders and release reserved vouchers
+        const staleCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+        try {
+          const { data: staleOrders } = await supabaseAdmin
+            .from('batch_payment_orders')
+            .select('id, voucher_id')
+            .in('student_id', candidateStudentIds)
+            .eq('batch_id', batchId)
+            .in('status', ['created', 'pending'])
+            .lt('created_at', staleCutoff)
+            .limit(10);
+          for (const stale of staleOrders || []) {
+            const { data: cancelledRow } = await supabaseAdmin
+              .from('batch_payment_orders')
+              .update({
+                status: 'cancelled',
+                failure_reason: 'Auto-expired stale pending order before new checkout',
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', stale.id)
+              .in('status', ['created', 'pending'])
+              .select('id')
+              .maybeSingle();
+            if (cancelledRow && stale.voucher_id) {
+              await releaseVoucherSlot({ voucherId: stale.voucher_id, orderId: stale.id });
+            }
+          }
+        } catch (_) {}
+
+        // Prevent duplicate concurrent in-flight checkout orders for the same student + batch
+        const { data: existingPendingOrder } = await supabaseAdmin
           .from('batch_payment_orders')
-          .select('id, voucher_id')
-          .eq('student_id', sId)
+          .select('id, receipt_no, gateway, total_paise, currency, status, created_at')
+          .in('student_id', candidateStudentIds)
           .eq('batch_id', batchId)
           .in('status', ['created', 'pending'])
-          .lt('created_at', staleCutoff)
-          .limit(10);
-        for (const stale of staleOrders || []) {
-          const { data: cancelledRow } = await supabaseAdmin
-            .from('batch_payment_orders')
-            .update({
-              status: 'cancelled',
-              failure_reason: 'Auto-expired stale pending order before new checkout',
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', stale.id)
-            .in('status', ['created', 'pending'])
-            .select('id')
-            .maybeSingle();
-          if (cancelledRow && stale.voucher_id) {
-            await releaseVoucherSlot({ voucherId: stale.voucher_id, orderId: stale.id });
-          }
-        }
-      } catch (_) {}
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
-      // Prevent duplicate concurrent in-flight checkout orders for the same student + batch
-      const { data: existingPendingOrder } = await supabaseAdmin
-        .from('batch_payment_orders')
-        .select('id, receipt_no, gateway, total_paise, currency, status, created_at')
-        .eq('student_id', sId)
-        .eq('batch_id', batchId)
-        .in('status', ['created', 'pending'])
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (existingPendingOrder) {
-        return res.status(409).json({
-          error: `You already have an active pending checkout (${existingPendingOrder.receipt_no}). Verify/reconcile or cancel it before starting a new payment.`,
-          code: 'ACTIVE_PENDING_ORDER_EXISTS',
-          pendingOrder: existingPendingOrder
-        });
-      }
-
-      let voucher = null;
-      let studentUsageCount = null;
-      if (voucherCode && String(voucherCode).trim()) {
-        const vLookup = await lookupActiveVoucherByCode(voucherCode);
-        if (!vLookup.ok) {
-          return res.status(vLookup.schemaMissing ? 503 : 400).json({
-            error: vLookup.schemaMissing ? vLookup.error : UNIFORM_VOUCHER_ERROR,
-            code: vLookup.schemaMissing ? 'SCHEMA_MISSING' : 'VOUCHER_NOT_ELIGIBLE'
+        if (existingPendingOrder) {
+          return res.status(409).json({
+            error: `You already have an active pending checkout (${existingPendingOrder.receipt_no}). Verify/reconcile or cancel it before starting a new payment.`,
+            code: 'ACTIVE_PENDING_ORDER_EXISTS',
+            pendingOrder: existingPendingOrder
           });
         }
-        voucher = vLookup.voucher;
-        studentUsageCount = await getStudentVoucherUsageCount(voucher.id, student.id);
-      }
 
-      const pricing = calculateServerOrderPricing({ batch, voucher, studentUsageCount });
-      if (!pricing.ok) {
-        const isVoucherRejection = String(pricing.code || '').startsWith('VOUCHER_') || pricing.code === 'AMOUNT_BELOW_GATEWAY_MINIMUM';
-        return res.status(400).json({
-          error: isVoucherRejection ? UNIFORM_VOUCHER_ERROR : pricing.error,
-          code: isVoucherRejection ? 'VOUCHER_NOT_ELIGIBLE' : pricing.code
-        });
-      }
-
-      let redeemedVoucherId = null;
-      let redemptionId = null;
-      if (voucher) {
-        const reservation = await reserveVoucherForStudent({ voucher, studentId: student.id });
-        if (!reservation.ok) {
-          return res.status(409).json({ error: UNIFORM_VOUCHER_ERROR, code: 'VOUCHER_NOT_ELIGIBLE' });
+        const voucherStudentId = (student.id && UUID_RE.test(String(student.id))) ? student.id : sId;
+        let voucher = null;
+        let studentUsageCount = null;
+        if (voucherCode && String(voucherCode).trim()) {
+          const vLookup = await lookupActiveVoucherByCode(voucherCode);
+          if (!vLookup.ok) {
+            return res.status(vLookup.schemaMissing ? 503 : 400).json({
+              error: vLookup.schemaMissing ? vLookup.error : UNIFORM_VOUCHER_ERROR,
+              code: vLookup.schemaMissing ? 'SCHEMA_MISSING' : 'VOUCHER_NOT_ELIGIBLE'
+            });
+          }
+          voucher = vLookup.voucher;
+          studentUsageCount = await getStudentVoucherUsageCount(voucher.id, candidateStudentIds);
         }
-        redeemedVoucherId = voucher.id;
-        redemptionId = reservation.redemptionId;
-      }
 
-      const releaseVoucherIfReserved = async (orderId = null) => {
-        if (redeemedVoucherId) {
-          await releaseVoucherSlot({ voucherId: redeemedVoucherId, orderId, redemptionId });
+        const pricing = calculateServerOrderPricing({ batch, voucher, studentUsageCount });
+        if (!pricing.ok) {
+          const isVoucherRejection = String(pricing.code || '').startsWith('VOUCHER_') || pricing.code === 'AMOUNT_BELOW_GATEWAY_MINIMUM';
+          return res.status(400).json({
+            error: isVoucherRejection ? UNIFORM_VOUCHER_ERROR : pricing.error,
+            code: isVoucherRejection ? 'VOUCHER_NOT_ELIGIBLE' : pricing.code
+          });
         }
-      };
 
-      const receiptNo = generateServerReceiptNumber();
-      const studentSnapshot = {
-        name: student.full_name,
-        applicationId: student.application_id || student.id
-      };
-      const batchSnapshot = {
-        title: batch.title,
-        className: batch.class_name || ''
-      };
+        let redeemedVoucherId = null;
+        let redemptionId = null;
+        if (voucher) {
+          const reservation = await reserveVoucherForStudent({ voucher, studentId: voucherStudentId });
+          if (!reservation.ok) {
+            return res.status(409).json({ error: UNIFORM_VOUCHER_ERROR, code: 'VOUCHER_NOT_ELIGIBLE' });
+          }
+          redeemedVoucherId = voucher.id;
+          redemptionId = reservation.redemptionId;
+        }
 
-      // Case A: 100% Fee Waiver via Superadmin Voucher (totalPaise === 0)
-      if (pricing.isZeroPayableWaiver) {
+        const releaseVoucherIfReserved = async (orderId = null) => {
+          if (redeemedVoucherId) {
+            await releaseVoucherSlot({ voucherId: redeemedVoucherId, orderId, redemptionId });
+          }
+        };
+
+        const receiptNo = generateServerReceiptNumber();
+        const studentSnapshot = {
+          name: student.full_name,
+          applicationId: student.application_id || student.id
+        };
+        const batchSnapshot = {
+          title: batch.title,
+          className: batch.class_name || ''
+        };
+
+        // Case A: 100% Fee Waiver via Superadmin Voucher (totalPaise === 0)
+        if (pricing.isZeroPayableWaiver) {
+          const { data: orderRow, error: insErr } = await supabaseAdmin
+            .from('batch_payment_orders')
+            .insert([{
+              student_id: sId,
+              batch_id: batch.id,
+              gateway: 'voucher_waiver',
+              gateway_order_id: receiptNo,
+              subtotal_paise: pricing.subtotalPaise,
+              discount_paise: pricing.discountPaise,
+              tax_paise: 0,
+              total_paise: 0,
+              currency: pricing.currency,
+              voucher_id: redeemedVoucherId,
+              receipt_no: receiptNo,
+              status: 'created',
+              student_snapshot: studentSnapshot,
+              batch_snapshot: batchSnapshot
+            }])
+            .select()
+            .single();
+
+          if (insErr || !orderRow) {
+            await releaseVoucherIfReserved(null);
+            if (String(insErr?.code) === '23505') {
+              return res.status(409).json({
+                error: 'An active checkout is already in progress for this batch.',
+                code: 'ACTIVE_PENDING_ORDER_EXISTS'
+              });
+            }
+            return res.status(500).json({ error: 'Failed to record waiver order.' });
+          }
+
+          await linkVoucherRedemptionOrder(redemptionId, orderRow.id);
+
+          const finalized = await finalizeVerifiedPaymentOrder({
+            order: orderRow,
+            gatewayPaymentId: `WAIVER-${receiptNo}`,
+            verificationMethod: 'voucher_full_waiver',
+            accessSource: 'voucher',
+            actorIp: clientIp,
+            userAgent: req.headers['user-agent'] || 'Unknown'
+          });
+
+          if (!finalized.ok) {
+            await releaseVoucherIfReserved(orderRow.id);
+            try {
+              await supabaseAdmin
+                .from('batch_payment_orders')
+                .update({
+                  status: 'failed',
+                  failure_reason: finalized.error || 'Waiver finalization failed',
+                  updated_at: new Date().toISOString()
+                })
+                .eq('id', orderRow.id);
+            } catch (_) {}
+            return res.status(500).json({ error: finalized.error });
+          }
+
+          return res.status(200).json({
+            success: true,
+            instantEnrolled: true,
+            order: finalized.order,
+            pricing
+          });
+        }
+
+        // Case B: Gateway Checkout (Razorpay / Cashfree / Stripe)
+        const available = getAvailableGateways();
+        if (!available.paymentsEnabled) {
+          await releaseVoucherIfReserved(null);
+          return res.status(503).json({
+            error: 'Online payment gateways are not configured for this institution. Contact administrator for manual batch enrollment.',
+            code: 'PAYMENTS_NOT_CONFIGURED'
+          });
+        }
+
+        const chosenGw = String(gateway || available.gateways[0]?.id || '').toLowerCase();
+        const gwConfig = available.gateways.find((g) => g.id === chosenGw);
+        if (!gwConfig) {
+          await releaseVoucherIfReserved(null);
+          return res.status(400).json({ error: `Gateway "${chosenGw}" is not enabled on this server.` });
+        }
+
+        const safeReturnUrl = sanitizePaymentReturnUrl(returnUrl, canonicalFrontendOrigin, '/student/dashboard');
+
+        let gwRes;
+        try {
+          gwRes = await createGatewayOrder({
+            gateway: chosenGw,
+            amountPaise: pricing.totalPaise,
+            currency: pricing.currency,
+            receiptNo,
+            batch,
+            student: { ...student, id: sId },
+            returnUrl: safeReturnUrl
+          });
+        } catch (gwErr) {
+          await releaseVoucherIfReserved(null);
+          return res.status(502).json({ error: gwErr?.message || 'Payment gateway order creation failed.' });
+        }
+
+        if (!gwRes?.ok) {
+          await releaseVoucherIfReserved(null);
+          return res.status(502).json({ error: gwRes?.error || 'Payment gateway order creation failed.' });
+        }
+
         const { data: orderRow, error: insErr } = await supabaseAdmin
           .from('batch_payment_orders')
           .insert([{
             student_id: sId,
             batch_id: batch.id,
-            gateway: 'voucher_waiver',
-            gateway_order_id: receiptNo,
+            gateway: chosenGw,
+            gateway_order_id: gwRes.gatewayOrderId,
             subtotal_paise: pricing.subtotalPaise,
             discount_paise: pricing.discountPaise,
-            tax_paise: 0,
-            total_paise: 0,
+            tax_paise: pricing.taxPaise,
+            total_paise: pricing.totalPaise,
             currency: pricing.currency,
             voucher_id: redeemedVoucherId,
             receipt_no: receiptNo,
-            status: 'created',
+            status: 'pending',
             student_snapshot: studentSnapshot,
             batch_snapshot: batchSnapshot
           }])
@@ -395,133 +527,33 @@ export function createPaymentRoutes(deps) {
         if (insErr || !orderRow) {
           await releaseVoucherIfReserved(null);
           if (String(insErr?.code) === '23505') {
+            if (telemetryStore) {
+              telemetryStore.recordIdempotencyReplay({
+                scope: 'order_lock',
+                gateway: chosenGw,
+                idempotencyKey: `pending:${sId}:${batch.id}`,
+                studentId: sId,
+                sourceIp: clientIp,
+                reason: 'Prevented concurrent duplicate checkout via partial unique active order index'
+              });
+            }
             return res.status(409).json({
-              error: 'An active checkout is already in progress for this batch.',
+              error: 'An active checkout order already exists for this batch. Refresh your receipts or cancel the existing pending order.',
               code: 'ACTIVE_PENDING_ORDER_EXISTS'
             });
           }
-          return res.status(500).json({ error: 'Failed to record waiver order.' });
+          return res.status(500).json({ error: 'Failed to persist payment order.' });
         }
 
         await linkVoucherRedemptionOrder(redemptionId, orderRow.id);
 
-        const finalized = await finalizeVerifiedPaymentOrder({
-          order: orderRow,
-          gatewayPaymentId: `WAIVER-${receiptNo}`,
-          verificationMethod: 'voucher_full_waiver',
-          accessSource: 'voucher',
-          actorIp: clientIp,
+        auditLogQueue.enqueue({
+          eventType: 'BATCH_PAYMENT_ORDER_CREATED',
+          description: `Created ${chosenGw} order ${receiptNo} (${pricing.totalPaise} ${pricing.currency}) for student ${sId} -> batch ${batch.id}`,
+          userId: sId,
+          ip: clientIp,
           userAgent: req.headers['user-agent'] || 'Unknown'
-        });
-
-        if (!finalized.ok) {
-          await releaseVoucherIfReserved(orderRow.id);
-          try {
-            await supabaseAdmin
-              .from('batch_payment_orders')
-              .update({
-                status: 'failed',
-                failure_reason: finalized.error || 'Waiver finalization failed',
-                updated_at: new Date().toISOString()
-              })
-              .eq('id', orderRow.id);
-          } catch (_) {}
-          return res.status(500).json({ error: finalized.error });
-        }
-
-        return res.status(200).json({
-          success: true,
-          instantEnrolled: true,
-          order: finalized.order,
-          pricing
-        });
-      }
-
-      // Case B: Gateway Checkout (Razorpay / Cashfree / Stripe)
-      const available = getAvailableGateways();
-      if (!available.paymentsEnabled) {
-        await releaseVoucherIfReserved(null);
-        return res.status(503).json({
-          error: 'Online payment gateways are not configured for this institution. Contact administrator for manual batch enrollment.',
-          code: 'PAYMENTS_NOT_CONFIGURED'
-        });
-      }
-
-      const chosenGw = String(gateway || available.gateways[0]?.id || '').toLowerCase();
-      const gwConfig = available.gateways.find((g) => g.id === chosenGw);
-      if (!gwConfig) {
-        await releaseVoucherIfReserved(null);
-        return res.status(400).json({ error: `Gateway "${chosenGw}" is not enabled on this server.` });
-      }
-
-      const safeReturnUrl = sanitizePaymentReturnUrl(returnUrl, canonicalFrontendOrigin, '/student/dashboard');
-
-      const gwRes = await createGatewayOrder({
-        gateway: chosenGw,
-        amountPaise: pricing.totalPaise,
-        currency: pricing.currency,
-        receiptNo,
-        batch,
-        student,
-        returnUrl: safeReturnUrl
-      });
-
-      if (!gwRes.ok) {
-        await releaseVoucherIfReserved(null);
-        return res.status(502).json({ error: gwRes.error || 'Payment gateway order creation failed.' });
-      }
-
-      const { data: orderRow, error: insErr } = await supabaseAdmin
-        .from('batch_payment_orders')
-        .insert([{
-          student_id: sId,
-          batch_id: batch.id,
-          gateway: chosenGw,
-          gateway_order_id: gwRes.gatewayOrderId,
-          subtotal_paise: pricing.subtotalPaise,
-          discount_paise: pricing.discountPaise,
-          tax_paise: pricing.taxPaise,
-          total_paise: pricing.totalPaise,
-          currency: pricing.currency,
-          voucher_id: redeemedVoucherId,
-          receipt_no: receiptNo,
-          status: 'pending',
-          student_snapshot: studentSnapshot,
-          batch_snapshot: batchSnapshot
-        }])
-        .select()
-        .single();
-
-      if (insErr || !orderRow) {
-        await releaseVoucherIfReserved(null);
-        if (String(insErr?.code) === '23505') {
-          if (telemetryStore) {
-            telemetryStore.recordIdempotencyReplay({
-              scope: 'order_lock',
-              gateway: chosenGw,
-              idempotencyKey: `pending:${sId}:${batch.id}`,
-              studentId: sId,
-              sourceIp: clientIp,
-              reason: 'Prevented concurrent duplicate checkout via partial unique active order index'
-            });
-          }
-          return res.status(409).json({
-            error: 'An active checkout order already exists for this batch. Refresh your receipts or cancel the existing pending order.',
-            code: 'ACTIVE_PENDING_ORDER_EXISTS'
-          });
-        }
-        return res.status(500).json({ error: 'Failed to persist payment order.' });
-      }
-
-      await linkVoucherRedemptionOrder(redemptionId, orderRow.id);
-
-      auditLogQueue.enqueue({
-        eventType: 'BATCH_PAYMENT_ORDER_CREATED',
-        description: `Created ${chosenGw} order ${receiptNo} (${pricing.totalPaise} ${pricing.currency}) for student ${sId} -> batch ${batch.id}`,
-        userId: sId,
-        ip: clientIp,
-        userAgent: req.headers['user-agent'] || 'Unknown'
-      }, supabaseAdmin);
+        }, supabaseAdmin);
 
         return res.status(201).json({
           success: true,
@@ -566,138 +598,151 @@ export function createPaymentRoutes(deps) {
         return res.status(400).json({ error: 'Invalid orderId format.' });
       }
 
-      let query = supabaseAdmin.from('batch_payment_orders').select('*');
-      if (cleanOrderId) {
-        query = query.eq('id', cleanOrderId);
-      } else {
-        query = query.eq('gateway_order_id', targetGwOrderId);
-      }
-      const { data: order, error: oErr } = await query.maybeSingle();
-
-      if (oErr || !order) {
-        return res.status(404).json({ error: 'Payment order not found.' });
-      }
-
-      if (String(order.student_id) !== String(sId) && !isAdminRole(req.role)) {
-        paymentSecurityTelemetry.clientTamperBlocked += 1;
-        pushSecurityEvent({
-          severity: 'high',
-          alert_type: 'PAYMENT_IDOR_HIJACK_BLOCKED',
-          attack_category: 'PAYMENT_BYPASS',
-          description: `Student ${sId} attempted to verify payment order ${order.id} owned by ${order.student_id}`,
-          ip_address: clientIp,
-          endpoint: '/api/payments/verify',
-          _soarHandled: true
-        });
-        return res.status(403).json({ error: 'Forbidden: Order does not belong to authenticated student.' });
-      }
-
-      if (order.status === 'verified') {
-        if (telemetryStore) {
-          telemetryStore.recordIdempotencyReplay({
-            scope: 'verify_payment',
-            gateway: order.gateway,
-            idempotencyKey: order.gateway_order_id || order.id,
-            orderId: order.id,
-            receiptNo: order.receipt_no,
-            studentId: sId,
-            sourceIp: clientIp,
-            reason: 'Idempotent verify-payment call on already-verified order'
-          });
+      return await serializeCheckoutOp(`verify:${cleanOrderId || targetGwOrderId}`, async () => {
+        let query = supabaseAdmin.from('batch_payment_orders').select('*');
+        if (cleanOrderId) {
+          query = query.eq('id', cleanOrderId);
+        } else {
+          query = query.eq('gateway_order_id', targetGwOrderId);
         }
-        return res.status(200).json({ success: true, alreadyVerified: true, order });
-      }
-      if (isTerminalOrderStatus(order.status)) {
-        return res.status(409).json({ error: `Order is in terminal state "${order.status}".` });
-      }
+        const { data: order, error: oErr } = await query.maybeSingle();
 
-      if (order.gateway === 'razorpay') {
-        const rzpSig = String(razorpay_signature || '').trim();
-        const sigOk = verifyRazorpayPaymentSignature({
-          orderId: order.gateway_order_id,
-          paymentId: targetGwPaymentId,
-          signature: rzpSig,
-          keySecret: process.env.RAZORPAY_KEY_SECRET
-        });
-        if (!sigOk) {
+        if (oErr || !order) {
+          return res.status(404).json({ error: 'Payment order not found.' });
+        }
+
+        if (!isAdminRole(req.role) && !(await isOrderOwnedByCaller(order, sId, req.user?.email))) {
           paymentSecurityTelemetry.clientTamperBlocked += 1;
           pushSecurityEvent({
             severity: 'high',
-            alert_type: 'RAZORPAY_SIGNATURE_MISMATCH',
+            alert_type: 'PAYMENT_IDOR_HIJACK_BLOCKED',
+            attack_category: 'PAYMENT_BYPASS',
+            description: `Student ${sId} attempted to verify payment order ${order.id} owned by ${order.student_id}`,
+            ip_address: clientIp,
+            endpoint: '/api/payments/verify',
+            _soarHandled: true
+          });
+          return res.status(403).json({ error: 'Forbidden: Order does not belong to authenticated student.' });
+        }
+
+        if (order.status === 'verified') {
+          if (typeof ensureActiveBatchEnrollment === 'function') {
+            const healed = await ensureActiveBatchEnrollment({
+              studentId: order.student_id,
+              batchId: order.batch_id,
+              accessSource: order.gateway === 'voucher_waiver' ? 'voucher' : 'payment',
+              orderId: order.id
+            });
+            if (!healed.ok) {
+              return res.status(500).json({ error: healed.error });
+            }
+          }
+          if (telemetryStore) {
+            telemetryStore.recordIdempotencyReplay({
+              scope: 'verify_payment',
+              gateway: order.gateway,
+              idempotencyKey: order.gateway_order_id || order.id,
+              orderId: order.id,
+              receiptNo: order.receipt_no,
+              studentId: sId,
+              sourceIp: clientIp,
+              reason: 'Idempotent verify-payment call on already-verified order'
+            });
+          }
+          return res.status(200).json({ success: true, alreadyVerified: true, order });
+        }
+        if (isTerminalOrderStatus(order.status)) {
+          return res.status(409).json({ error: `Order is in terminal state "${order.status}".` });
+        }
+
+        if (order.gateway === 'razorpay') {
+          const rzpSig = String(razorpay_signature || '').trim();
+          const sigOk = verifyRazorpayPaymentSignature({
+            orderId: order.gateway_order_id,
+            paymentId: targetGwPaymentId,
+            signature: rzpSig,
+            keySecret: process.env.RAZORPAY_KEY_SECRET
+          });
+          if (!sigOk) {
+            paymentSecurityTelemetry.clientTamperBlocked += 1;
+            pushSecurityEvent({
+              severity: 'high',
+              alert_type: 'RAZORPAY_SIGNATURE_MISMATCH',
+              attack_category: 'PAYMENT_TAMPER',
+              description: `Invalid Razorpay payment signature supplied for order ${order.receipt_no}`,
+              ip_address: clientIp,
+              endpoint: '/api/payments/verify',
+              metadata: { orderId: order.id, studentId: sId },
+              _soarHandled: true
+            });
+            return res.status(400).json({ error: 'Invalid payment signature. Verification rejected.' });
+          }
+        }
+
+        const gwVerify = await fetchGatewayPaymentStatus({
+          gateway: order.gateway,
+          gatewayOrderId: order.gateway_order_id,
+          gatewayPaymentId: targetGwPaymentId || null,
+          expectedAmountPaise: order.total_paise,
+          expectedCurrency: order.currency,
+          expectedStudentId: order.student_id,
+          expectedReceiptNo: order.receipt_no
+        });
+
+        if (gwVerify.tamperDetected) {
+          paymentSecurityTelemetry.clientTamperBlocked += 1;
+          pushSecurityEvent({
+            severity: 'critical',
+            alert_type: 'PAYMENT_AMOUNT_TAMPER_BLOCKED',
             attack_category: 'PAYMENT_TAMPER',
-            description: `Invalid Razorpay payment signature supplied for order ${order.receipt_no}`,
+            description: `Amount/currency/ownership mismatch on gateway verification for ${order.receipt_no}: ${gwVerify.error}`,
             ip_address: clientIp,
             endpoint: '/api/payments/verify',
             metadata: { orderId: order.id, studentId: sId },
             _soarHandled: true
           });
-          return res.status(400).json({ error: 'Invalid payment signature. Verification rejected.' });
+          return res.status(400).json({ error: gwVerify.error || 'Payment verification mismatch.' });
         }
-      }
 
-      const gwVerify = await fetchGatewayPaymentStatus({
-        gateway: order.gateway,
-        gatewayOrderId: order.gateway_order_id,
-        gatewayPaymentId: targetGwPaymentId || null,
-        expectedAmountPaise: order.total_paise,
-        expectedCurrency: order.currency,
-        expectedStudentId: order.student_id,
-        expectedReceiptNo: order.receipt_no
-      });
+        if (!gwVerify.ok || !gwVerify.verified) {
+          return res.status(402).json({
+            success: false,
+            pending: gwVerify.status === 'pending',
+            error: gwVerify.error || 'Gateway has not confirmed captured payment yet.'
+          });
+        }
 
-      if (gwVerify.tamperDetected) {
-        paymentSecurityTelemetry.clientTamperBlocked += 1;
-        pushSecurityEvent({
-          severity: 'critical',
-          alert_type: 'PAYMENT_AMOUNT_TAMPER_BLOCKED',
-          attack_category: 'PAYMENT_TAMPER',
-          description: `Amount/currency/ownership mismatch on gateway verification for ${order.receipt_no}: ${gwVerify.error}`,
-          ip_address: clientIp,
-          endpoint: '/api/payments/verify',
-          metadata: { orderId: order.id, studentId: sId },
-          _soarHandled: true
+        try {
+          await supabaseAdmin.from('payment_ledger_events').insert([{
+            order_id: order.id,
+            gateway: order.gateway,
+            gateway_event_id: `verify:${gwVerify.gatewayPaymentId || order.gateway_order_id}`,
+            event_type: 'payment.verified_s2s',
+            amount_paise: gwVerify.amountPaise ?? order.total_paise,
+            currency: gwVerify.currency || order.currency,
+            signature_valid: true,
+            raw_payload_sha256: sha256Hex(JSON.stringify({ orderId: order.id, gwPaymentId: gwVerify.gatewayPaymentId }))
+          }]);
+        } catch (_) {}
+
+        const finalized = await finalizeVerifiedPaymentOrder({
+          order,
+          gatewayPaymentId: gwVerify.gatewayPaymentId || targetGwPaymentId,
+          verificationMethod: 'server_api_verify',
+          accessSource: 'payment',
+          actorIp: clientIp,
+          userAgent: req.headers['user-agent'] || 'Unknown'
         });
-        return res.status(400).json({ error: gwVerify.error || 'Payment verification mismatch.' });
-      }
 
-      if (!gwVerify.ok || !gwVerify.verified) {
-        return res.status(402).json({
-          success: false,
-          pending: gwVerify.status === 'pending',
-          error: gwVerify.error || 'Gateway has not confirmed captured payment yet.'
+        if (!finalized.ok) {
+          return res.status(500).json({ error: finalized.error });
+        }
+
+        return res.status(200).json({
+          success: true,
+          order: finalized.order,
+          expiresAt: finalized.expiresAt
         });
-      }
-
-      try {
-        await supabaseAdmin.from('payment_ledger_events').insert([{
-          order_id: order.id,
-          gateway: order.gateway,
-          gateway_event_id: `verify:${gwVerify.gatewayPaymentId || order.gateway_order_id}`,
-          event_type: 'payment.verified_s2s',
-          amount_paise: gwVerify.amountPaise ?? order.total_paise,
-          currency: gwVerify.currency || order.currency,
-          signature_valid: true,
-          raw_payload_sha256: sha256Hex(JSON.stringify({ orderId: order.id, gwPaymentId: gwVerify.gatewayPaymentId }))
-        }]);
-      } catch (_) {}
-
-      const finalized = await finalizeVerifiedPaymentOrder({
-        order,
-        gatewayPaymentId: gwVerify.gatewayPaymentId || targetGwPaymentId,
-        verificationMethod: 'server_api_verify',
-        accessSource: 'payment',
-        actorIp: clientIp,
-        userAgent: req.headers['user-agent'] || 'Unknown'
-      });
-
-      if (!finalized.ok) {
-        return res.status(500).json({ error: finalized.error });
-      }
-
-      return res.status(200).json({
-        success: true,
-        order: finalized.order,
-        expiresAt: finalized.expiresAt
       });
     } catch (err) {
       console.error('[Verify Payment Error]:', err.message);
@@ -715,67 +760,103 @@ export function createPaymentRoutes(deps) {
         return res.status(400).json({ error: 'Invalid orderId format.' });
       }
 
-      const { data: order, error } = await supabaseAdmin
-        .from('batch_payment_orders')
-        .select('*')
-        .eq('id', orderId)
-        .maybeSingle();
+      return await serializeCheckoutOp(`verify:${String(orderId).trim()}`, async () => {
+        const { data: order, error } = await supabaseAdmin
+          .from('batch_payment_orders')
+          .select('*')
+          .eq('id', orderId)
+          .maybeSingle();
 
-      if (error || !order) return res.status(404).json({ error: 'Order not found.' });
-      if (!isAdmin && String(order.student_id) !== String(callerId)) {
-        return res.status(403).json({ error: 'Forbidden.' });
-      }
-      if (order.status === 'verified') {
-        return res.status(200).json({ success: true, reconciledStatus: 'verified', order, message: 'Order already verified.' });
-      }
-      if (isTerminalOrderStatus(order.status)) {
-        return res.status(409).json({ error: `Order is in terminal state "${order.status}" and cannot be reconciled.` });
-      }
-      if (order.gateway === 'voucher_waiver') {
-        return res.status(400).json({ error: 'Waiver orders do not require gateway reconciliation.' });
-      }
-
-      const gwStatus = await fetchGatewayPaymentStatus({
-        gateway: order.gateway,
-        gatewayOrderId: order.gateway_order_id,
-        gatewayPaymentId: order.gateway_payment_id,
-        expectedAmountPaise: order.total_paise,
-        expectedCurrency: order.currency,
-        expectedStudentId: order.student_id,
-        expectedReceiptNo: order.receipt_no
-      });
-
-      if (gwStatus.status === 'refunded') {
-        await revokeEnrollmentForOrder({
-          order,
-          newOrderStatus: 'refunded',
-          reason: 'Gateway reports payment refunded during reconciliation',
-          actorId: callerId,
-          actorIp: getClientIp(req),
-          userAgent: req.headers['user-agent'] || 'Unknown'
-        });
-        return res.status(200).json({ success: true, reconciledStatus: 'refunded' });
-      }
-
-      if (gwStatus.ok && gwStatus.verified) {
-        const finalized = await finalizeVerifiedPaymentOrder({
-          order,
-          gatewayPaymentId: gwStatus.gatewayPaymentId,
-          verificationMethod: 'reconcile_s2s',
-          accessSource: 'payment',
-          actorIp: getClientIp(req),
-          userAgent: req.headers['user-agent'] || 'Unknown'
-        });
-        if (!finalized?.ok) {
-          return res.status(500).json({ error: finalized?.error || 'Failed to finalize reconciled payment order.' });
+        if (error || !order) return res.status(404).json({ error: 'Order not found.' });
+        if (!isAdmin && !(await isOrderOwnedByCaller(order, callerId, req.user?.email))) {
+          return res.status(403).json({ error: 'Forbidden.' });
         }
-        return res.status(200).json({ success: true, reconciledStatus: 'verified', order: finalized.order });
-      }
+        if (order.status === 'verified') {
+          if (typeof ensureActiveBatchEnrollment === 'function') {
+            const healed = await ensureActiveBatchEnrollment({
+              studentId: order.student_id,
+              batchId: order.batch_id,
+              accessSource: order.gateway === 'voucher_waiver' ? 'voucher' : 'payment',
+              orderId: order.id
+            });
+            if (!healed.ok) {
+              return res.status(500).json({ error: healed.error });
+            }
+          }
+          return res.status(200).json({ success: true, reconciledStatus: 'verified', order, message: 'Order already verified.' });
+        }
+        if (isTerminalOrderStatus(order.status)) {
+          return res.status(409).json({ error: `Order is in terminal state "${order.status}" and cannot be reconciled.` });
+        }
+        if (order.gateway === 'voucher_waiver') {
+          return res.status(400).json({ error: 'Waiver orders do not require gateway reconciliation.' });
+        }
 
-      return res.status(200).json({
-        success: true,
-        reconciledStatus: gwStatus.status || order.status,
-        message: gwStatus.error || 'No captured payment confirmed by gateway yet.'
+        const gwStatus = await fetchGatewayPaymentStatus({
+          gateway: order.gateway,
+          gatewayOrderId: order.gateway_order_id,
+          gatewayPaymentId: order.gateway_payment_id,
+          expectedAmountPaise: order.total_paise,
+          expectedCurrency: order.currency,
+          expectedStudentId: order.student_id,
+          expectedReceiptNo: order.receipt_no
+        });
+
+        if (gwStatus.status === 'refunded') {
+          await revokeEnrollmentForOrder({
+            order,
+            newOrderStatus: 'refunded',
+            reason: 'Gateway reports payment refunded during reconciliation',
+            actorId: callerId,
+            actorIp: getClientIp(req),
+            userAgent: req.headers['user-agent'] || 'Unknown'
+          });
+          return res.status(200).json({ success: true, reconciledStatus: 'refunded' });
+        }
+
+        if (gwStatus.ok && gwStatus.verified) {
+          const finalized = await finalizeVerifiedPaymentOrder({
+            order,
+            gatewayPaymentId: gwStatus.gatewayPaymentId,
+            verificationMethod: 'reconcile_s2s',
+            accessSource: 'payment',
+            actorIp: getClientIp(req),
+            userAgent: req.headers['user-agent'] || 'Unknown'
+          });
+          if (!finalized?.ok) {
+            return res.status(500).json({ error: finalized?.error || 'Failed to finalize reconciled payment order.' });
+          }
+          return res.status(200).json({ success: true, reconciledStatus: 'verified', order: finalized.order });
+        }
+
+        if (gwStatus.ok && gwStatus.status === 'failed') {
+          const { data: failedRow } = await supabaseAdmin
+            .from('batch_payment_orders')
+            .update({
+              status: 'failed',
+              failure_reason: gwStatus.error || 'Gateway reported expired or failed session during reconciliation',
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', order.id)
+            .in('status', ['created', 'pending'])
+            .select()
+            .maybeSingle();
+          if (failedRow && order.voucher_id) {
+            await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
+          }
+          return res.status(200).json({
+            success: true,
+            reconciledStatus: 'failed',
+            order: failedRow || order,
+            message: gwStatus.error || 'Payment failed or expired at gateway.'
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          reconciledStatus: gwStatus.status || order.status,
+          message: gwStatus.error || 'No captured payment confirmed by gateway yet.'
+        });
       });
     } catch (err) {
       console.error('[Order Reconcile Error]:', err.message);
@@ -800,7 +881,7 @@ export function createPaymentRoutes(deps) {
         .maybeSingle();
 
       if (error || !order) return res.status(404).json({ error: 'Order not found.' });
-      if (!isAdmin && String(order.student_id) !== String(callerId)) {
+      if (!isAdmin && !(await isOrderOwnedByCaller(order, callerId, req.user?.email))) {
         return res.status(403).json({ error: 'Forbidden.' });
       }
       if (!canCancelPendingOrder(order.status)) {
@@ -849,10 +930,13 @@ export function createPaymentRoutes(deps) {
       const sId = req.user?.id;
       if (!sId) return res.status(401).json({ error: 'Unauthorized.' });
 
+      const student = await resolveStudentRecordForCheckout(sId, req.user?.email);
+      const candidateIds = collectCandidateStudentUuids(sId, student);
+
       const { data, error } = await supabaseAdmin
         .from('batch_payment_orders')
         .select('id, batch_id, gateway, subtotal_paise, discount_paise, tax_paise, total_paise, currency, receipt_no, status, verification_method, student_snapshot, batch_snapshot, verified_at, refunded_at, created_at')
-        .eq('student_id', sId)
+        .in('student_id', candidateIds.length > 0 ? candidateIds : [sId])
         .order('created_at', { ascending: false })
         .limit(50);
 

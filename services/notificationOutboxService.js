@@ -324,10 +324,96 @@ export async function enqueueNotification({ supabaseAdmin, recipientEmail, templ
   return data?.id;
 }
 
+const OUTBOX_BATCH_LIMIT = 50;
+const OUTBOX_CONCURRENCY = 10;
+
+async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }) {
+  let claimedAttempts = 0;
+  try {
+    const itemMaxAttempts = Number.isFinite(Number(item.max_attempts)) && Number(item.max_attempts) > 0
+      ? Number(item.max_attempts)
+      : 5;
+    if ((item.attempts || 0) >= itemMaxAttempts) {
+      // Permanently mark as terminal FAILED with null next_retry_at so it is never re-queried
+      await supabaseAdmin
+        .from('notification_outbox')
+        .update({ status: 'FAILED', next_retry_at: null })
+        .eq('id', item.id);
+      return;
+    }
+
+    // Atomic row claim with 5-minute visibility lease and incremented attempt counter
+    claimedAttempts = (item.attempts || 0) + 1;
+    const processingLeaseUntil = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    const { data: claimedRows, error: claimErr } = await supabaseAdmin
+      .from('notification_outbox')
+      .update({
+        status: 'PROCESSING',
+        attempts: claimedAttempts,
+        next_retry_at: processingLeaseUntil
+      })
+      .eq('id', item.id)
+      .in('status', ['PENDING', 'FAILED', 'PROCESSING'])
+      .lte('next_retry_at', now)
+      .select('id');
+
+    if (claimErr || !claimedRows || claimedRows.length === 0) {
+      return; // Already claimed by another worker/replica
+    }
+
+    const templateBuilder = TEMPLATES[item.template_type];
+    if (!templateBuilder) {
+      throw new Error(`Unknown outbox template type: ${item.template_type}`);
+    }
+
+    const emailContent = templateBuilder(item.payload || {});
+
+    await activeSendEmailFn({
+      to: item.recipient_email,
+      subject: emailContent.subject,
+      html: emailContent.html,
+      fromName: 'HRTA',
+      type: 'student',
+      isOtp: item.template_type === 'STUDENT_APPLICATION_OTP' || item.template_type === 'STUDENT_LOGIN_OTP'
+    });
+
+    // Mark as SENT only after confirmed dispatch
+    await supabaseAdmin
+      .from('notification_outbox')
+      .update({
+        status: 'SENT',
+        processed_at: new Date().toISOString(),
+        last_error: null
+      })
+      .eq('id', item.id);
+  } catch (err) {
+    console.warn(`[Outbox] Dispatch error for item ${item.id}:`, err.message);
+    const nextAttempts = Math.max(claimedAttempts || 0, (item.attempts || 0) + 1);
+    const maxAttempts = Number.isFinite(Number(item.max_attempts)) && Number(item.max_attempts) > 0
+      ? Number(item.max_attempts)
+      : 5;
+    const isExhausted = nextAttempts >= maxAttempts;
+    const backoffMinutes = Math.min(60, Math.pow(2, nextAttempts));
+    const nextRetry = isExhausted ? null : new Date(Date.now() + backoffMinutes * 60 * 1000).toISOString();
+    const nextStatus = isExhausted ? 'FAILED' : 'PENDING';
+
+    await supabaseAdmin
+      .from('notification_outbox')
+      .update({
+        status: nextStatus,
+        attempts: nextAttempts,
+        last_error: err.message,
+        next_retry_at: nextRetry
+      })
+      .eq('id', item.id);
+  }
+}
+
 /**
  * Process a batch of pending outbox notifications safely with atomic row claiming
+ * and bounded concurrent chunk dispatch.
  */
-export async function processOutboxBatch(supabaseAdmin, sendEmailFn, { skipLease = false } = {}) {
+export async function processOutboxBatch(supabaseAdmin, sendEmailFn, { skipLease = false, drainCyclesRemaining = 5 } = {}) {
   const activeSendEmailFn = typeof sendEmailFn === 'function' ? sendEmailFn : registeredSendEmailFn;
   if (workerRunning || !supabaseAdmin || typeof activeSendEmailFn !== 'function') return;
 
@@ -339,10 +425,11 @@ export async function processOutboxBatch(supabaseAdmin, sendEmailFn, { skipLease
 
   workerRunning = true;
 
+  let hasMoreBacklog = false;
   try {
     const now = new Date().toISOString();
 
-    // Pull up to 10 pending or stale-PROCESSING (visibility lease expired) notifications
+    // Pull up to 50 pending or stale-PROCESSING (visibility lease expired) notifications
     const { data: items, error } = await supabaseAdmin
       .from('notification_outbox')
       .select('id, recipient_email, template_type, payload, status, attempts, max_attempts, next_retry_at')
@@ -350,99 +437,32 @@ export async function processOutboxBatch(supabaseAdmin, sendEmailFn, { skipLease
       .lte('next_retry_at', now)
       .lt('attempts', 10)
       .order('created_at', { ascending: true })
-      .limit(10);
+      .limit(OUTBOX_BATCH_LIMIT);
 
     if (error || !items || items.length === 0) {
-      workerRunning = false;
       return;
     }
 
-    let claimedAttempts = 0;
-    for (const item of items) {
-      try {
-        const itemMaxAttempts = Number.isFinite(Number(item.max_attempts)) && Number(item.max_attempts) > 0
-          ? Number(item.max_attempts)
-          : 5;
-        if ((item.attempts || 0) >= itemMaxAttempts) {
-          // Permanently mark as terminal FAILED with null next_retry_at so it is never re-queried
-          await supabaseAdmin
-            .from('notification_outbox')
-            .update({ status: 'FAILED', next_retry_at: null })
-            .eq('id', item.id);
-          continue;
-        }
-
-        // Atomic row claim with 5-minute visibility lease and incremented attempt counter
-        claimedAttempts = (item.attempts || 0) + 1;
-        const processingLeaseUntil = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-        const { data: claimedRows, error: claimErr } = await supabaseAdmin
-          .from('notification_outbox')
-          .update({
-            status: 'PROCESSING',
-            attempts: claimedAttempts,
-            next_retry_at: processingLeaseUntil
-          })
-          .eq('id', item.id)
-          .in('status', ['PENDING', 'FAILED', 'PROCESSING'])
-          .lte('next_retry_at', now)
-          .select('id');
-
-        if (claimErr || !claimedRows || claimedRows.length === 0) {
-          continue; // Already claimed by another worker/replica
-        }
-
-        const templateBuilder = TEMPLATES[item.template_type];
-        if (!templateBuilder) {
-          throw new Error(`Unknown outbox template type: ${item.template_type}`);
-        }
-
-        const emailContent = templateBuilder(item.payload || {});
-
-        await activeSendEmailFn({
-          to: item.recipient_email,
-          subject: emailContent.subject,
-          html: emailContent.html,
-          fromName: 'HRTA',
-          type: 'student',
-          isOtp: item.template_type === 'STUDENT_APPLICATION_OTP' || item.template_type === 'STUDENT_LOGIN_OTP'
-        });
-
-        // Mark as SENT only after confirmed dispatch
-        await supabaseAdmin
-          .from('notification_outbox')
-          .update({
-            status: 'SENT',
-            processed_at: new Date().toISOString(),
-            last_error: null
-          })
-          .eq('id', item.id);
-
-      } catch (err) {
-        console.warn(`[Outbox] Dispatch error for item ${item.id}:`, err.message);
-        const nextAttempts = Math.max(claimedAttempts || 0, (item.attempts || 0) + 1);
-        const maxAttempts = Number.isFinite(Number(item.max_attempts)) && Number(item.max_attempts) > 0
-          ? Number(item.max_attempts)
-          : 5;
-        const isExhausted = nextAttempts >= maxAttempts;
-        const backoffMinutes = Math.min(60, Math.pow(2, nextAttempts));
-        const nextRetry = isExhausted ? null : new Date(Date.now() + backoffMinutes * 60 * 1000).toISOString();
-        const nextStatus = isExhausted ? 'FAILED' : 'PENDING';
-
-        await supabaseAdmin
-          .from('notification_outbox')
-          .update({
-            status: nextStatus,
-            attempts: nextAttempts,
-            last_error: err.message,
-            next_retry_at: nextRetry
-          })
-          .eq('id', item.id);
-      }
+    hasMoreBacklog = items.length >= OUTBOX_BATCH_LIMIT;
+    for (let i = 0; i < items.length; i += OUTBOX_CONCURRENCY) {
+      const chunk = items.slice(i, i + OUTBOX_CONCURRENCY);
+      await Promise.allSettled(
+        chunk.map((item) => processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }))
+      );
     }
   } catch (outerErr) {
     console.error('[Outbox] Batch processing exception:', outerErr.message);
   } finally {
     workerRunning = false;
+    if (hasMoreBacklog && drainCyclesRemaining > 0 && isBackgroundWorkersEnabled()) {
+      const continuationTimer = setTimeout(() => {
+        processOutboxBatch(supabaseAdmin, activeSendEmailFn, {
+          skipLease: false,
+          drainCyclesRemaining: drainCyclesRemaining - 1
+        }).catch(() => {});
+      }, 100);
+      if (typeof continuationTimer.unref === 'function') continuationTimer.unref();
+    }
   }
 }
 

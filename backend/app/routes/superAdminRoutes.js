@@ -13,7 +13,8 @@ export function createSuperAdminRoutes(deps) {
     verifyAdminJWT,
     requireSuperAdmin,
     decryptStudent,
-    invalidateAccessPolicyCache
+    invalidateAccessPolicyCache,
+    invalidateExamAccessCaches
   } = deps;
 
   const router = express.Router();
@@ -198,6 +199,7 @@ export function createSuperAdminRoutes(deps) {
 
       if (error) throw error;
       invalidateAccessPolicyCache(studentId || undefined);
+      invalidateExamAccessCaches?.(examId, batchId);
       res.json({
         success: true,
         message: `Exam assigned successfully to ${accessType === 'batch' ? 'entire batch' : 'specific student'}`,

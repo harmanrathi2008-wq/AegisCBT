@@ -399,15 +399,22 @@ export function createPaymentWebhookAdminRoutes(deps) {
       eventType === 'checkout.session.completed';
 
     const normalizedEventLower = String(eventType || '').toLowerCase();
+    const FAIL_ONLY_EVENTS = new Set([
+      'payment.failed',
+      'payment_failed_webhook',
+      'payment_user_dropped_webhook',
+      'payment_intent.payment_failed',
+      'checkout.session.expired',
+      'checkout.session.async_payment_failed'
+    ]);
+    const isFailOnly = FAIL_ONLY_EVENTS.has(normalizedEventLower);
     const isRevokeEvent =
       normalizedEventLower.includes('refund') ||
       normalizedEventLower.includes('dispute') ||
       normalizedEventLower.includes('chargeback') ||
-      normalizedEventLower === 'payment.failed' ||
-      normalizedEventLower === 'payment_failed_webhook';
+      isFailOnly;
 
     if (isRevokeEvent) {
-      const isFailOnly = normalizedEventLower === 'payment.failed' || normalizedEventLower === 'payment_failed_webhook';
       if (isFailOnly && order.status === 'verified') {
         await persistWebhookDelivery({
           startedAtMs,

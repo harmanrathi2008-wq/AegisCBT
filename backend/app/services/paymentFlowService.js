@@ -31,6 +31,7 @@ export function createPaymentFlowService(deps) {
     decryptStudent,
     stripSqlLikeWildcards,
     invalidateAccessPolicyCache,
+    invalidateExamAccessCaches,
     paymentSecurityTelemetry,
     pushSecurityEvent,
     auditLogQueue,
@@ -121,14 +122,20 @@ export function createPaymentFlowService(deps) {
    * Counts prior non-released redemptions for a student + voucher using Migration 43 ledger,
    * falling back to batch_payment_orders if Migration 43 hasn't been applied yet.
    */
-  async function getStudentVoucherUsageCount(voucherId, studentId) {
-    if (!voucherId || !studentId || !UUID_RE.test(String(studentId))) return 0;
+  async function getStudentVoucherUsageCount(voucherId, studentIdOrIds) {
+    if (!voucherId || !studentIdOrIds) return 0;
+    const candidateIds = Array.from(new Set(
+      (Array.isArray(studentIdOrIds) ? studentIdOrIds : [studentIdOrIds])
+        .map((id) => String(id || '').trim())
+        .filter((id) => UUID_RE.test(id))
+    ));
+    if (candidateIds.length === 0) return 0;
 
     const { count, error } = await supabaseAdmin
       .from('batch_voucher_redemptions')
       .select('id', { count: 'exact', head: true })
       .eq('voucher_id', voucherId)
-      .eq('student_id', studentId)
+      .in('student_id', candidateIds)
       .in('status', ['reserved', 'redeemed']);
 
     if (!error) {
@@ -140,7 +147,7 @@ export function createPaymentFlowService(deps) {
         .from('batch_payment_orders')
         .select('id', { count: 'exact', head: true })
         .eq('voucher_id', voucherId)
-        .eq('student_id', studentId)
+        .in('student_id', candidateIds)
         .in('status', ['created', 'pending', 'verified']);
       return Number(orderCount || 0);
     }
@@ -219,6 +226,77 @@ export function createPaymentFlowService(deps) {
     } catch (_) {}
   }
 
+  async function computeBatchExpiresAt(batchId) {
+    const { data: batchInfo } = await supabaseAdmin
+      .from('batches')
+      .select('id, title, access_duration_days')
+      .eq('id', batchId)
+      .maybeSingle();
+    return batchInfo?.access_duration_days
+      ? new Date(Date.now() + Number(batchInfo.access_duration_days) * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+  }
+
+  /**
+   * Idempotently activates enrollment for a verified payment/waiver order and fails loudly
+   * if neither upsert nor fallback insert/read confirms an active enrollment row.
+   */
+  async function ensureActiveBatchEnrollment({
+    studentId,
+    batchId,
+    accessSource = 'payment',
+    orderId = null,
+    expiresAt = null,
+    nowIso = new Date().toISOString()
+  }) {
+    const resolvedExpiresAt = expiresAt === undefined ? await computeBatchExpiresAt(batchId) : expiresAt;
+
+    const { error: enrErr } = await supabaseAdmin
+      .from('student_batch_enrollments')
+      .upsert([{
+        student_id: studentId,
+        batch_id: batchId,
+        status: 'active',
+        access_source: accessSource,
+        payment_order_id: orderId,
+        expires_at: resolvedExpiresAt,
+        enrolled_at: nowIso
+      }], { onConflict: 'student_id,batch_id' });
+
+    if (enrErr) {
+      const { error: insErr } = await supabaseAdmin
+        .from('student_batch_enrollments')
+        .insert([{
+          student_id: studentId,
+          batch_id: batchId,
+          status: 'active',
+          access_source: accessSource,
+          payment_order_id: orderId,
+          expires_at: resolvedExpiresAt,
+          enrolled_at: nowIso
+        }]);
+
+      if (insErr) {
+        const { data: existingEnr } = await supabaseAdmin
+          .from('student_batch_enrollments')
+          .select('id, status')
+          .eq('student_id', studentId)
+          .eq('batch_id', batchId)
+          .maybeSingle();
+
+        if (!existingEnr || String(existingEnr.status || '').toLowerCase() !== 'active') {
+          const errMsg = insErr?.message || enrErr?.message || 'Database error activating enrollment.';
+          console.error('[Payment Flow] Enrollment activation failed for verified order:', errMsg);
+          return { ok: false, error: 'Payment verified, but batch enrollment failed to activate. Please retry verification.' };
+        }
+      }
+    }
+
+    invalidateAccessPolicyCache?.(studentId);
+    invalidateExamAccessCaches?.(null, batchId);
+    return { ok: true, expiresAt: resolvedExpiresAt };
+  }
+
   async function finalizeVerifiedPaymentOrder({
     order,
     gatewayPaymentId = null,
@@ -256,7 +334,18 @@ export function createPaymentFlowService(deps) {
         .eq('id', order.id)
         .maybeSingle();
       if (currentOrder?.status === 'verified') {
-        return { ok: true, order: currentOrder, alreadyFinalized: true, expiresAt: null };
+        const healed = await ensureActiveBatchEnrollment({
+          studentId: currentOrder.student_id,
+          batchId: currentOrder.batch_id,
+          accessSource: currentOrder.gateway === 'voucher_waiver' ? 'voucher' : accessSource,
+          orderId: currentOrder.id,
+          expiresAt: await computeBatchExpiresAt(currentOrder.batch_id),
+          nowIso
+        });
+        if (!healed.ok) {
+          return { ok: false, error: healed.error };
+        }
+        return { ok: true, order: currentOrder, alreadyFinalized: true, expiresAt: healed.expiresAt };
       } else {
         return { ok: false, error: `Order cannot be finalized from state "${currentOrder?.status || 'unknown'}".` };
       }
@@ -264,43 +353,18 @@ export function createPaymentFlowService(deps) {
 
     await markVoucherRedeemedForOrder(effectiveOrder.id);
 
-    const { data: batchInfo } = await supabaseAdmin
-      .from('batches')
-      .select('id, title, access_duration_days')
-      .eq('id', effectiveOrder.batch_id)
-      .maybeSingle();
-
-    const expiresAt = batchInfo?.access_duration_days
-      ? new Date(Date.now() + Number(batchInfo.access_duration_days) * 24 * 60 * 60 * 1000).toISOString()
-      : null;
-
-    const { error: enrErr } = await supabaseAdmin
-      .from('student_batch_enrollments')
-      .upsert([{
-        student_id: effectiveOrder.student_id,
-        batch_id: effectiveOrder.batch_id,
-        status: 'active',
-        access_source: accessSource,
-        payment_order_id: effectiveOrder.id,
-        expires_at: expiresAt,
-        enrolled_at: nowIso
-      }], { onConflict: 'student_id,batch_id' });
-
-    if (enrErr) {
-      await supabaseAdmin
-        .from('student_batch_enrollments')
-        .insert([{
-          student_id: effectiveOrder.student_id,
-          batch_id: effectiveOrder.batch_id,
-          status: 'active',
-          access_source: accessSource,
-          payment_order_id: effectiveOrder.id,
-          expires_at: expiresAt,
-          enrolled_at: nowIso
-        }]);
+    const expiresAt = await computeBatchExpiresAt(effectiveOrder.batch_id);
+    const enrResult = await ensureActiveBatchEnrollment({
+      studentId: effectiveOrder.student_id,
+      batchId: effectiveOrder.batch_id,
+      accessSource,
+      orderId: effectiveOrder.id,
+      expiresAt,
+      nowIso
+    });
+    if (!enrResult.ok) {
+      return { ok: false, error: enrResult.error };
     }
-
-    invalidateAccessPolicyCache(effectiveOrder.student_id);
     paymentSecurityTelemetry.ordersVerified += 1;
 
     auditLogQueue.enqueue({
@@ -351,7 +415,8 @@ export function createPaymentFlowService(deps) {
       .eq('student_id', order.student_id)
       .eq('batch_id', order.batch_id);
 
-    invalidateAccessPolicyCache(order.student_id);
+    invalidateAccessPolicyCache?.(order.student_id);
+    invalidateExamAccessCaches?.(null, order.batch_id);
     paymentSecurityTelemetry.autoRevocations += 1;
 
     pushSecurityEvent({
@@ -394,6 +459,7 @@ export function createPaymentFlowService(deps) {
     releaseVoucherSlot,
     linkVoucherRedemptionOrder,
     markVoucherRedeemedForOrder,
+    ensureActiveBatchEnrollment,
     finalizeVerifiedPaymentOrder,
     revokeEnrollmentForOrder
   };

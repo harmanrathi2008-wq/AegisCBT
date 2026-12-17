@@ -369,6 +369,23 @@ export function verifyStripeWebhookSignature({
  * Creates a server-authoritative payment order on the chosen gateway (Razorpay / Cashfree / Stripe).
  * Uses `fetchImpl` injection for clean unit testing and deterministic timeout defense.
  */
+async function safeFetchGatewayJson(fetchImpl, url, options, networkErrorMessage, timeoutMs = 10000) {
+  try {
+    const res = await fetchImpl(url, {
+      ...options,
+      signal: options?.signal || AbortSignal.timeout(timeoutMs)
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, res, data };
+  } catch (err) {
+    return {
+      ok: false,
+      networkError: true,
+      error: `${networkErrorMessage}: ${err?.message || 'gateway unreachable'}`
+    };
+  }
+}
+
 export async function createGatewayOrder({
   gateway,
   amountPaise,
@@ -392,26 +409,31 @@ export async function createGatewayOrder({
       return { ok: false, error: 'Razorpay credentials are not configured on this server.' };
     }
     const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-    const res = await fetchImpl('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${auth}`,
-        'Content-Type': 'application/json'
+    const fetched = await safeFetchGatewayJson(
+      fetchImpl,
+      'https://api.razorpay.com/v1/orders',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Basic ${auth}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          amount: amountPaise,
+          currency,
+          receipt: receiptNo,
+          payment_capture: 1,
+          notes: {
+            batch_id: String(batch.id),
+            student_id: String(student.id),
+            receipt_no: receiptNo
+          }
+        })
       },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency,
-        receipt: receiptNo,
-        payment_capture: 1,
-        notes: {
-          batch_id: String(batch.id),
-          student_id: String(student.id),
-          receipt_no: receiptNo
-        }
-      }),
-      signal: AbortSignal.timeout(10000)
-    });
-    const data = await res.json().catch(() => ({}));
+      'Failed to contact Razorpay order API'
+    );
+    if (!fetched.ok) return { ok: false, error: fetched.error };
+    const { res, data } = fetched;
     if (!res.ok || !data?.id) {
       return { ok: false, error: data?.error?.description || 'Failed to create Razorpay order.' };
     }
@@ -444,30 +466,35 @@ export async function createGatewayOrder({
     const isProd = String(env.CASHFREE_ENV || 'sandbox').trim().toLowerCase() === 'production';
     const baseUrl = isProd ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
     const cfOrderId = receiptNo.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 45);
-    const res = await fetchImpl(baseUrl, {
-      method: 'POST',
-      headers: {
-        'x-client-id': appId,
-        'x-client-secret': secretKey,
-        'x-api-version': '2023-08-01',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        order_id: cfOrderId,
-        order_amount: Number((amountPaise / 100).toFixed(2)),
-        order_currency: currency,
-        customer_details: {
-          customer_id: String(student.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48),
-          customer_name: String(student.full_name || 'Student').slice(0, 80),
-          customer_email: student.email || 'student@aegiscbt.local',
-          customer_phone: String(student.phone || '9999999999').replace(/\D/g, '').slice(-10) || '9999999999'
+    const fetched = await safeFetchGatewayJson(
+      fetchImpl,
+      baseUrl,
+      {
+        method: 'POST',
+        headers: {
+          'x-client-id': appId,
+          'x-client-secret': secretKey,
+          'x-api-version': '2023-08-01',
+          'Content-Type': 'application/json'
         },
-        order_meta: returnUrl ? { return_url: returnUrl } : undefined,
-        order_note: `Batch:${batch.id}`
-      }),
-      signal: AbortSignal.timeout(10000)
-    });
-    const data = await res.json().catch(() => ({}));
+        body: JSON.stringify({
+          order_id: cfOrderId,
+          order_amount: Number((amountPaise / 100).toFixed(2)),
+          order_currency: currency,
+          customer_details: {
+            customer_id: String(student.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48),
+            customer_name: String(student.full_name || 'Student').slice(0, 80),
+            customer_email: student.email || 'student@aegiscbt.local',
+            customer_phone: String(student.phone || '9999999999').replace(/\D/g, '').slice(-10) || '9999999999'
+          },
+          order_meta: returnUrl ? { return_url: returnUrl } : undefined,
+          order_note: `Batch:${batch.id}`
+        })
+      },
+      'Failed to contact Cashfree order API'
+    );
+    if (!fetched.ok) return { ok: false, error: fetched.error };
+    const { res, data } = fetched;
     if (!res.ok || !data?.order_id || !data?.payment_session_id) {
       return { ok: false, error: data?.message || 'Failed to create Cashfree order.' };
     }
@@ -509,16 +536,21 @@ export async function createGatewayOrder({
     params.set('payment_intent_data[metadata][receipt_no]', receiptNo);
     if (student.email) params.set('customer_email', student.email);
 
-    const res = await fetchImpl('https://api.stripe.com/v1/checkout/sessions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${secretKey}`,
-        'Content-Type': 'application/x-www-form-urlencoded'
+    const fetched = await safeFetchGatewayJson(
+      fetchImpl,
+      'https://api.stripe.com/v1/checkout/sessions',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${secretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: params.toString()
       },
-      body: params.toString(),
-      signal: AbortSignal.timeout(10000)
-    });
-    const data = await res.json().catch(() => ({}));
+      'Failed to contact Stripe checkout API'
+    );
+    if (!fetched.ok) return { ok: false, error: fetched.error };
+    const { res, data } = fetched;
     if (!res.ok || !data?.id) {
       return { ok: false, error: data?.error?.message || 'Failed to create Stripe checkout session.' };
     }
@@ -565,11 +597,14 @@ export async function fetchGatewayPaymentStatus({
     const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
 
     if (gatewayPaymentId) {
-      const pRes = await fetchImpl(`https://api.razorpay.com/v1/payments/${encodeURIComponent(gatewayPaymentId)}`, {
-        headers: { 'Authorization': `Basic ${auth}` },
-        signal: AbortSignal.timeout(10000)
-      });
-      const payment = await pRes.json().catch(() => ({}));
+      const fetchedPay = await safeFetchGatewayJson(
+        fetchImpl,
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(gatewayPaymentId)}`,
+        { headers: { 'Authorization': `Basic ${auth}` } },
+        'Failed to contact Razorpay payment API'
+      );
+      if (!fetchedPay.ok) return { ok: false, verified: false, error: fetchedPay.error };
+      const { res: pRes, data: payment } = fetchedPay;
       if (!pRes.ok || !payment?.id) {
         return { ok: false, verified: false, error: payment?.error?.description || 'Failed to fetch Razorpay payment.' };
       }
@@ -601,11 +636,14 @@ export async function fetchGatewayPaymentStatus({
     }
 
     // Reconcile via order payments endpoint
-    const oRes = await fetchImpl(`https://api.razorpay.com/v1/orders/${encodeURIComponent(gatewayOrderId)}/payments`, {
-      headers: { 'Authorization': `Basic ${auth}` },
-      signal: AbortSignal.timeout(10000)
-    });
-    const payload = await oRes.json().catch(() => ({}));
+    const fetchedOrderPays = await safeFetchGatewayJson(
+      fetchImpl,
+      `https://api.razorpay.com/v1/orders/${encodeURIComponent(gatewayOrderId)}/payments`,
+      { headers: { 'Authorization': `Basic ${auth}` } },
+      'Failed to contact Razorpay order payments API'
+    );
+    if (!fetchedOrderPays.ok) return { ok: false, verified: false, error: fetchedOrderPays.error };
+    const { res: oRes, data: payload } = fetchedOrderPays;
     if (!oRes.ok) return { ok: false, verified: false, error: 'Failed to inspect Razorpay order payments.' };
     const items = Array.isArray(payload.items) ? payload.items : [];
     const captured = items.find(
@@ -636,15 +674,20 @@ export async function fetchGatewayPaymentStatus({
     const isProd = String(env.CASHFREE_ENV || 'sandbox').trim().toLowerCase() === 'production';
     const baseUrl = isProd ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders';
 
-    const res = await fetchImpl(`${baseUrl}/${encodeURIComponent(gatewayOrderId)}`, {
-      headers: {
-        'x-client-id': appId,
-        'x-client-secret': secretKey,
-        'x-api-version': '2023-08-01'
+    const fetchedOrder = await safeFetchGatewayJson(
+      fetchImpl,
+      `${baseUrl}/${encodeURIComponent(gatewayOrderId)}`,
+      {
+        headers: {
+          'x-client-id': appId,
+          'x-client-secret': secretKey,
+          'x-api-version': '2023-08-01'
+        }
       },
-      signal: AbortSignal.timeout(10000)
-    });
-    const order = await res.json().catch(() => ({}));
+      'Failed to contact Cashfree order API'
+    );
+    if (!fetchedOrder.ok) return { ok: false, verified: false, error: fetchedOrder.error };
+    const { res, data: order } = fetchedOrder;
     if (!res.ok || !order?.order_id) {
       return { ok: false, verified: false, error: order?.message || 'Failed to fetch Cashfree order.' };
     }
@@ -655,49 +698,54 @@ export async function fetchGatewayPaymentStatus({
     if (!orderIdMatches || !amountMatches || !currencyMatches) {
       return { ok: false, verified: false, tamperDetected: true, error: 'Cashfree order ID, amount, or currency mismatch.' };
     }
-    const paid = String(order.order_status || '').toUpperCase() === 'PAID';
+    const cfOrderStatus = String(order.order_status || '').toUpperCase();
+    const paid = cfOrderStatus === 'PAID';
+    const expired = cfOrderStatus === 'EXPIRED' || cfOrderStatus === 'TERMINATED';
     let resolvedCfPaymentId = order.cf_order_id ? String(order.cf_order_id) : gatewayPaymentId;
 
     // Cross-check Cashfree order payments sub-resource when PAID to extract verified cf_payment_id
     if (paid) {
-      try {
-        const payRes = await fetchImpl(`${baseUrl}/${encodeURIComponent(gatewayOrderId)}/payments`, {
+      const fetchedCfPays = await safeFetchGatewayJson(
+        fetchImpl,
+        `${baseUrl}/${encodeURIComponent(gatewayOrderId)}/payments`,
+        {
           headers: {
             'x-client-id': appId,
             'x-client-secret': secretKey,
             'x-api-version': '2023-08-01'
-          },
-          signal: AbortSignal.timeout(8000)
-        });
-        if (payRes.ok) {
-          const payList = await payRes.json().catch(() => null);
-          if (Array.isArray(payList) && payList.length > 0) {
-            const successPay = payList.find(
-              (p) =>
-                String(p?.payment_status || '').toUpperCase() === 'SUCCESS' &&
-                Math.round(Number(p?.payment_amount || 0) * 100) === Number(expectedAmountPaise) &&
-                String(p?.payment_currency || cleanCurrency).toUpperCase() === cleanCurrency
-            );
-            if (!successPay) {
-              return {
-                ok: false,
-                verified: false,
-                tamperDetected: true,
-                error: 'Cashfree payment settlement amount or status did not match order.'
-              };
-            }
-            if (successPay.cf_payment_id) {
-              resolvedCfPaymentId = String(successPay.cf_payment_id);
-            }
+          }
+        },
+        'Failed to contact Cashfree payments sub-resource',
+        8000
+      );
+      if (fetchedCfPays.ok && fetchedCfPays.res.ok) {
+        const payList = fetchedCfPays.data;
+        if (Array.isArray(payList) && payList.length > 0) {
+          const successPay = payList.find(
+            (p) =>
+              String(p?.payment_status || '').toUpperCase() === 'SUCCESS' &&
+              Math.round(Number(p?.payment_amount || 0) * 100) === Number(expectedAmountPaise) &&
+              String(p?.payment_currency || cleanCurrency).toUpperCase() === cleanCurrency
+          );
+          if (!successPay) {
+            return {
+              ok: false,
+              verified: false,
+              tamperDetected: true,
+              error: 'Cashfree payment settlement amount or status did not match order.'
+            };
+          }
+          if (successPay.cf_payment_id) {
+            resolvedCfPaymentId = String(successPay.cf_payment_id);
           }
         }
-      } catch (_) {}
+      }
     }
 
     return {
       ok: true,
       verified: paid,
-      status: paid ? 'verified' : 'pending',
+      status: paid ? 'verified' : (expired ? 'failed' : 'pending'),
       gatewayPaymentId: resolvedCfPaymentId,
       amountPaise: fetchedMinor,
       currency: String(order.order_currency || cleanCurrency).toUpperCase()
@@ -707,11 +755,14 @@ export async function fetchGatewayPaymentStatus({
   if (gw === 'stripe') {
     const secretKey = String(env.STRIPE_SECRET_KEY || '').trim();
     if (!secretKey) return { ok: false, verified: false, error: 'Stripe key unavailable.' };
-    const res = await fetchImpl(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(gatewayOrderId)}`, {
-      headers: { 'Authorization': `Bearer ${secretKey}` },
-      signal: AbortSignal.timeout(10000)
-    });
-    const session = await res.json().catch(() => ({}));
+    const fetchedSession = await safeFetchGatewayJson(
+      fetchImpl,
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(gatewayOrderId)}`,
+      { headers: { 'Authorization': `Bearer ${secretKey}` } },
+      'Failed to contact Stripe checkout session API'
+    );
+    if (!fetchedSession.ok) return { ok: false, verified: false, error: fetchedSession.error };
+    const { res, data: session } = fetchedSession;
     if (!res.ok || !session?.id) {
       return { ok: false, verified: false, error: session?.error?.message || 'Failed to fetch Stripe checkout session.' };
     }
@@ -731,13 +782,15 @@ export async function fetchGatewayPaymentStatus({
       };
     }
     const paid = session.payment_status === 'paid';
+    const isExpired = session.status === 'expired';
     return {
       ok: true,
       verified: paid,
-      status: paid ? 'verified' : 'pending',
+      status: paid ? 'verified' : (isExpired ? 'failed' : 'pending'),
       gatewayPaymentId: session.payment_intent || session.id,
       amountPaise: Number(session.amount_total),
-      currency: String(session.currency).toUpperCase()
+      currency: String(session.currency).toUpperCase(),
+      ...(isExpired && !paid ? { error: 'Stripe checkout session has expired.' } : {})
     };
   }
 

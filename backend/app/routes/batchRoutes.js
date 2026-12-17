@@ -43,7 +43,8 @@ export function createBatchRoutes(deps) {
     canonicalFrontendOrigin,
     canonicalOrgName,
     paymentSecurityTelemetry,
-    paymentFlow
+    paymentFlow,
+    invalidateExamAccessCaches
   } = deps;
 
   const router = express.Router();
@@ -255,6 +256,7 @@ export function createBatchRoutes(deps) {
         ({ data, error } = await supabaseAdmin.from('batches').update(fallbackUpdate).eq('id', id).select().single());
       }
       if (error) throw error;
+      invalidateExamAccessCaches?.(null, id);
 
       auditLogQueue.enqueue({
         eventType: 'BATCH_POLICY_OR_PRICE_UPDATED',
@@ -280,6 +282,7 @@ export function createBatchRoutes(deps) {
       }
       const { error } = await supabaseAdmin.from('batches').delete().eq('id', id);
       if (error) throw error;
+      invalidateExamAccessCaches?.(null, id);
       return res.status(200).json({ success: true, message: 'Batch deleted' });
     } catch (err) {
       console.error('[Delete Batch Error]:', err.message);
@@ -370,7 +373,7 @@ export function createBatchRoutes(deps) {
               <tr>
                 <td>
                   <span style="font-size: 20px; font-weight: 900; color: #38bdf8; letter-spacing: 1.5px; text-transform: uppercase;">HRTA PORTAL</span>
-                  <span style="display: block; font-size: 11px; color: #94a3b8; font-weight: 600; margin-top: 2px;">${canonicalOrgName.toUpperCase()}</span>
+                  <span style="display: block; font-size: 11px; color: #94a3b8; font-weight: 600; margin-top: 2px;">${escapeHtml(String(canonicalOrgName || '').toUpperCase())}</span>
                 </td>
                 <td align="right">
                   <span style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); font-size: 10px; font-weight: 800; padding: 6px 14px; border-radius: 20px; text-transform: uppercase; letter-spacing: 1px;">
@@ -425,7 +428,7 @@ export function createBatchRoutes(deps) {
         <tr>
           <td style="padding: 24px 32px; background-color: #030712; border-top: 1px solid #1e293b; text-align: center;">
             <p style="margin: 0 0 8px 0; font-size: 11px; color: #64748b;">
-              ${canonicalOrgName} • Confidential Examination & Learning Platform
+              ${escapeHtml(canonicalOrgName)} • Confidential Examination & Learning Platform
             </p>
             <p style="margin: 0; font-size: 10px; color: #475569;">
               © ${new Date().getFullYear()} HRTA Portal. All rights reserved. Do not share your join credentials.
@@ -631,11 +634,13 @@ export function createBatchRoutes(deps) {
         }
         invalidateAccessPolicyCache(effectiveStudentId);
         if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
+        invalidateExamAccessCaches?.(null, bData.id);
         return res.status(200).json({ success: true, enrollment: insData ? insData[0] : null, batchTitle: bData.title, batchId: bData.id });
       }
 
       invalidateAccessPolicyCache(effectiveStudentId);
       if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
+      invalidateExamAccessCaches?.(null, bData.id);
       return res.status(200).json({ success: true, enrollment: data ? data[0] : null, batchTitle: bData.title, batchId: bData.id });
     } catch (err) {
       console.error('[Batch Enroll] Error:', err.message);
@@ -775,11 +780,13 @@ export function createBatchRoutes(deps) {
         }
         invalidateAccessPolicyCache(effectiveStudentId);
         if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
+        invalidateExamAccessCaches?.(null, bData.id);
         return res.status(200).json({ success: true, enrollment: insData ? insData[0] : null, batchTitle: bData.title, batchId: bData.id });
       }
 
       invalidateAccessPolicyCache(effectiveStudentId);
       if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
+      invalidateExamAccessCaches?.(null, bData.id);
       return res.status(200).json({ success: true, enrollment: data ? data[0] : null, batchTitle: bData.title, batchId: bData.id });
     } catch (err) {
       console.error('[Batch Enroll ID] Error:', err.message);

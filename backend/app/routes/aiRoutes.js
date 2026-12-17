@@ -11,7 +11,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import aiService from '../services/ai/aiService.js';
 import tursoService from '../services/ai/tursoService.js';
 import { isTursoConfigured } from '../config/turso.js';
-import { escapeHtml, sanitizePostgrestValue, stripSqlLikeWildcards, isAdminRole, isActiveEnrollmentStatus } from '../../../services/securityUtils.js';
+import { escapeHtml, sanitizePostgrestValue, stripSqlLikeWildcards, isAdminRole, isActiveEnrollmentStatus, getPrimaryJwtSecret, deriveScopedHmacKey } from '../../../services/securityUtils.js';
 import { sanitizeStudentAssetSlug, validateSafeCloudinaryUrl } from '../../../services/securityHardeningHelpers.js';
 import { decryptData } from '../../../services/cryptoService.js';
 import { invalidateAccessPolicyCache } from '../../../services/accessPolicyService.js';
@@ -190,7 +190,7 @@ async function dispatchQuotaEmail(req, toEmail, studentName, type, details = {})
       <p style="font-size:13px;color:#94a3b8;">This daily quota ensures high-speed availability and fairness across all enrolled batch candidates. Your access resets automatically at 12:00 AM IST, or an academic administrator can unlock your limit sooner.</p>
     </div>
     <div style="background:#090d16;padding:14px;text-align:center;font-size:11px;color:#64748b;border-top:1px solid #1e293b;">
-      ${process.env.ORG_NAME || 'HRTA AEGIS'} &bull; Academic Intelligence Gateway
+      ${escapeHtml(process.env.ORG_NAME || 'HRTA AEGIS')} &bull; Academic Intelligence Gateway
     </div>
   </div>
 </body>
@@ -216,12 +216,12 @@ async function dispatchQuotaEmail(req, toEmail, studentName, type, details = {})
       <p style="margin-top:0;">Hello <strong>${safeStudentName}</strong>,</p>
       <p>An administrator has manually reset your AI Doubt Solver limit. Your daily quota cooldown has been lifted and your query allocation is refreshed immediately.</p>
       <div style="margin:20px 0;text-align:center;">
-        <a href="${portalOrigin}/student/dashboard" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:8px;">Open Batch Workspace</a>
+        <a href="${escapeHtml(portalOrigin)}/student/dashboard" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:8px;">Open Batch Workspace</a>
       </div>
       <p style="font-size:13px;color:#94a3b8;">You may now continue submitting your academic problem doubts.</p>
     </div>
     <div style="background:#090d16;padding:14px;text-align:center;font-size:11px;color:#64748b;border-top:1px solid #1e293b;">
-      ${process.env.ORG_NAME || 'HRTA AEGIS'} &bull; Academic Intelligence Gateway
+      ${escapeHtml(process.env.ORG_NAME || 'HRTA AEGIS')} &bull; Academic Intelligence Gateway
     </div>
   </div>
 </body>
@@ -245,11 +245,26 @@ function decryptStudentFieldSafe(value) {
   return value;
 }
 
+function computeAiEmailBlindHash(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) return null;
+  try {
+    const key = (process.env.DATA_ENCRYPTION_KEY || getPrimaryJwtSecret() || '').trim();
+    if (!key) return null;
+    return crypto
+      .createHmac('sha256', deriveScopedHmacKey(key, 'student_email_blind_index'))
+      .update(cleanEmail)
+      .digest('hex');
+  } catch (_) {
+    return null;
+  }
+}
+
 async function findStudentByEncryptedEmail(targetEmail, supabaseAdmin) {
   const normalized = String(targetEmail || '').trim().toLowerCase();
   if (!normalized || !normalized.includes('@') || !supabaseAdmin) return null;
 
-  // Fast plaintext lookup first
+  // 1. Fast plaintext lookup first
   const safeEmail = stripSqlLikeWildcards(sanitizePostgrestValue(normalized));
   if (safeEmail) {
     const { data: plainMatch } = await supabaseAdmin
@@ -261,14 +276,40 @@ async function findStudentByEncryptedEmail(targetEmail, supabaseAdmin) {
     if (plainMatch) return plainMatch;
   }
 
-  // Bounded paginated encrypted email fallback (AES-256-GCM uses random IVs)
+  // 2. O(1) indexed email_blind_hash lookup (skips cleanly if column is not yet migrated)
+  const blindHash = computeAiEmailBlindHash(normalized);
+  if (blindHash) {
+    try {
+      const { data: hashMatch, error: hashErr } = await supabaseAdmin
+        .from('students')
+        .select('id, application_id, roll_no, email, status, full_name')
+        .eq('email_blind_hash', blindHash)
+        .limit(1)
+        .maybeSingle();
+      if (!hashErr && hashMatch) {
+        const decEmail = String(decryptStudentFieldSafe(hashMatch?.email) || '').trim().toLowerCase();
+        if (!decEmail || decEmail === normalized) {
+          return hashMatch;
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3. Keyset-paginated encrypted email fallback (avoids 5,000-row cliff for 100k tenants)
   const pageSize = 500;
-  for (let offset = 0; offset < 5000; offset += pageSize) {
-    const { data: rows, error } = await supabaseAdmin
+  const maxPages = 200;
+  let cursorId = null;
+  for (let page = 0; page < maxPages; page++) {
+    let query = supabaseAdmin
       .from('students')
       .select('id, application_id, roll_no, email, status, full_name')
+      .not('email', 'is', null)
       .order('id', { ascending: true })
-      .range(offset, offset + pageSize - 1);
+      .limit(pageSize);
+    if (cursorId) {
+      query = query.gt('id', cursorId);
+    }
+    const { data: rows, error } = await query;
     if (error || !Array.isArray(rows) || rows.length === 0) break;
     for (const row of rows) {
       const decEmail = String(decryptStudentFieldSafe(row?.email) || '').trim().toLowerCase();
@@ -276,7 +317,8 @@ async function findStudentByEncryptedEmail(targetEmail, supabaseAdmin) {
         return row;
       }
     }
-    if (rows.length < pageSize) break;
+    cursorId = rows[rows.length - 1].id;
+    if (!cursorId || rows.length < pageSize) break;
   }
   return null;
 }
