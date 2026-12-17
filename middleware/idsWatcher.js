@@ -59,23 +59,42 @@ export function idsWatcherMiddleware(req, res, next) {
         if (req._aegisThreatLogged) return;
 
         // Escalate repeated auth failures (401/403) on login/OTP/admin endpoints
+        const lowerPath = path.toLowerCase();
+        const isAdminAuthPath =
+          lowerPath.startsWith('/api/admin') ||
+          lowerPath.startsWith('/api/superadmin') ||
+          lowerPath.includes('admin-otp');
+        const isStudentNatAuthPath =
+          lowerPath.startsWith('/api/student/') ||
+          lowerPath.includes('student-otp') ||
+          lowerPath === '/api/verify-otp';
         const isAuthSensitive =
-          path.includes('/login') ||
-          path.includes('/verify-') ||
-          path.includes('/send-') ||
-          path.startsWith('/api/admin') ||
-          path.startsWith('/api/superadmin');
+          isAdminAuthPath ||
+          isStudentNatAuthPath ||
+          lowerPath.includes('/login') ||
+          lowerPath.includes('/verify-') ||
+          lowerPath.includes('/send-');
 
         if ((status === 401 || status === 403) && isAuthSensitive) {
           distributedIncrWithWindow(`ids:authfail:${ip}`, 300).then((win) => {
-            if (win.count >= 5) {
+            const minThreshold = isStudentNatAuthPath ? 25 : 5;
+            if (win.count >= minThreshold) {
               const evt = {
-                severity: win.count >= 12 ? 'critical' : 'high',
+                severity: win.count >= (isStudentNatAuthPath ? 60 : 12) ? 'critical' : 'high',
                 alert_type: 'AUTH_BRUTE_FORCE',
-                threat_score: win.count >= 12 ? 90 : 80,
+                threat_score: win.count >= (isStudentNatAuthPath ? 60 : 12) ? 90 : 80,
                 description: `IDS Watch: Repeated auth/access failures (${win.count} in 5m) targeting ${path}`,
                 ip_address: ip,
-                metadata: { path, status, method: req.method, count5m: win.count, userAgent, durationMs: Date.now() - startedAt }
+                // Never IP-ban an entire campus NAT router when multiple students mistype passwords; per-account lockouts handle brute-force
+                metadata: {
+                  path,
+                  status,
+                  method: req.method,
+                  count5m: win.count,
+                  userAgent,
+                  durationMs: Date.now() - startedAt,
+                  autoBanExempt: isStudentNatAuthPath
+                }
               };
               pushSecurityEvent(evt);
               recordSignal({ ...evt, timestamp: new Date().toISOString() });

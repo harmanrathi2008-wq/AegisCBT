@@ -139,12 +139,26 @@ export async function evaluateSoarPlaybook(rawEvent, hooksOverride = null) {
   const actionsTaken = [];
   const ip = scored.ip_address;
   const meta = rawEvent.metadata || scored.raw_metadata || {};
+  const eventPath = String(meta?.path || rawEvent?.endpoint || '').split('?')[0].toLowerCase();
+  // Protect shared school/coaching NAT exam halls from collateral IP bans caused by single-student anomalies
+  const isExamOrStudentNatSafePath = (
+    eventPath.startsWith('/api/student/exams/') ||
+    eventPath === '/api/submit-exam' ||
+    eventPath === '/api/exam-heartbeat' ||
+    eventPath === '/api/session-heartbeat' ||
+    eventPath.startsWith('/api/proctoring/') ||
+    eventPath.startsWith('/api/subjective-paper/') ||
+    eventPath === '/api/student/login' ||
+    eventPath === '/api/send-student-otp' ||
+    eventPath === '/api/verify-otp'
+  );
+  const ipAutoBanExempt = Boolean(meta?.autoBanExempt || isExamOrStudentNatSafePath);
 
   try {
     // Playbook 1: Instant Edge Containment (Critical Score >= 85 for explicit attacks / canary / zero-day)
     const isCriticalContainment =
       scored.threat_score >= 85 &&
-      !meta?.autoBanExempt &&
+      !ipAutoBanExempt &&
       scored.alert_type !== 'IP_BANNED' &&
       scored.alert_type !== 'BLOCKED_IP_ATTEMPT' &&
       scored.alert_type !== 'DLP_EGRESS_BLOCK' &&
@@ -194,7 +208,7 @@ export async function evaluateSoarPlaybook(rawEvent, hooksOverride = null) {
     if (
       !actionsTaken.includes('AUTO_BAN_IP') &&
       !isProtectedLocalIp(ip) &&
-      !meta?.autoBanExempt &&
+      !ipAutoBanExempt &&
       scored.threat_score >= 50 &&
       scored.alert_type !== 'BLOCKED_IP_ATTEMPT' &&
       scored.alert_type !== 'IP_BANNED' &&

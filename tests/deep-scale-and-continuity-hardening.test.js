@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import { NatAwareDualBucketLimiter } from '../services/natAwareRateLimit.js';
 import { hashVoucherCode } from '../services/paymentService.js';
+import { evaluateSoarPlaybook } from '../services/soarEngine.js';
 import {
   enqueueOfflineDraft,
   getQueuedOfflineDraft,
@@ -167,4 +168,42 @@ test('Migration 47 SQL locks down active_visitor_sessions RLS and adds 100k comp
   assert.ok(content.includes('idx_pa_student_exam_status'));
   assert.ok(content.includes('idx_elr_student_exam_status'));
   assert.ok(content.includes('idx_questions_exam_order'));
+});
+
+test('SOAR engine never IP-bans shared school NAT routers on student exam/login paths, while banning admin/canary probes', async () => {
+  let bannedIps = [];
+  const banIpFn = async (ip) => {
+    bannedIps.push(ip);
+    return true;
+  };
+
+  // Student exam path mistypes/anomalies must NOT ban shared campus NAT IP
+  const examOutcome = await evaluateSoarPlaybook({
+    ip_address: '198.51.100.44',
+    alert_type: 'AUTH_BRUTE_FORCE',
+    severity: 'critical',
+    threat_score: 95,
+    description: 'Repeated failure on exam login behind school NAT',
+    endpoint: '/api/student/login',
+    metadata: { path: '/api/student/login' }
+  }, { banIpFn });
+  assert.equal(examOutcome.actionsTaken.includes('AUTO_BAN_IP'), false);
+  assert.equal(bannedIps.length, 0);
+
+  // Canary / SQLi attack on non-exam path MUST still auto-ban IP
+  const attackOutcome = await evaluateSoarPlaybook({
+    ip_address: '198.51.100.99',
+    alert_type: 'CANARY_TRAP_TRIGGERED',
+    severity: 'critical',
+    threat_score: 98,
+    description: 'Honeytrap endpoint accessed',
+    endpoint: '/.env.production',
+    metadata: { path: '/.env.production' }
+  }, { banIpFn });
+  assert.equal(attackOutcome.actionsTaken.includes('AUTO_BAN_IP'), true);
+  assert.deepEqual(bannedIps, ['198.51.100.99']);
+
+  const idsSrc = readRel('middleware/idsWatcher.js');
+  assert.ok(idsSrc.includes('isStudentNatAuthPath'));
+  assert.ok(idsSrc.includes('autoBanExempt: isStudentNatAuthPath'));
 });
