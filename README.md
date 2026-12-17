@@ -41,7 +41,7 @@ cp .env.example .env
 ```
 
 ### 2. Apply Migrations & Create Super Admin
-Run `supabase/migrations/` in order (starting with `05_hrta_shield_schema.sql` and ending with `46_outbound_webhooks_persistence.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)).
+Run `node scripts/setup-db.js --apply` (or execute `supabase/migrations/` in order from `05_hrta_shield_schema.sql` through `47_rls_telemetry_lockdown_and_scale_indexes.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)).
 
 ### 3. Start Full-Stack Dev Server (Port 3000)
 ```bash
@@ -68,7 +68,7 @@ npm run dev
 
 - **[docs/PLATFORM_ARCHITECTURE_AND_GUIDE.md](./docs/PLATFORM_ARCHITECTURE_AND_GUIDE.md)** — Complete feature reference, frontend/backend/database interconnection map, middleware pipeline, and integration hook-up cookbook.
 - **[THREAT_MODEL.md](./THREAT_MODEL.md)** — Honest trust boundaries, free-tier operational ceilings & mid-exam failure behavior, key management/KMS guidance, and regional student-privacy compliance (DPDP, GDPR, FERPA).
-- **[SELF_HOSTING.md](./SELF_HOSTING.md)** — Step-by-step domain setup, migration order (`05` → `46`), backup/restore workflows, and optional integrations.
+- **[SELF_HOSTING.md](./SELF_HOSTING.md)** — Step-by-step domain setup, migration order (`05` → `47`), backup/restore workflows, and optional integrations.
 - **[security.md](./security.md)** — Database RLS policy overview and append-only audit enforcement.
 
 ---

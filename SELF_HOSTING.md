@@ -66,7 +66,7 @@ cp .env.example .env
    > 2. `03_immutable_signed_logs.sql` → `04_security_hardening.sql` → `06_peak_security_hardening.sql`
    > 3. `07_multitenant_ai_proctoring_schema.sql` → `07_subjective_unified_system.sql`
    > 4. `08_proctoring_policy_and_review.sql` → `08_student_batches_and_access.sql`
-   > 5. `09_` through `46_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → `40_` → `41_` → `42_` → `43_` → `44_` → `45_schema_reconciliation_and_rls_cleanup.sql` → `46_outbound_webhooks_persistence.sql`).
+   > 5. `09_` through `47_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → `40_` → `41_` → `42_` → `43_` → `44_` → `45_schema_reconciliation_and_rls_cleanup.sql` → `46_outbound_webhooks_persistence.sql` → `47_rls_telemetry_lockdown_and_scale_indexes.sql`).
 
 4. **Verify RLS Policies & Immutability Automatically:**
    ```bash

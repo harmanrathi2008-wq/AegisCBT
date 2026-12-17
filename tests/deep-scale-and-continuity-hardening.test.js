@@ -142,11 +142,17 @@ test('backend routes fix effectiveStudentId enrollment, chunked analytics, and b
   assert.ok(proctorSrc.includes(".eq('exam_id', examId).limit(5000)"));
 });
 
-test('server.js bounds resendClientPool, replaces Math.random relay ID, and removes stale bun.lock scan', () => {
+test('server.js bounds resendClientPool, replaces Math.random relay ID, removes stale bun.lock scan, and uses NAT-safe student IP ceilings', () => {
   const srvSrc = readRel('server.js');
   assert.ok(srvSrc.includes('setBoundedMapEntry(resendClientPool, apiKey, new Resend(apiKey), 500)'));
   assert.ok(srvSrc.includes("crypto.randomBytes(4).toString('hex')"));
   assert.equal(srvSrc.includes('hasBunLock'), false);
+  // Ensure school exam halls sharing a NAT IP are never throttled at 5 or 10 requests/min on student login/OTP/scorecard
+  assert.ok(srvSrc.includes("ipPrefix: 'student_otp:ip',\n    targetPrefix: 'student_otp:app',\n    ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 600") ||
+            srvSrc.includes("ipPrefix: 'student_otp:ip',\r\n    targetPrefix: 'student_otp:app',\r\n    ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 600"));
+  assert.ok(srvSrc.includes("ipPrefix: 'dob_login:ip'") && !srvSrc.includes("ipPrefix: 'dob_login:ip',\n      targetPrefix: 'dob_login:app',\n      ipMax: 10"));
+  assert.ok(srvSrc.includes("ipPrefix: 'pub_scorecard:ip'") && !srvSrc.includes("ipPrefix: 'pub_scorecard:ip',\n      targetPrefix: 'pub_scorecard:global',\n      ipMax: 15"));
+  assert.ok(srvSrc.includes("ipPrefix: 'apply_student:ip'") && !srvSrc.includes("ipPrefix: 'apply_student:ip',\n    targetPrefix: 'apply_student:email',\n    ipMax: 5"));
 });
 
 test('Migration 47 SQL locks down active_visitor_sessions RLS and adds 100k composite indexes', () => {

@@ -5163,13 +5163,13 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
     });
   }
 
-  // Dual-Layer Rate Limiter: max 5/min per IP, max 3/min per target candidate/application ID
+  // Dual-Layer Rate Limiter: tight per-Application ID cap (3/min), generous shared-NAT IP ceiling for school labs
   const dualCheck = await checkDualRateLimit({
     ip,
     targetId: cleanAppId,
     ipPrefix: 'student_otp:ip',
     targetPrefix: 'student_otp:app',
-    ipMax: 5,
+    ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 600,
     targetMax: 3,
     windowSeconds: 60,
     supabaseAdmin
@@ -7862,14 +7862,14 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
 
     const clientIp = req.realIp || extractRealClientIp(req) || '127.0.0.1';
 
-    // Dual-layer rate limiting: max 15 requests per minute per IP for public verification (both QR and search)
+    // Dual-layer rate limiting: generous NAT headroom for campus result labs (both QR and search)
     const rateCheck = await checkDualRateLimit({
       ip: clientIp,
       targetId: 'public_scorecard',
       ipPrefix: 'pub_scorecard:ip',
       targetPrefix: 'pub_scorecard:global',
-      ipMax: 15,
-      targetMax: 120,
+      ipMax: Number(process.env.SCORE_NAT_IP_MAX_PER_MIN) || 300,
+      targetMax: 1200,
       windowSeconds: 60,
       supabaseAdmin
     });
@@ -10190,13 +10190,13 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
       });
     }
 
-    // 2. Dual-Layer Rate Limiting: max 10/min per IP, max 3/min per targeted application ID
+    // 2. Dual-Layer Rate Limiting: generous shared exam-hall NAT IP ceiling + tight 3/min per Application ID
     const dualCheck = await checkDualRateLimit({
       ip,
       targetId: cleanAppId,
       ipPrefix: 'dob_login:ip',
       targetPrefix: 'dob_login:app',
-      ipMax: 10,
+      ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 600,
       targetMax: 3,
       windowSeconds: 60,
       supabaseAdmin
@@ -12805,13 +12805,13 @@ app.post('/api/apply-student', appSubmitLimiter, verifyTurnstileToken, async (re
     return res.status(400).json({ error: 'Invalid email address format.' });
   }
 
-  // Dual-Layer Rate Limiter: max 5/min per IP, max 3/min per applicant email
+  // Dual-Layer Rate Limiter: generous school-lab NAT ceiling, tight 3/min per applicant email
   const dualCheck = await checkDualRateLimit({
     ip,
     targetId: applicantEmail,
     ipPrefix: 'apply_student:ip',
     targetPrefix: 'apply_student:email',
-    ipMax: 5,
+    ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 300,
     targetMax: 3,
     windowSeconds: 60,
     supabaseAdmin

@@ -72,6 +72,13 @@ test('RLS static audit: Migration 39 makes signed_audit_logs unconditionally app
   assert.doesNotMatch(mig39, /current_setting\s*\(\s*'hrta\.allow_audit_maintenance'/i);
 });
 
+test('RLS static audit: Migration 47 locks down active_visitor_sessions from anon and non-admin readers', () => {
+  const mig47 = fs.readFileSync(path.join(MIGRATIONS_DIR, '47_rls_telemetry_lockdown_and_scale_indexes.sql'), 'utf8');
+  assert.match(mig47, /DROP\s+POLICY\s+IF\s+EXISTS\s+"anon_read_active_sessions"\s+ON\s+public\.active_visitor_sessions/i);
+  assert.match(mig47, /CREATE\s+POLICY\s+"admin_read_all_active_sessions"\s+ON\s+public\.active_visitor_sessions/i);
+  assert.match(mig47, /SELECT\s+1\s+FROM\s+public\.admins\s+WHERE\s+admins\.id\s*=\s*auth\.uid\(\)/i);
+});
+
 // Live Multi-Role RLS Integration Suite (runs automatically when Supabase credentials are configured)
 const hasLiveSupabase = Boolean(
   process.env.SUPABASE_URL &&
@@ -106,4 +113,49 @@ test('RLS live role isolation: service_role cannot UPDATE or DELETE signed_audit
       .eq('id', rows[0].id);
     assert.ok(deleteErr, 'DELETE on signed_audit_logs must be rejected by immutability trigger/privileges');
   }
+});
+
+const hasCandidateLiveCreds = Boolean(
+  hasLiveSupabase &&
+  process.env.TEST_CANDIDATE_EMAIL &&
+  process.env.TEST_CANDIDATE_PASSWORD
+);
+
+test('RLS live role isolation: authenticated candidate cannot read admin tables, audit logs, or visitor sessions', { skip: !hasCandidateLiveCreds }, async () => {
+  const candidateClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
+  const { data: authData, error: signInErr } = await candidateClient.auth.signInWithPassword({
+    email: process.env.TEST_CANDIDATE_EMAIL,
+    password: process.env.TEST_CANDIDATE_PASSWORD
+  });
+  assert.equal(signInErr, null, 'Candidate test user sign-in must succeed');
+  assert.ok(authData?.session?.access_token, 'Candidate JWT session required');
+
+  for (const restrictedTable of ['admins', 'signed_audit_logs', 'signed_audit_checkpoints', 'active_visitor_sessions', 'outbound_webhook_endpoints']) {
+    const { data, error } = await candidateClient.from(restrictedTable).select('*').limit(1);
+    const blockedOrEmpty = Boolean(error) || !data || data.length === 0;
+    assert.equal(blockedOrEmpty, true, `Authenticated candidate must not read ${restrictedTable}`);
+  }
+});
+
+const hasStaffLiveCreds = Boolean(
+  hasLiveSupabase &&
+  process.env.TEST_STAFF_EMAIL &&
+  process.env.TEST_STAFF_PASSWORD
+);
+
+test('RLS live role isolation: authenticated staff/admin can read active_visitor_sessions but cannot mutate signed_audit_logs', { skip: !hasStaffLiveCreds }, async () => {
+  const staffClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
+  const { error: signInErr } = await staffClient.auth.signInWithPassword({
+    email: process.env.TEST_STAFF_EMAIL,
+    password: process.env.TEST_STAFF_PASSWORD
+  });
+  assert.equal(signInErr, null, 'Staff test user sign-in must succeed');
+
+  const { error: readErr } = await staffClient.from('active_visitor_sessions').select('session_id').limit(1);
+  assert.equal(readErr, null, 'Authenticated admin/staff should be able to read active_visitor_sessions');
+
+  const { error: writeAuditErr } = await staffClient
+    .from('signed_audit_logs')
+    .insert({ event_type: 'RLS_TEST', description: 'Should fail for non-service role' });
+  assert.ok(writeAuditErr, 'Staff user must not directly write signed_audit_logs via PostgREST');
 });
