@@ -15505,8 +15505,8 @@ app.get('/api/student/exams-overview', verifyUserJWT, async (req, res) => {
 
     const [examsRes, resultsRes, assignRes, lateRes, enrRes] = await Promise.all([
       supabaseAdmin
-        .from('published_exams')
-        .select('id, title, description, subject, duration_minutes, exam_type, correct_marks, negative_marks, total_marks, passing_percentage, status, start_datetime, end_datetime, lifetime_access, enable_proctoring, enable_ai_proctoring, created_at')
+        .from('exams')
+        .select('id, title, description, subject, duration_minutes, exam_type, correct_marks, negative_marks, total_marks, passing_percentage, status, start_datetime, end_datetime, lifetime_access, enable_proctoring, enable_ai_proctoring, strict_mode, created_at')
         .eq('status', 'published')
         .order('start_datetime', { ascending: true }),
       supabaseAdmin
@@ -16353,7 +16353,7 @@ async function resolveStudentIdentity(req) {
   if (isUuid) {
     const { data } = await supabaseAdmin
       .from('students')
-      .select('id, full_name, application_id, study_streak')
+      .select('id, full_name, application_id')
       .eq('id', rawId)
       .maybeSingle();
     if (data) return data;
@@ -16363,7 +16363,7 @@ async function resolveStudentIdentity(req) {
   if (safeRawId) {
     const { data } = await supabaseAdmin
       .from('students')
-      .select('id, full_name, application_id, study_streak')
+      .select('id, full_name, application_id')
       .or(`application_id.eq.${safeRawId},email.eq.${safeRawId}`)
       .limit(1)
       .maybeSingle();
@@ -18570,7 +18570,7 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
       annQuery.order('created_at', { ascending: false }).limit(6),
       matQuery.order('created_at', { ascending: false }).limit(6),
       supabaseAdmin.from('batch_policies').select('*').eq('batch_id', batchId).maybeSingle(),
-      supabaseAdmin.from('exam_results').select('id, exam_id, total_score, score, total_marks, percentage, correct_count, wrong_count, unattempted_count, answers, status, created_at, started_at, completed_at').eq('student_id', sId).order('created_at', { ascending: false })
+      supabaseAdmin.from('exam_results').select('id, exam_id, total_score, score, total_marks, percentage, correct_count, wrong_count, unattempted_count, answers, status, created_at, started_at, submitted_at').eq('student_id', sId).order('created_at', { ascending: false })
     ]);
 
     const batch = (bRes.status === 'fulfilled' && bRes.value.data) ? bRes.value.data : null;

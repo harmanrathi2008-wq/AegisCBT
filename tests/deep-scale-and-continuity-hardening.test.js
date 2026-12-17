@@ -498,4 +498,26 @@ test('Proctoring activation bypasses and split-brain checks remain closed across
   }
 });
 
+test('Migration 48 reconciles critical schema parity, ON CONFLICT unique constraints, and broken server queries', () => {
+  const srvSrc = readRel('server.js');
+  assert.equal(srvSrc.includes(", 'completed_at'") || srvSrc.includes(', completed_at'), false, 'exam_results batch dashboard must query submitted_at rather than nonexistent completed_at');
+  assert.equal(srvSrc.includes(".select('id, full_name, application_id, study_streak')"), false, 'resolveStudentIdentity must not select study_streak if missing on minimal schema');
+  assert.equal(srvSrc.includes(".from('published_exams')\n        .select('id, title, description, subject, duration_minutes, exam_type"), false, '/api/student/exams-overview must query exams directly cleanly');
+
+  const m48 = readRel('supabase/migrations/48_complete_schema_and_constraint_reconciliation.sql');
+  for (const requiredToken of [
+    'ADD COLUMN IF NOT EXISTS start_datetime TIMESTAMPTZ',
+    'ADD COLUMN IF NOT EXISTS mfa_secret TEXT',
+    'uq_personal_assignments_student_exam',
+    'uq_proctor_locks_student_exam',
+    'CREATE TABLE IF NOT EXISTS public.audit_logs',
+    'CREATE TABLE IF NOT EXISTS public.batch_students',
+    'ADD COLUMN IF NOT EXISTS proctoring_strictness TEXT',
+    'DROP VIEW IF EXISTS public.published_exams'
+  ]) {
+    assert.ok(m48.includes(requiredToken), `Migration 48 must include ${requiredToken}`);
+  }
+});
+
+
 
