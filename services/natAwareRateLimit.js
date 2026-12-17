@@ -12,6 +12,7 @@
  */
 
 import crypto from 'crypto';
+import { setBoundedMapEntry } from './distributedStore.js';
 
 function hashIdentifier(raw) {
   return crypto
@@ -83,12 +84,14 @@ export class NatAwareDualBucketLimiter {
     windowMs = 60 * 1000,
     identityMax = 15,
     ipMax = 600,
-    anonymousIpMax = 90
+    anonymousIpMax = 90,
+    maxEntries = 100_000
   } = {}) {
     this.windowMs = windowMs;
     this.identityMax = identityMax;
     this.ipMax = ipMax;
     this.anonymousIpMax = anonymousIpMax;
+    this.maxEntries = maxEntries;
     this.buckets = new Map();
   }
 
@@ -96,7 +99,7 @@ export class NatAwareDualBucketLimiter {
     let rec = this.buckets.get(key);
     if (!rec || nowMs >= rec.resetAt) {
       rec = { count: 1, resetAt: nowMs + this.windowMs };
-      this.buckets.set(key, rec);
+      setBoundedMapEntry(this.buckets, key, rec, this.maxEntries);
       return { allowed: true, count: 1, limit, resetAt: rec.resetAt };
     }
     rec.count += 1;

@@ -3,12 +3,12 @@ import { extractRealClientIp } from './blockManager.js';
 import {
   setBoundedMapEntry,
   isRedisConfigured,
-  distributedGet,
   distributedSet,
-  distributedIncrWithWindow
+  distributedIncrWithWindow,
+  executeRedisPipeline
 } from '../services/distributedStore.js';
 
-const MAX_RATE_LIMIT_CACHE_ENTRIES = 25_000;
+const MAX_RATE_LIMIT_CACHE_ENTRIES = 100_000;
 
 // Bounded in-memory token bucket/sliding-window rate limiter
 // Key format: type:identifier
@@ -53,13 +53,31 @@ export function advancedRateLimiter(options = {}) {
     const userId = req.user?.id || 'anonymous';
     const appId = String(req.body?.applicationId || req.body?.application_id || req.headers['x-application-id'] || '').trim().toLowerCase();
     const sessionId = req.headers['x-session-id'] || 'no-session';
-    const userAgent = req.headers['user-agent'] || '';
-    const fingerprint = req.headers['x-fingerprint'] || crypto.createHash('sha256').update(clientIp + userAgent).digest('hex');
+    const userAgent = String(req.headers['user-agent'] || '');
+    const acceptLang = String(req.headers['accept-language'] || '');
+    // Server-derived fingerprint only (never trust client-supplied x-fingerprint header, which can be rotated)
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(`${clientIp}|${userAgent}|${acceptLang}`)
+      .digest('hex')
+      .slice(0, 32);
+
+    const reqPath = String(req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+    const isExamContinuityPath = (
+      reqPath.startsWith('/api/student/exams/') ||
+      reqPath === '/api/submit-exam' ||
+      reqPath === '/api/exam-heartbeat' ||
+      reqPath === '/api/session-heartbeat' ||
+      reqPath.startsWith('/api/proctoring/') ||
+      reqPath.startsWith('/api/subjective-paper/')
+    );
 
     // 2. Define active tracking specs with NAT-safe per-dimension ceilings
-    const trackingSpecs = [
-      { key: `ip:${clientIp}`, limit: ipMax }
-    ];
+    const trackingSpecs = [];
+    // Never fail exam-continuity routes on shared campus NAT IP exhaustion; enforce per-identity instead
+    if (!isExamContinuityPath) {
+      trackingSpecs.push({ key: `ip:${clientIp}`, limit: ipMax });
+    }
     if (userId !== 'anonymous') {
       trackingSpecs.push({ key: `user:${userId}`, limit: max });
     }
@@ -87,44 +105,51 @@ export function advancedRateLimiter(options = {}) {
       }
     }
 
-    // Parallel distributed block check when Redis is configured
+    // Batched distributed block check (1 Upstash pipeline round-trip instead of N)
     if (useRedis && trackingSpecs.length > 0) {
-      const remoteBlocks = await Promise.all(
-        trackingSpecs.map(async ({ key, limit }) => ({
-          key,
-          limit,
-          blockedUntilStr: await distributedGet(`advrl:block:${key}`)
-        }))
+      const blockPipe = await executeRedisPipeline(
+        trackingSpecs.map(({ key }) => ['GET', `advrl:block:${key}`])
       );
-      for (const { key, limit, blockedUntilStr } of remoteBlocks) {
-        if (blockedUntilStr && Number(blockedUntilStr) > now) {
-          const until = Number(blockedUntilStr);
-          setBoundedMapEntry(
-            rateLimitCache,
-            key,
-            { count: limit + 1, resetTime: until, blockedUntil: until },
-            MAX_RATE_LIMIT_CACHE_ENTRIES
-          );
-          return res.status(429).json({
-            error: 'Rate limit exceeded. Temporary access block is active.',
-            resetTime: new Date(until).toISOString()
-          });
+      if (blockPipe.ok && Array.isArray(blockPipe.results)) {
+        for (let i = 0; i < trackingSpecs.length; i++) {
+          const { key, limit } = trackingSpecs[i];
+          const blockedUntilStr = blockPipe.results[i]?.result;
+          if (blockedUntilStr && Number(blockedUntilStr) > now) {
+            const until = Number(blockedUntilStr);
+            setBoundedMapEntry(
+              rateLimitCache,
+              key,
+              { count: limit + 1, resetTime: until, blockedUntil: until },
+              MAX_RATE_LIMIT_CACHE_ENTRIES
+            );
+            return res.status(429).json({
+              error: 'Rate limit exceeded. Temporary access block is active.',
+              resetTime: new Date(until).toISOString()
+            });
+          }
         }
       }
     }
 
-    // 3. Process requests and update window (parallelized in Redis mode)
+    // 3. Process requests and update window (1 batched Redis pipeline in Redis mode)
     let limitBreached = false;
     let breachedKey = '';
 
-    if (useRedis) {
-      const counts = await Promise.all(
-        trackingSpecs.map(async ({ key, limit }) => ({
-          key,
-          limit,
-          resCount: await distributedIncrWithWindow(`advrl:${key}`, windowSeconds)
-        }))
-      );
+    if (useRedis && trackingSpecs.length > 0) {
+      const incrCommands = [];
+      for (const { key } of trackingSpecs) {
+        const redisKey = `advrl:${key}`;
+        incrCommands.push(['INCR', redisKey]);
+        incrCommands.push(['EXPIRE', redisKey, String(windowSeconds), 'NX']);
+      }
+      const incrPipe = await executeRedisPipeline(incrCommands);
+      const counts = trackingSpecs.map(({ key, limit }, idx) => {
+        if (incrPipe.ok && Array.isArray(incrPipe.results)) {
+          const countVal = Number(incrPipe.results[idx * 2]?.result ?? 1);
+          return { key, limit, resCount: { count: countVal, backend: 'redis' } };
+        }
+        return { key, limit, resCount: { backend: 'redis_unavailable' } };
+      });
       const blockWrites = [];
       for (const { key, limit, resCount } of counts) {
         if (resCount?.backend === 'redis_unavailable') {

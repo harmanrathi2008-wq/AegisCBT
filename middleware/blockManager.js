@@ -128,7 +128,8 @@ export async function syncBlocklistFromDatabase() {
 
     lastSyncTimestamp = Date.now();
   } catch (err) {
-    console.warn('[HRTA Shield BlockManager] Sync failed:', err.message);
+    lastBlockManagerError = err?.message || String(err);
+    console.warn('[HRTA Shield BlockManager] Sync failed:', lastBlockManagerError);
   }
 }
 
@@ -432,7 +433,8 @@ export function getBlockManagerStats() {
         : policy === 'false' || policy === 'open'
           ? 'fail_open_ram_fallback'
           : 'sensitive_fail_closed_exam_fail_open',
-    activeBlockedIps: Array.from(ramBlocklistCache.keys())
+    activeBlockedSampleTruncated: ramBlocklistCache.size > 250,
+    activeBlockedIps: Array.from(ramBlocklistCache.keys()).slice(0, 250)
   };
 }
 

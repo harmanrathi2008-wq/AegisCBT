@@ -323,7 +323,7 @@ const invalidateExamReadCaches = async (examId) => {
 const resendClientPool = new Map();
 const getResendClient = (apiKey) => {
   if (!resendClientPool.has(apiKey)) {
-    resendClientPool.set(apiKey, new Resend(apiKey));
+    setBoundedMapEntry(resendClientPool, apiKey, new Resend(apiKey), 500);
   }
   return resendClientPool.get(apiKey);
 };
@@ -8937,7 +8937,7 @@ const getWebRTCSignaling = async (examSessionId, studentId) => {
   // Resilient Bounded In-Memory Relay Fallback (Zero 500 Errors)
   if (!signalingMemoryStore.has(memKey)) {
     const fresh = {
-      id: `mem_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id: `mem_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
       _memKey: memKey,
       exam_session_id: examSessionId,
       student_id: studentId,
@@ -13929,18 +13929,17 @@ app.post('/api/admin/rotate-keys', verifyAdminJWT, requireSuperAdmin, requireSte
   }
 });
 
-// Security SOC & Deep System Scanner API Router Proxy (honest bun/npm audit — never fakes 0 vulnerabilities)
+// Security SOC & Deep System Scanner API Router Proxy (honest npm audit — never fakes 0 vulnerabilities)
 app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
-  const hasBunLock = fs.existsSync(path.resolve('bun.lock')) || fs.existsSync(path.resolve('bun.lockb'));
   const hasNpmLock = fs.existsSync(path.resolve('package-lock.json'));
 
   const runAudit = () => new Promise((resolve) => {
     const isWindows = process.platform === 'win32';
-    const cmd = hasBunLock ? (isWindows ? 'bun.exe' : 'bun') : (isWindows ? 'npm.cmd' : 'npm');
-    const args = hasBunLock ? ['audit', '--json'] : ['audit', '--json'];
+    const cmd = isWindows ? 'npm.cmd' : 'npm';
+    const args = ['audit', '--json'];
 
-    if (!hasBunLock && !hasNpmLock) {
-      return resolve({ ok: false, error: 'No lockfile (bun.lock or package-lock.json) found for dependency auditing.', vulnerabilities: null });
+    if (!hasNpmLock) {
+      return resolve({ ok: false, error: 'No package-lock.json found for dependency auditing.', vulnerabilities: null });
     }
 
     try {
@@ -13958,24 +13957,10 @@ app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuper
           const jsonStart = raw.indexOf('{');
           if (jsonStart !== -1) {
             const parsed = JSON.parse(raw.substring(jsonStart));
-            // npm audit --json format
             if (parsed.metadata && parsed.metadata.vulnerabilities) {
-              return resolve({ ok: true, scanner: hasBunLock ? 'bun' : 'npm', vulnerabilities: parsed.metadata.vulnerabilities });
-            }
-            // bun audit --json format (object keyed by package name -> array of advisories)
-            if (hasBunLock && typeof parsed === 'object' && !parsed.error) {
-              const counts = { critical: 0, high: 0, moderate: 0, low: 0, info: 0 };
-              for (const advisories of Object.values(parsed)) {
-                if (!Array.isArray(advisories)) continue;
-                for (const adv of advisories) {
-                  const sev = String(adv?.severity || '').toLowerCase();
-                  if (sev in counts) counts[sev] += 1;
-                }
-              }
-              return resolve({ ok: true, scanner: 'bun', vulnerabilities: counts });
+              return resolve({ ok: true, scanner: 'npm', vulnerabilities: parsed.metadata.vulnerabilities });
             }
           }
-          // Fallback: parse plain-text bun audit summary lines if JSON output wasn't emitted
           const combined = `${stdout}\n${stderr}`;
           const critMatch = combined.match(/(\d+)\s+critical/i);
           const highMatch = combined.match(/(\d+)\s+high/i);
@@ -13984,7 +13969,7 @@ app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuper
           if (critMatch || highMatch || modMatch || lowMatch) {
             return resolve({
               ok: true,
-              scanner: hasBunLock ? 'bun' : 'npm',
+              scanner: 'npm',
               vulnerabilities: {
                 critical: Number(critMatch?.[1] || 0),
                 high: Number(highMatch?.[1] || 0),
@@ -14005,9 +13990,10 @@ app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuper
   });
 
   const runOutdated = () => new Promise((resolve) => {
+    if (!hasNpmLock) return resolve([]);
     const isWindows = process.platform === 'win32';
-    const cmd = hasBunLock ? (isWindows ? 'bun.exe' : 'bun') : (isWindows ? 'npm.cmd' : 'npm');
-    const args = hasBunLock ? ['outdated'] : ['outdated', '--json'];
+    const cmd = isWindows ? 'npm.cmd' : 'npm';
+    const args = ['outdated', '--json'];
     try {
       const proc = spawn(cmd, args, { timeout: 8000 });
       let stdout = '';

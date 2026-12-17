@@ -71,7 +71,8 @@ export function createSuperAdminRoutes(deps) {
       const { data: enrollments } = await supabaseAdmin
         .from('student_batch_enrollments')
         .select('student_id, enrolled_at, status, progress_score, students(*)')
-        .eq('batch_id', batchId);
+        .eq('batch_id', batchId)
+        .limit(10000);
 
       const enrolledStudents = (enrollments || []).map((e) => e.students).filter(Boolean);
       const studentIds = enrolledStudents.map((s) => s.id);
@@ -80,33 +81,51 @@ export function createSuperAdminRoutes(deps) {
       const attendanceMap = {};
 
       if (studentIds.length > 0) {
-        const { data: results } = await supabaseAdmin
-          .from('exam_results')
-          .select('student_id, percentage, total_score, status')
-          .in('student_id', studentIds);
+        const CHUNK_SIZE = 200;
+        const chunks = [];
+        for (let i = 0; i < studentIds.length; i += CHUNK_SIZE) {
+          chunks.push(studentIds.slice(i, i + CHUNK_SIZE));
+        }
 
-        (results || []).forEach((r) => {
-          if (!isCompletedExamStatus(r.status)) return;
-          if (!examResultsMap[r.student_id]) {
-            examResultsMap[r.student_id] = { count: 0, sumPercent: 0 };
-          }
-          examResultsMap[r.student_id].count += 1;
-          examResultsMap[r.student_id].sumPercent += Number(r.percentage || 0);
-        });
+        const chunkResults = await Promise.all(
+          chunks.map(async (chunk) => {
+            const [resRes, attRes] = await Promise.all([
+              supabaseAdmin
+                .from('exam_results')
+                .select('student_id, percentage, total_score, status')
+                .in('student_id', chunk)
+                .limit(10000),
+              supabaseAdmin
+                .from('student_attendance')
+                .select('student_id, status')
+                .eq('batch_id', batchId)
+                .in('student_id', chunk)
+                .limit(10000)
+            ]);
+            return { results: resRes.data || [], att: attRes.data || [] };
+          })
+        );
 
-        const { data: att } = await supabaseAdmin
-          .from('student_attendance')
-          .select('student_id, status')
-          .eq('batch_id', batchId)
-          .in('student_id', studentIds);
+        for (const { results, att } of chunkResults) {
+          results.forEach((r) => {
+            if (!isCompletedExamStatus(r.status)) return;
+            if (!examResultsMap[r.student_id]) {
+              examResultsMap[r.student_id] = { count: 0, sumPercent: 0 };
+            }
+            examResultsMap[r.student_id].count += 1;
+            examResultsMap[r.student_id].sumPercent += Number(r.percentage || 0);
+          });
 
-        (att || []).forEach((a) => {
-          if (!attendanceMap[a.student_id]) {
-            attendanceMap[a.student_id] = { present: 0, total: 0 };
-          }
-          attendanceMap[a.student_id].total += 1;
-          if (a.status === 'present') attendanceMap[a.student_id].present += 1;
-        });
+          att.forEach((a) => {
+            if (!attendanceMap[a.student_id]) {
+              attendanceMap[a.student_id] = { present: 0, total: 0 };
+            }
+            attendanceMap[a.student_id].total += 1;
+            if (String(a.status || '').toLowerCase() === 'present') {
+              attendanceMap[a.student_id].present += 1;
+            }
+          });
+        }
       }
 
       const studentListWithStats = enrolledStudents.map((student) => {

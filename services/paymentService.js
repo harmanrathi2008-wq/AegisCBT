@@ -34,8 +34,12 @@ export function hashVoucherCode(code, pepper = process.env.SERVER_SECRET || proc
     return null;
   }
   const secretPepper = String(pepper || '').trim();
+  if (process.env.NODE_ENV === 'production' && (!secretPepper || secretPepper === 'aegis_voucher_domain_v1')) {
+    throw new Error('[CRITICAL SECURITY] High-entropy SERVER_SECRET or APP_HMAC_SECRET must be configured for voucher hashing in production.');
+  }
+  const effectivePepper = secretPepper || 'aegis_voucher_dev_pepper';
   const h = crypto
-    .createHmac('sha256', secretPepper || 'aegis_voucher_domain_v1')
+    .createHmac('sha256', effectivePepper)
     .update(`voucher:${normalized}`)
     .digest('hex');
   return h;

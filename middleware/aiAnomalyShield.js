@@ -70,13 +70,23 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
       '';
     const rawBodyString = extractInspectableBodySnippet(req.body);
 
+    const isExamContinuityPath = (
+      path === '/api/exam-heartbeat' ||
+      path === '/api/session-heartbeat' ||
+      path === '/api/submit-exam' ||
+      (path.startsWith('/api/student/exams/') && path.endsWith('/save-draft')) ||
+      path === '/api/proctoring/heartbeat' ||
+      path === '/api/proctoring/events'
+    );
+
     const risk = await evaluateBehavioralRisk({
       ip,
       path,
       method: req.method,
       userAgent,
       targetAccount,
-      rawBodyString
+      rawBodyString,
+      skipRemoteVelocity: isExamContinuityPath
     });
 
     req.aegisRisk = risk;

@@ -2332,7 +2332,7 @@ export default function ExamInterface() {
       };
 
       if (!isOnline) {
-        await enqueueOfflineDraft(examId, draftId, draftPayload);
+        await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
         setOfflineQueuedCount((c) => c + 1);
         setSyncError(false);
         return;
@@ -2343,9 +2343,11 @@ export default function ExamInterface() {
         const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
         const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/save-draft`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
+            'Authorization': `Bearer ${token}`,
+            'X-HRTA-CSRF': '1'
           },
           body: JSON.stringify(draftPayload)
         });
@@ -2361,7 +2363,7 @@ export default function ExamInterface() {
         setSyncError(false);
       } catch (err) {
         console.warn("Background draft sync failed (queued locally):", err.message);
-        await enqueueOfflineDraft(examId, draftId, draftPayload);
+        await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
         setOfflineQueuedCount((c) => c + 1);
         setSyncError(true);
       } finally {
@@ -2387,9 +2389,11 @@ export default function ExamInterface() {
       sendFn: async (queuedPayload) => {
         const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/save-draft`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
+            'Authorization': `Bearer ${token}`,
+            'X-HRTA-CSRF': '1'
           },
           body: JSON.stringify(queuedPayload)
         });
@@ -2442,9 +2446,11 @@ export default function ExamInterface() {
         draftRevisionRef.current += 1;
         await fetch(`${API_BASE_URL}/api/student/exams/${examId}/save-draft`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
+            'Authorization': `Bearer ${token}`,
+            'X-HRTA-CSRF': '1'
           },
           body: JSON.stringify({
             draftId: draftId,

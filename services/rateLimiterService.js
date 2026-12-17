@@ -4,6 +4,7 @@
  */
 
 import crypto from 'crypto';
+import { extractRealClientIp } from '../middleware/blockManager.js';
 import {
   isRedisConfigured,
   distributedIncrWithWindow,
@@ -13,8 +14,8 @@ import {
   setBoundedMapEntry
 } from './distributedStore.js';
 
-const MAX_FALLBACK_BUCKETS = 25_000;
-const MAX_LOCKOUT_ENTRIES = 25_000;
+const MAX_FALLBACK_BUCKETS = 100_000;
+const MAX_LOCKOUT_ENTRIES = 100_000;
 
 // Bounded in-memory fallback bucket for test environments or temporary Redis/DB disconnections
 const fallbackMemoryBuckets = new Map();
@@ -124,7 +125,7 @@ export function createDurableRateLimiter({
   windowSeconds = 60,
   errorMessage = 'Rate limit exceeded. Please wait before retrying.',
   errorCode = 'RATE_LIMIT_EXCEEDED',
-  keyGenerator = (req) => req.ip || req.headers['cf-connecting-ip'] || 'unknown',
+  keyGenerator = (req) => extractRealClientIp(req) || req.ip || 'unknown',
   getSupabaseAdmin
 }) {
   return async (req, res, next) => {

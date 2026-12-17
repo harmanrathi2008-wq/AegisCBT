@@ -36,16 +36,20 @@ function makeDraftKey(examId, draftId) {
   return `${String(examId || '').trim()}:${String(draftId || '').trim()}`;
 }
 
-export async function enqueueOfflineDraft({
-  examId,
-  draftId,
-  answers,
-  currentIndex = 0,
-  timeLeft = 0,
-  question_statuses = {},
-  revision = 1,
-  clientTimestamp = Date.now()
-}) {
+export async function enqueueOfflineDraft(arg1, arg2, arg3) {
+  const opts = (arg1 && typeof arg1 === 'object')
+    ? arg1
+    : { ...(arg3 && typeof arg3 === 'object' ? arg3 : {}), examId: arg1, draftId: arg2 };
+  const {
+    examId,
+    draftId,
+    answers,
+    currentIndex = 0,
+    timeLeft = 0,
+    question_statuses = {},
+    revision = 1,
+    clientTimestamp = Date.now()
+  } = opts;
   const key = makeDraftKey(examId, draftId);
   if (!examId || !draftId) return false;
 
@@ -130,7 +134,15 @@ export async function clearQueuedOfflineDraft(examId, draftId) {
  * Attempts to flush any queued offline draft for `(examId, draftId)` using the provided
  * `syncFn(record)` callback. Clears the queue on success OR on authoritative terminal 409/404.
  */
-export async function flushOfflineDraft(examId, draftId, syncFn) {
+export async function flushOfflineDraft(arg1, arg2, arg3) {
+  let examId = arg1;
+  let draftId = arg2;
+  let syncFn = arg3;
+  if (arg1 && typeof arg1 === 'object') {
+    examId = arg1.examId;
+    draftId = arg1.draftId;
+    syncFn = arg1.syncFn || arg1.sendFn;
+  }
   const queued = await getQueuedOfflineDraft(examId, draftId);
   if (!queued || typeof syncFn !== 'function') {
     return { flushed: false, hadPending: false };

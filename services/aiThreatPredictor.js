@@ -193,7 +193,8 @@ export async function evaluateBehavioralRisk({
   method = 'GET',
   userAgent = '',
   targetAccount = '',
-  rawBodyString = ''
+  rawBodyString = '',
+  skipRemoteVelocity = false
 }) {
   aiPredictorTelemetry.requestsScored += 1;
   const cleanIp = String(ip || 'unknown').replace(/^::ffff:/, '').trim();
@@ -247,7 +248,8 @@ export async function evaluateBehavioralRisk({
   }
 
   // 4. Short-window burst velocity check via distributedStore (measured real latency & failures)
-  if (cleanIp !== 'unknown' && cleanIp !== '127.0.0.1' && cleanIp !== '::1') {
+  // Active exam continuity routes pass skipRemoteVelocity=true to avoid Upstash HTTP latency during 100k exam bursts
+  if (!skipRemoteVelocity && cleanIp !== 'unknown' && cleanIp !== '127.0.0.1' && cleanIp !== '::1') {
     const t0 = Date.now();
     aiPredictorTelemetry.velocityCheckCalls += 1;
     try {

@@ -614,7 +614,7 @@ export function createBatchRoutes(deps) {
       const { data, error } = await supabaseAdmin
         .from('student_batch_enrollments')
         .upsert([{
-          student_id: sId,
+          student_id: effectiveStudentId,
           batch_id: bData.id,
           status: 'active',
           access_source: 'passcode',
@@ -625,16 +625,18 @@ export function createBatchRoutes(deps) {
       if (error) {
         const { data: insData, error: insErr } = await supabaseAdmin
           .from('student_batch_enrollments')
-          .insert([{ student_id: sId, batch_id: bData.id, status: 'active', access_source: 'passcode', expires_at: expiresAt }])
+          .insert([{ student_id: effectiveStudentId, batch_id: bData.id, status: 'active', access_source: 'passcode', expires_at: expiresAt }])
           .select();
         if (insErr) {
           return res.status(500).json({ success: false, error: 'Failed to record batch enrollment.' });
         }
-        invalidateAccessPolicyCache(sId);
+        invalidateAccessPolicyCache(effectiveStudentId);
+        if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
         return res.status(200).json({ success: true, enrollment: insData ? insData[0] : null, batchTitle: bData.title, batchId: bData.id });
       }
 
-      invalidateAccessPolicyCache(sId);
+      invalidateAccessPolicyCache(effectiveStudentId);
+      if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
       return res.status(200).json({ success: true, enrollment: data ? data[0] : null, batchTitle: bData.title, batchId: bData.id });
     } catch (err) {
       console.error('[Batch Enroll] Error:', err.message);
@@ -756,7 +758,7 @@ export function createBatchRoutes(deps) {
       const { data, error } = await supabaseAdmin
         .from('student_batch_enrollments')
         .upsert([{
-          student_id: sId,
+          student_id: effectiveStudentId,
           batch_id: bData.id,
           status: 'active',
           access_source: accessSource,
@@ -767,16 +769,18 @@ export function createBatchRoutes(deps) {
       if (error) {
         const { data: insData, error: insErr } = await supabaseAdmin
           .from('student_batch_enrollments')
-          .insert([{ student_id: sId, batch_id: bData.id, status: 'active', access_source: accessSource, expires_at: expiresAt }])
+          .insert([{ student_id: effectiveStudentId, batch_id: bData.id, status: 'active', access_source: accessSource, expires_at: expiresAt }])
           .select();
         if (insErr) {
           return res.status(500).json({ success: false, error: 'Failed to record batch enrollment.' });
         }
-        invalidateAccessPolicyCache(sId);
+        invalidateAccessPolicyCache(effectiveStudentId);
+        if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
         return res.status(200).json({ success: true, enrollment: insData ? insData[0] : null, batchTitle: bData.title, batchId: bData.id });
       }
 
-      invalidateAccessPolicyCache(sId);
+      invalidateAccessPolicyCache(effectiveStudentId);
+      if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
       return res.status(200).json({ success: true, enrollment: data ? data[0] : null, batchTitle: bData.title, batchId: bData.id });
     } catch (err) {
       console.error('[Batch Enroll ID] Error:', err.message);

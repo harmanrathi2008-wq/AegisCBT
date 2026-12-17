@@ -1350,7 +1350,7 @@ router.get('/collusion-report/:examId', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid examId format.' });
     }
     const [{ data: questions }, { data: submissions }] = await Promise.all([
-      db.from('questions').select('id, correct_answer').eq('exam_id', examId),
+      db.from('questions').select('id, correct_answer').eq('exam_id', examId).limit(5000),
       db.from('exam_results')
         .select('id, student_id, answers, submitted_at')
         .eq('exam_id', examId)
