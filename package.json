@@ -40,7 +40,7 @@
     "app:open": "npx cap open android"
   },
   "dependencies": {
-    "@capacitor/android": "^8.3.4",
+    "@capacitor/android": "^9.2.0",
     "@capacitor/cli": "^8.3.4",
     "@capacitor/core": "^8.3.4",
     "@libsql/client": "^0.17.4",
