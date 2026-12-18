@@ -7,7 +7,7 @@
 import crypto from 'crypto';
 import { normalizeCanonicalUrlPath } from './securityUtils.js';
 
-const SENSITIVE_KEY_PATTERN = /(secret|password|passwd|token|authorization|cookie|private_key|api_key|webhook_secret|webhook_sig|signature_hmac|code_hash|cvv|cvc|pin|card_number|pan|account_number|ifsc|routing|client_secret|key_secret|refresh_token|access_token|auth_token)/i;
+const SENSITIVE_KEY_PATTERN = /(secret|password|passwd|token|authorization|cookie|private_?key|api_?key|webhook_?secret|webhook_?sig|signature_?hmac|code_hash|cvv|cvc|pin|card_number|pan|account_number|ifsc|routing|client_?secret|key_?secret|refresh_token|access_token|auth_token)/i;
 
 const SECRET_STRING_PATTERNS = [
   /([?&](?:token|secret|api_key|apikey|key|signature|sig|access_token|auth|password|client_secret)=)[^&\s"'<>]+/gi,
@@ -97,11 +97,15 @@ export function redactWebhookPayload(value, depth = 0) {
   if (typeof value === 'object') {
     const out = {};
     for (const [key, val] of Object.entries(value)) {
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
-        out[key] = val ? '[REDACTED]' : null;
-      } else {
-        out[key] = redactWebhookPayload(val, depth + 1);
-      }
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      Object.defineProperty(out, key, {
+        value: SENSITIVE_KEY_PATTERN.test(key)
+          ? (val ? '[REDACTED]' : null)
+          : redactWebhookPayload(val, depth + 1),
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
     }
     return out;
   }

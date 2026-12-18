@@ -12490,10 +12490,20 @@ app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'
         updated_at: new Date().toISOString()
       };
 
-      const updatedAnswers = {
-        ...currentAnswers,
-        [claims.qid]: updatedSubj
-      };
+      const qKey = String(claims.qid || '').trim();
+      if (!qKey || qKey === '__proto__' || qKey === 'constructor' || qKey === 'prototype') {
+        const err = new Error('Invalid question identifier.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const updatedAnswers = { ...currentAnswers };
+      Object.defineProperty(updatedAnswers, qKey, {
+        value: updatedSubj,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
 
       // 7. Write to Supabase database
       const { error: updateErr } = await supabaseAdmin
@@ -12622,8 +12632,14 @@ app.delete('/api/student/exams/:examId/subjective-image', verifyUserJWT, async (
         throw err;
       }
 
-      const answers = draft.answers || {};
-      const subj = answers[questionId];
+      const qKey = String(questionId || '').trim();
+      if (!qKey || qKey === '__proto__' || qKey === 'constructor' || qKey === 'prototype') {
+        const err = new Error('Invalid question identifier.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const answers = draft.answers ? { ...draft.answers } : {};
+      const subj = Object.prototype.hasOwnProperty.call(answers, qKey) ? answers[qKey] : null;
       if (!subj || !Array.isArray(subj.images)) {
         const err = new Error('No images found for this subjective question.');
         err.statusCode = 404;
@@ -12656,11 +12672,16 @@ app.delete('/api/student/exams/:examId/subjective-image', verifyUserJWT, async (
         .filter(img => img.id !== imageId)
         .map((img, idx) => ({ ...img, page_number: idx + 1 }));
 
-      answers[questionId] = {
-        ...subj,
-        images: remainingImages,
-        updated_at: new Date().toISOString()
-      };
+      Object.defineProperty(answers, qKey, {
+        value: {
+          ...subj,
+          images: remainingImages,
+          updated_at: new Date().toISOString()
+        },
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
 
       const { data: updatedDraftRows, error: updateErr } = await supabaseAdmin
         .from('exam_results')
@@ -18111,6 +18132,15 @@ app.all('/api/telemetry/beacon', telemetryLimiter, async (req, res) => {
 app.get(['/api/admin/telemetry/active-sessions', '/api/admin/live-telemetry-stream', '/api/admin/telemetry/live'], verifyAdminJWT, async (req, res) => {
   const now = Date.now();
   const staleThreshold = new Date(now - SESSION_TTL_MS).toISOString();
+  const countRoutesByPath = (sessionsList = []) => {
+    const counts = new Map();
+    sessionsList.forEach(s => {
+      const r = String(s?.route || '/');
+      if (r === '__proto__' || r === 'constructor' || r === 'prototype') return;
+      counts.set(r, (counts.get(r) || 0) + 1);
+    });
+    return Object.fromEntries(counts);
+  };
 
   try {
     let dbSessions = [];
@@ -18147,11 +18177,7 @@ app.get(['/api/admin/telemetry/active-sessions', '/api/admin/live-telemetry-stre
     const adminsCount = activeList.filter(s => isAdminRole(s.userRole)).length;
     const inExamCount = activeList.filter(s => s.route?.includes('/exam')).length;
 
-    const routeCounts = {};
-    activeList.forEach(s => {
-      const r = s.route || '/';
-      routeCounts[r] = (routeCounts[r] || 0) + 1;
-    });
+    const routeCounts = countRoutesByPath(activeList);
 
     return res.json({
       success: true,
@@ -18171,11 +18197,7 @@ app.get(['/api/admin/telemetry/active-sessions', '/api/admin/live-telemetry-stre
     const fallbackList = Array.from(activeMemorySessions.values())
       .filter(mem => now - mem.lastHeartbeatTime <= SESSION_TTL_MS)
       .map(mem => formatTelemetrySessionRow(mem, now));
-    const routeCounts = {};
-    fallbackList.forEach(s => {
-      const r = s.route || '/';
-      routeCounts[r] = (routeCounts[r] || 0) + 1;
-    });
+    const routeCounts = countRoutesByPath(fallbackList);
     return res.json({
       success: true,
       degraded: true,

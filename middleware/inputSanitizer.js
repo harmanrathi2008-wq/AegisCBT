@@ -163,9 +163,18 @@ export function protocolSmugglingGuardMiddleware(req, res, next) {
 
   if (req?.query && typeof req.query === 'object') {
     for (const [k, v] of Object.entries(req.query)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+        delete req.query[k];
+        continue;
+      }
       if (Array.isArray(v)) {
         const lastScalar = [...v].reverse().find((item) => item !== undefined && item !== null);
-        req.query[k] = lastScalar !== undefined ? lastScalar : '';
+        Object.defineProperty(req.query, k, {
+          value: lastScalar !== undefined ? lastScalar : '',
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
       }
     }
   }

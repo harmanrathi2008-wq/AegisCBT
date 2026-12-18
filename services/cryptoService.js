@@ -383,10 +383,14 @@ export function rotateEncryptionKeys(newVersion, newKeys, { persistToDisk = !isP
       }
       existingVersions[newVersion] = newKeys;
       const dir = path.dirname(rotationStatePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      fs.writeFileSync(rotationStatePath, JSON.stringify({ activeVersion, lastRotated: Date.now(), versions: existingVersions }, null, 2), 'utf8');
+      fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${rotationStatePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      fs.writeFileSync(
+        tmpPath,
+        JSON.stringify({ activeVersion, lastRotated: Date.now(), versions: existingVersions }, null, 2),
+        { encoding: 'utf8', mode: 0o600 }
+      );
+      fs.renameSync(tmpPath, rotationStatePath);
     } catch (err) {
       console.error("Failed to write updated key rotation state:", err);
     }

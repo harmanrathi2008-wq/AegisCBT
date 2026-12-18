@@ -7,6 +7,8 @@
  *  - LaTeX math preservation (`$...$`, `$$...$$`) in question stems and options
  */
 
+import { isSafeEmailFormat } from './securityUtils.js';
+
 export const MAX_IMPORT_ROWS = 500;
 export const MAX_CSV_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -142,9 +144,15 @@ export function parseAndValidateStudentsCsv(csvText) {
 
   dataRows.forEach((cols, idx) => {
     const lineNum = idx + 2;
-    const obj = {};
+    const obj = Object.create(null);
     headers.forEach((h, cIdx) => {
-      obj[h] = cols[cIdx] ?? '';
+      if (!h || h === '__proto__' || h === 'constructor' || h === 'prototype') return;
+      Object.defineProperty(obj, h, {
+        value: cols[cIdx] ?? '',
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
     });
 
     const fullName = sanitizeImportCell(obj.full_name || obj.name || '', { maxLen: 120 });
@@ -161,7 +169,7 @@ export function parseAndValidateStudentsCsv(csvText) {
     } else if (seenAppIds.has(applicationId)) {
       rowErrors.push(`duplicate application_id "${applicationId}" in CSV`);
     }
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    if (email && !isSafeEmailFormat(email)) {
       rowErrors.push('invalid email format');
     }
     if (dob && !/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
@@ -226,9 +234,15 @@ export function parseAndValidateQuestionsCsv(csvText) {
 
   dataRows.forEach((cols, idx) => {
     const lineNum = idx + 2;
-    const obj = {};
+    const obj = Object.create(null);
     headers.forEach((h, cIdx) => {
-      obj[h] = cols[cIdx] ?? '';
+      if (!h || h === '__proto__' || h === 'constructor' || h === 'prototype') return;
+      Object.defineProperty(obj, h, {
+        value: cols[cIdx] ?? '',
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
     });
 
     // Preserve LaTeX math expressions while stripping script/HTML tags

@@ -20,9 +20,12 @@ const anomalyStats = {
 function extractInspectableBodySnippet(body) {
   if (!body || typeof body !== 'object') return '';
   if (Buffer.isBuffer(body)) return body.toString('utf8').slice(0, 4096);
-  const safeFields = {};
+  const safeFields = Object.create(null);
   for (const [k, v] of Object.entries(body)) {
     if (
+      k === '__proto__' ||
+      k === 'constructor' ||
+      k === 'prototype' ||
       k === 'imageData' ||
       k === 'faceSnapshot' ||
       k === 'pdfData' ||
@@ -36,7 +39,12 @@ function extractInspectableBodySnippet(body) {
     if (typeof v === 'string' && (v.startsWith('data:image/') || v.startsWith('data:application/pdf'))) {
       continue;
     }
-    safeFields[k] = v;
+    Object.defineProperty(safeFields, k, {
+      value: v,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
   }
   try {
     return JSON.stringify(safeFields).slice(0, 4096);

@@ -85,22 +85,35 @@ export function isOwnedAiAttachmentPublicId(publicId, studentIds = []) {
  * desktop submission/autosave NEVER overwrites or erases mobile-uploaded
  * handwritten subjective answer sheets.
  */
+const UNSAFE_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function setSafeOwnProperty(target, key, value) {
+  if (!key || UNSAFE_PROP_KEYS.has(key)) return;
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+}
+
 export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAnswers = {}) {
   const safeDb = dbAnswers && typeof dbAnswers === 'object' ? dbAnswers : {};
   const safeIncoming = incomingAnswers && typeof incomingAnswers === 'object' ? incomingAnswers : {};
-  const merged = { ...safeDb };
+  const merged = {};
+  for (const [dbKey, dbVal] of Object.entries(safeDb)) {
+    setSafeOwnProperty(merged, dbKey, dbVal);
+  }
 
   for (const [qid, incomingVal] of Object.entries(safeIncoming)) {
     if (
       !qid ||
       qid.startsWith('_') ||
-      qid === '__proto__' ||
-      qid === 'constructor' ||
-      qid === 'prototype'
+      UNSAFE_PROP_KEYS.has(qid)
     ) {
       continue; // Never allow client to overwrite internal server metadata keys or prototype chain
     }
-    const existingVal = safeDb[qid];
+    const existingVal = Object.prototype.hasOwnProperty.call(safeDb, qid) ? safeDb[qid] : undefined;
 
     const isExistingSubj =
       existingVal &&
@@ -121,15 +134,15 @@ export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAns
         : (typeof incomingVal === 'string' ? incomingVal : (existingVal?.text || ''));
 
       // Authoritative server-side uploaded images ONLY — never accept arbitrary image URLs from draft/submit JSON
-      merged[qid] = {
+      setSafeOwnProperty(merged, qid, {
         ...(isExistingSubj ? existingVal : {}),
         ...(isIncomingSubj ? incomingVal : {}),
         type: 'subjective',
         text: incomingText,
         images: existingImages
-      };
+      });
     } else {
-      merged[qid] = incomingVal;
+      setSafeOwnProperty(merged, qid, incomingVal);
     }
   }
 
@@ -362,8 +375,8 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     } else {
       const safeAdj = {};
       for (const [k, v] of Object.entries(updates.marks_adjustments)) {
-        if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-        safeAdj[k] = v;
+        if (!k || UNSAFE_PROP_KEYS.has(k)) continue;
+        setSafeOwnProperty(safeAdj, k, v);
       }
       sanitized.marks_adjustments = safeAdj;
     }
@@ -381,13 +394,13 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     } else {
       const cleanSubj = {};
       for (const [qKey, rawScore] of Object.entries(updates.subjective_scores)) {
-        if (!qKey || qKey.length > 128 || qKey === '__proto__' || qKey === 'constructor' || qKey === 'prototype') continue;
+        if (!qKey || qKey.length > 128 || UNSAFE_PROP_KEYS.has(qKey)) continue;
         if (rawScore === undefined || rawScore === null || rawScore === '') continue;
         const num = Number(rawScore);
         if (!Number.isFinite(num) || num < -1000 || num > 1000) {
           return { valid: false, error: `Invalid subjective score for question ${qKey}.` };
         }
-        cleanSubj[qKey] = Math.round(num * 100) / 100;
+        setSafeOwnProperty(cleanSubj, qKey, Math.round(num * 100) / 100);
       }
       sanitized.subjective_scores = cleanSubj;
     }

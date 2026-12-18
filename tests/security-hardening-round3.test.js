@@ -19,7 +19,8 @@ import {
   isCloudinaryAssetUrl
 } from '../services/securityHardeningHelpers.js';
 import { sanitizeBroadcastMessage } from '../services/liveExamOpsService.js';
-import { sanitizeImportCell } from '../services/bulkImportService.js';
+import { sanitizeImportCell, parseAndValidateStudentsCsv } from '../services/bulkImportService.js';
+import { redactWebhookPayload } from '../services/paymentTelemetryService.js';
 import { sanitizeString } from '../middleware/inputSanitizer.js';
 import { sanitizeSvgContent } from '../src/lib/svgSanitizer.js';
 import { isExamOrTelemetryRoute, heavyUploadPreParseLimiter } from '../middleware/rateLimiters.js';
@@ -302,4 +303,13 @@ test('10. CodeQL hardening: SSRF DNS guard, strict Cloudinary URL host check, cr
   assert.equal(isSafeEmailFormat('a@' + 'b.'.repeat(200) + 'com'), false);
   assert.equal(trimTrailingSlashes('https://example.org///'), 'https://example.org');
   assert.ok(readRel('src/pages/public/MobileSubjectiveUpload.jsx').includes("prev.url.startsWith('blob:')"));
+
+  const csvRes = parseAndValidateStudentsCsv('full_name,application_id,constructor,__proto__\nAlice Test,APP-901,pollute,bad');
+  assert.equal(csvRes.ok, true);
+  assert.equal(Object.prototype.polluted, undefined);
+
+  const redacted = redactWebhookPayload(JSON.parse('{"__proto__":{"polluted":true},"constructor":"x","apiKey":"secret123"}'));
+  assert.equal(redacted.apiKey, '[REDACTED]');
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.ok(readRel('services/cryptoService.js').includes('fs.renameSync(tmpPath, rotationStatePath)'));
 });
