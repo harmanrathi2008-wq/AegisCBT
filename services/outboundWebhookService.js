@@ -14,6 +14,7 @@
 
 import crypto from 'crypto';
 import dns from 'dns/promises';
+import https from 'node:https';
 import net from 'net';
 
 export const ALLOWED_WEBHOOK_EVENTS = [
@@ -147,19 +148,124 @@ export function validateWebhookUrl(rawUrl) {
 }
 
 /**
- * Resolves DNS for a validated webhook hostname and blocks DNS rebinding to private IPs.
+ * Resolves a hostname once and returns only a complete set of public addresses.
+ * Callers that make an outbound request should pin that request to these records
+ * so a second DNS lookup cannot rebind the hostname after validation.
  */
-export async function verifyWebhookDnsSafety(hostname, lookupFn = dns.lookup) {
-  if (net.isIP(hostname)) {
-    return !isPrivateOrReservedIp(hostname);
+export async function resolveSafePublicDnsRecords(hostname, lookupFn = dns.lookup) {
+  const normalizedHost = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!normalizedHost) return null;
+
+  const literalFamily = net.isIP(normalizedHost);
+  if (literalFamily) {
+    return isPrivateOrReservedIp(normalizedHost)
+      ? null
+      : [{ address: normalizedHost, family: literalFamily }];
   }
+
   try {
-    const records = await lookupFn(hostname, { all: true });
-    if (!Array.isArray(records) || records.length === 0) return false;
-    return records.every((rec) => !isPrivateOrReservedIp(rec.address));
+    const records = await lookupFn(normalizedHost, { all: true, verbatim: true });
+    if (!Array.isArray(records) || records.length === 0) return null;
+    const normalizedRecords = records.map((record) => ({
+      address: String(record?.address || '').trim(),
+      family: Number(record?.family) || net.isIP(String(record?.address || '').trim())
+    }));
+    if (normalizedRecords.some((record) =>
+      !record.family || !net.isIP(record.address) || isPrivateOrReservedIp(record.address)
+    )) return null;
+    return normalizedRecords;
   } catch (_) {
-    return false;
+    return null;
   }
+}
+
+/** Builds a Node lookup callback that pins a request to already-validated DNS answers. */
+export function createPinnedDnsLookup(hostname, records, { allowPrivate = false } = {}) {
+  const approvedHost = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const safeRecords = Array.isArray(records) ? records.map((record) => ({
+    address: String(record?.address || '').trim(),
+    family: Number(record?.family) || net.isIP(String(record?.address || '').trim())
+  })) : [];
+  if (!approvedHost || safeRecords.length === 0 || safeRecords.some((record) =>
+    !record.family || !net.isIP(record.address) || (!allowPrivate && isPrivateOrReservedIp(record.address))
+  )) {
+    throw new Error('Cannot pin outbound request to invalid or unsafe DNS records.');
+  }
+
+  return (requestedHostname, options, callback) => {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
+    }
+    const requestedHost = String(requestedHostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (requestedHost !== approvedHost) {
+      callback(new Error('Unapproved outbound hostname'));
+      return;
+    }
+    const familyRecords = options?.family
+      ? safeRecords.filter((record) => record.family === options.family)
+      : safeRecords;
+    if (familyRecords.length === 0) {
+      callback(new Error('No validated address for requested IP family'));
+      return;
+    }
+    if (options?.all) {
+      callback(null, familyRecords.map(({ address, family }) => ({ address, family })));
+      return;
+    }
+    callback(null, familyRecords[0].address, familyRecords[0].family);
+  };
+}
+
+/** Resolves DNS for a validated webhook hostname and blocks private or reserved IPs. */
+export async function verifyWebhookDnsSafety(hostname, lookupFn = dns.lookup) {
+  return (await resolveSafePublicDnsRecords(hostname, lookupFn)) !== null;
+}
+
+function sendPinnedHttpsRequest(url, requestOptions, dnsRecords) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') {
+      reject(new Error('Outbound webhooks require HTTPS.'));
+      return;
+    }
+    const agent = new https.Agent({
+      lookup: createPinnedDnsLookup(parsed.hostname, dnsRecords),
+      keepAlive: false
+    });
+    let settled = false;
+    const cleanup = () => agent.destroy();
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const req = https.request(parsed, {
+      method: requestOptions.method,
+      headers: requestOptions.headers,
+      agent,
+      signal: requestOptions.signal
+    }, (response) => {
+      const status = response.statusCode || 0;
+      response.once('error', fail);
+      response.once('aborted', () => fail(new Error('Outbound webhook response was aborted.')));
+      response.once('close', () => {
+        if (!response.complete) fail(new Error('Outbound webhook response ended unexpectedly.'));
+      });
+      response.once('end', () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ status, ok: status >= 200 && status < 300 });
+      });
+      response.resume();
+    });
+    req.setTimeout(5000, () => req.destroy(new Error('Outbound webhook request timed out.')));
+    req.once('error', fail);
+    req.end(requestOptions.body);
+  });
 }
 
 /**
@@ -350,15 +456,15 @@ export class OutboundWebhookManager {
     }
   }
 
-  async deliverToEndpoint(endpoint, eventType, data = {}, { fetchImpl = fetch, lookupFn = dns.lookup } = {}) {
+  async deliverToEndpoint(endpoint, eventType, data = {}, { fetchImpl, lookupFn = dns.lookup } = {}) {
     const check = validateWebhookUrl(endpoint.url);
     if (!check.valid) {
       this.metrics.ssrfBlocked += 1;
       return { ok: false, error: check.reason };
     }
 
-    const dnsSafe = await verifyWebhookDnsSafety(check.hostname, lookupFn);
-    if (!dnsSafe) {
+    const dnsRecords = await resolveSafePublicDnsRecords(check.hostname, lookupFn);
+    if (!dnsRecords) {
       this.metrics.ssrfBlocked += 1;
       this._recordDelivery({
         deliveryId: crypto.randomUUID(),
@@ -387,7 +493,7 @@ export class OutboundWebhookManager {
     let lastError = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        const res = await fetchImpl(check.normalizedUrl, {
+        const requestOptions = {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -397,9 +503,13 @@ export class OutboundWebhookManager {
             'X-Aegis-Signature': sigHeader
           },
           body: payloadStr,
-          redirect: 'error', // Block SSRF via 302 redirect to internal metadata IPs
           signal: AbortSignal.timeout(5000)
-        });
+        };
+        // Use the injectable fetch in callers/tests, and pin the production
+        // HTTPS socket to the DNS answers checked above.
+        const res = fetchImpl
+          ? await fetchImpl(check.normalizedUrl, { ...requestOptions, redirect: 'error' })
+          : await sendPinnedHttpsRequest(check.normalizedUrl, requestOptions, dnsRecords);
         lastStatus = res.status;
         if (res.ok) {
           this.metrics.succeeded += 1;
@@ -458,6 +568,8 @@ export default {
   ALLOWED_WEBHOOK_EVENTS,
   isPrivateOrReservedIp,
   validateWebhookUrl,
+  resolveSafePublicDnsRecords,
+  createPinnedDnsLookup,
   verifyWebhookDnsSafety,
   signWebhookPayload,
   verifyWebhookSignature,

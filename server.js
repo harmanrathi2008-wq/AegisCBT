@@ -3,6 +3,8 @@ import express from 'express'
 import cors from 'cors'
 import cookieParser from 'cookie-parser'
 import net from 'net'
+import http from 'http'
+import https from 'https'
 import { Resend } from 'resend'
 import { createClient } from '@supabase/supabase-js'
 import { v2 as cloudinary } from 'cloudinary'
@@ -145,7 +147,7 @@ import {
   telemetryLivenessMonitor,
   analyzeAnswerTimingAnomalies
 } from './services/examIntegrityService.js';
-import { outboundWebhookManager, isPrivateOrReservedIp, verifyWebhookDnsSafety } from './services/outboundWebhookService.js';
+import { outboundWebhookManager, isPrivateOrReservedIp, resolveSafePublicDnsRecords, createPinnedDnsLookup } from './services/outboundWebhookService.js';
 import { publishExamBroadcast, getExamBroadcasts, computeValidatedTimeExtension } from './services/liveExamOpsService.js';
 import { buildInstitutionalBackupBundle } from './services/backupExportService.js';
 import {
@@ -6742,11 +6744,8 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
 
     // 3c. DNS-Rebinding Guard & Canonical Origin Construction (never pass untrusted host/port into upstream fetch)
     let upstreamFetchUrl = '';
+    let pinnedDnsRecords = null;
     if (isCloudinary) {
-      const dnsOk = await verifyWebhookDnsSafety('res.cloudinary.com');
-      if (!dnsOk) {
-        return res.status(403).json({ error: 'Upstream DNS verification failed' });
-      }
       upstreamFetchUrl = await resolvePrivateMediaUrl(canonicalCloudinaryUrl, {
         cloudinaryClient: cloudinary,
         supabaseAdmin,
@@ -6755,37 +6754,76 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
         onlyPrivateCloudinary: true
       });
       const resolvedParsed = new URL(upstreamFetchUrl);
-      if (resolvedParsed.hostname.toLowerCase() !== 'res.cloudinary.com' || resolvedParsed.protocol !== 'https:') {
+      if (
+        resolvedParsed.hostname.toLowerCase() !== 'res.cloudinary.com' ||
+        resolvedParsed.protocol !== 'https:' ||
+        (resolvedParsed.port && resolvedParsed.port !== '443') ||
+        resolvedParsed.username ||
+        resolvedParsed.password
+      ) {
         return res.status(403).json({ error: 'Resolved upstream Cloudinary host rejected' });
+      }
+      pinnedDnsRecords = await resolveSafePublicDnsRecords(resolvedParsed.hostname);
+      if (!pinnedDnsRecords) {
+        return res.status(403).json({ error: 'Upstream DNS verification failed' });
       }
     } else if (isConfiguredDomain) {
       const safeDomainHost = isExactPrimaryHost ? canonicalRoot : hostname;
-      const dnsOk = await verifyWebhookDnsSafety(safeDomainHost);
-      if (!dnsOk) {
-        return res.status(403).json({ error: 'Upstream DNS resolution blocked' });
-      }
       const cleanPath = String(parsed.pathname || '').replace(/\/{2,}/g, '/');
       upstreamFetchUrl = `https://${safeDomainHost}${cleanPath}`;
+      pinnedDnsRecords = await resolveSafePublicDnsRecords(safeDomainHost);
+      if (!pinnedDnsRecords) {
+        return res.status(403).json({ error: 'Upstream DNS resolution blocked' });
+      }
     } else if (isLocalDev) {
       const cleanPath = String(parsed.pathname || '').replace(/\/{2,}/g, '/').replace(/\.\./g, '');
       upstreamFetchUrl = `http://127.0.0.1:${localPort}${cleanPath}`;
+      pinnedDnsRecords = [{ address: '127.0.0.1', family: 4 }];
     }
 
     if (!upstreamFetchUrl) {
       return res.status(403).json({ error: 'Unable to construct safe upstream asset URL' });
     }
 
-    // 4. Stream the binary asset through the server with strict redirect blocking & payload limits
-    const upstream = await axios.get(upstreamFetchUrl, {
-      responseType: 'stream',
-      timeout: 15000,
-      maxRedirects: 0,
-      proxy: false,
-      maxContentLength: 30 * 1024 * 1024, // 30 MB max payload to prevent DoS
-      headers: {
-        'User-Agent': 'HRTA-Asset-Shield/2.0'
+    // 4. Pin the socket to the exact public DNS answers checked above. This keeps
+    // the validated hostname in the URL for TLS/Host checks while preventing a
+    // second resolver lookup from rebinding it to a private address.
+    const requestUrl = new URL(upstreamFetchUrl);
+    const pinnedLookup = createPinnedDnsLookup(requestUrl.hostname, pinnedDnsRecords, {
+      allowPrivate: isLocalDev
+    });
+    const pinnedAgent = requestUrl.protocol === 'https:'
+      ? new https.Agent({ lookup: pinnedLookup, keepAlive: false })
+      : new http.Agent({ lookup: pinnedLookup, keepAlive: false });
+    let upstream;
+    try {
+      upstream = await axios.get(upstreamFetchUrl, {
+        responseType: 'stream',
+        timeout: 15000,
+        maxRedirects: 0,
+        proxy: false,
+        httpsAgent: requestUrl.protocol === 'https:' ? pinnedAgent : undefined,
+        httpAgent: requestUrl.protocol === 'http:' ? pinnedAgent : undefined,
+        maxContentLength: 30 * 1024 * 1024, // 30 MB max payload to prevent DoS
+        headers: {
+          'User-Agent': 'HRTA-Asset-Shield/2.0'
+        }
+      });
+    } catch (error) {
+      pinnedAgent.destroy();
+      throw error;
+    }
+    const releasePinnedAgent = () => pinnedAgent.destroy();
+    upstream.data.once('end', releasePinnedAgent);
+    upstream.data.once('error', (error) => {
+      releasePinnedAgent();
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Failed to stream secure media asset' });
+      } else {
+        res.destroy(error);
       }
     });
+    res.once('close', releasePinnedAgent);
 
     const contentType = (upstream.headers['content-type'] || '').toLowerCase();
     
@@ -6793,6 +6831,8 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
     const allowedTypes = ['image/', 'video/', 'audio/', 'application/pdf', 'application/octet-stream'];
     const isAllowedType = allowedTypes.some(type => contentType.startsWith(type)) && !contentType.includes('svg');
     if (!isAllowedType) {
+      upstream.data.destroy();
+      releasePinnedAgent();
       return res.status(415).json({ error: 'Unsupported media asset type' });
     }
 

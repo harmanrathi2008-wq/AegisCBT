@@ -144,7 +144,7 @@ const helmetMiddleware = helmet({
   // CSP connect-src and COOP same-origin provide the necessary isolation instead.
   crossOriginEmbedderPolicy: false,
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
-  frameguard: false,
+  frameguard: { action: 'sameorigin' },
   hsts: {
     maxAge: 31536000, // 1 year
     includeSubDomains: true,
