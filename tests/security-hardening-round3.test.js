@@ -272,7 +272,7 @@ test('9. Round-4 security & stability guards (token-confusion, UUID cast, sessio
   assert.ok(examUiSrc.slice(revIdx, revIdx + 400).includes("'X-HRTA-CSRF': '1'"));
 });
 
-test('10. CodeQL hardening: SSRF DNS guard, strict Cloudinary URL host check, crypto.randomInt, and fixed-point tag sanitizers', () => {
+test('10. CodeQL hardening: pinned SSRF DNS guard, strict Cloudinary URL host check, crypto.randomInt, and fixed-point tag sanitizers', () => {
   assert.equal(isCloudinaryAssetUrl('https://res.cloudinary.com/demo/image/upload/v1/test.png'), true);
   assert.equal(isCloudinaryAssetUrl('https://evil.com/?q=res.cloudinary.com'), false);
   assert.equal(isCloudinaryAssetUrl('https://res.cloudinary.com.attacker.example/test.png'), false);
@@ -294,8 +294,10 @@ test('10. CodeQL hardening: SSRF DNS guard, strict Cloudinary URL host check, cr
   const streamIdx = srv.indexOf("app.get('/api/assets/secure-stream'");
   const streamEnd = srv.indexOf('\n});', streamIdx);
   const streamSlice = srv.slice(streamIdx, streamEnd > streamIdx ? streamEnd + 4 : streamIdx + 7500);
-  assert.ok(streamSlice.includes('verifyWebhookDnsSafety'));
+  assert.ok(streamSlice.includes('resolveSafePublicDnsRecords'));
+  assert.ok(streamSlice.includes('createPinnedDnsLookup'));
   assert.ok(streamSlice.includes('proxy: false'));
+  assert.ok(streamSlice.includes('maxRedirects: 0'));
   assert.ok(srv.includes('crypto.randomInt(0, chars.length)'));
 
   assert.equal(isSafeEmailFormat('student@example.edu'), true);
