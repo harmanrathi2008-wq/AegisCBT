@@ -50,9 +50,9 @@ class ErrorBoundary extends React.Component {
 
   handleAutoRecover = () => {
     this.setState({ hasError: false, error: null, errorInfo: null });
-    const match = window.location.pathname.match(/\/student\/exam\/([^/]+)/);
+    const match = window.location.pathname.match(/^\/student\/exam\/([A-Za-z0-9_-]+)/);
     if (match && match[1]) {
-      window.location.href = `/student/exam/${match[1]}/login`;
+      window.location.href = `/student/exam/${encodeURIComponent(match[1])}/login`;
     } else {
       window.location.reload();
     }

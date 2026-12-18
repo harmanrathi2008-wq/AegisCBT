@@ -1004,13 +1004,18 @@ export function sanitizeStudentForPublicReview(student) {
  */
 export function sanitizeEmailHtmlBody(html) {
   if (!html || typeof html !== 'string') return '';
-  return String(html)
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<script\b[^>]*\/?>/gi, '')
-    .replace(/<(?:iframe|object|embed|applet|base|meta|link|form)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|base|meta|link|form)>/gi, '')
-    .replace(/<(?:iframe|object|embed|applet|base|meta|link)\b[^>]*\/?>/gi, '')
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src|action|background)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html)[^"']*\2/gi, '$1="#"');
+  let out = String(html);
+  let prev = '';
+  for (let pass = 0; pass < 10 && out !== prev; pass += 1) {
+    prev = out;
+    out = out
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '')
+      .replace(/<(?:iframe|object|embed|applet|base|meta|link|form|svg|style)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|base|meta|link|form|svg|style)[^>]*>/gi, '')
+      .replace(/<\/?(?:script|iframe|object|embed|applet|base|meta|link|form|svg|style)\b[^>]*>/gi, '')
+      .replace(/(?:^|[\s/])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, ' ')
+      .replace(/(href|src|action|background)\s*=\s*(["']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"'\s>]*\2/gi, '$1="#"');
+  }
+  return out;
 }
 
 /**

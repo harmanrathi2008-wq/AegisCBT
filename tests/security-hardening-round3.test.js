@@ -6,14 +6,19 @@ import path from 'node:path';
 import {
   sanitizeExamForCandidate,
   isTrustedCorsOrigin,
-  isTrustedServerHost
+  isTrustedServerHost,
+  sanitizeEmailHtmlBody
 } from '../services/securityUtils.js';
 import {
   parseCloudinaryAssetPath,
   signCloudinaryAssetUrl,
   resolvePrivateMediaUrl,
-  signSubjectiveAnswersMedia
+  signSubjectiveAnswersMedia,
+  isCloudinaryAssetUrl
 } from '../services/securityHardeningHelpers.js';
+import { sanitizeBroadcastMessage } from '../services/liveExamOpsService.js';
+import { sanitizeImportCell } from '../services/bulkImportService.js';
+import { sanitizeString } from '../middleware/inputSanitizer.js';
 import { sanitizeSvgContent } from '../src/lib/svgSanitizer.js';
 import { isExamOrTelemetryRoute, heavyUploadPreParseLimiter } from '../middleware/rateLimiters.js';
 import {
@@ -262,4 +267,31 @@ test('9. Round-4 security & stability guards (token-confusion, UUID cast, sessio
   const examUiSrc = readRel('src/pages/student/ExamInterface.jsx');
   const revIdx = examUiSrc.indexOf('subjective-revoke-token');
   assert.ok(examUiSrc.slice(revIdx, revIdx + 400).includes("'X-HRTA-CSRF': '1'"));
+});
+
+test('10. CodeQL hardening: SSRF DNS guard, strict Cloudinary URL host check, crypto.randomInt, and fixed-point tag sanitizers', () => {
+  assert.equal(isCloudinaryAssetUrl('https://res.cloudinary.com/demo/image/upload/v1/test.png'), true);
+  assert.equal(isCloudinaryAssetUrl('https://evil.com/?q=res.cloudinary.com'), false);
+  assert.equal(isCloudinaryAssetUrl('https://res.cloudinary.com.attacker.example/test.png'), false);
+
+  const cleanEmail = sanitizeEmailHtmlBody('<scr<script>ipt>alert(1)</script foo="bar"><img/onload=alert(1)><b>Hello</b>');
+  assert.ok(!/<script/i.test(cleanEmail));
+  assert.ok(!/onload\s*=/i.test(cleanEmail));
+  assert.ok(cleanEmail.includes('<b>Hello</b>'));
+
+  const cleanBroadcast = sanitizeBroadcastMessage('<<script>>alert(1)<</script>>Exam extended');
+  assert.ok(!/[<>]/.test(cleanBroadcast));
+  assert.equal(cleanBroadcast, 'alert(1)Exam extended');
+
+  assert.equal(sanitizeImportCell('<scr<script>ipt>Physics 101</script foo>'), 'Physics 101');
+  assert.ok(!/<script/i.test(sanitizeString('<scr<script>ipt>alert(1)</script foo>')));
+  assert.ok(!/<script/i.test(sanitizeSvgContent('<svg><scr<script>ipt>alert(1)</script foo><rect/></svg>')));
+
+  const srv = readRel('server.js');
+  const streamIdx = srv.indexOf("app.get('/api/assets/secure-stream'");
+  const streamEnd = srv.indexOf('\n});', streamIdx);
+  const streamSlice = srv.slice(streamIdx, streamEnd > streamIdx ? streamEnd + 4 : streamIdx + 7500);
+  assert.ok(streamSlice.includes('verifyWebhookDnsSafety'));
+  assert.ok(streamSlice.includes('proxy: false'));
+  assert.ok(srv.includes('crypto.randomInt(0, chars.length)'));
 });

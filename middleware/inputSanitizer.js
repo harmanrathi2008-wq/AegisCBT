@@ -52,11 +52,17 @@ export function sanitizeString(str, key = '') {
   }
 
   // Neutralize active HTML embeds, script tags, event handlers, and executable URI schemes
-  // without corrupting normal mathematical inequalities (e.g., "x < y").
-  return clean
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<(script|iframe|object|embed|applet|base)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<\/?(script|iframe|object|embed|applet|base)\b[^>]*>/gi, '')
+  // iteratively until fixed point without corrupting normal mathematical inequalities (e.g., "x < y").
+  let out = clean;
+  let prev = '';
+  for (let pass = 0; pass < 10 && out !== prev; pass += 1) {
+    prev = out;
+    out = out
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '')
+      .replace(/<(script|iframe|object|embed|applet|base)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi, '')
+      .replace(/<\/?(script|iframe|object|embed|applet|base)\b[^>]*>/gi, '');
+  }
+  return out
     .replace(/\bon([a-z]{2,20})\s*=/gi, 'data-blocked-on$1=')
     .replace(/javascript\s*:/gi, 'no-javascript:')
     .replace(/vbscript\s*:/gi, 'no-vbscript:')

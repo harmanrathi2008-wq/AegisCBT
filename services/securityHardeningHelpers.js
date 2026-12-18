@@ -1185,7 +1185,7 @@ export async function resolvePrivateMediaUrl(rawUrl, {
     }
   } catch (_) {}
 
-  if (trimmed.includes('res.cloudinary.com')) {
+  if (isCloudinaryAssetUrl(trimmed)) {
     return signCloudinaryAssetUrl(trimmed, {
       cloudinaryClient,
       cloudName,
@@ -1195,6 +1195,17 @@ export async function resolvePrivateMediaUrl(rawUrl, {
   }
 
   return trimmed;
+}
+
+export function isCloudinaryAssetUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname.toLowerCase() === 'res.cloudinary.com';
+  } catch (_) {
+    return false;
+  }
 }
 
 export async function signSubjectiveAnswersMedia(answers, signOpts = {}) {

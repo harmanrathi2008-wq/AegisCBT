@@ -14,7 +14,7 @@ import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 // WAF Attack Detection Patterns (Precise signatures to avoid false positives on legitimate text/exam data)
 const SQLI_PATTERN = /((\bUNION\s+(ALL\s+)?SELECT\b)|(\bSELECT\s+[\w\s,*`"']+\s+FROM\s+[\w.`"']+\s+(WHERE|ORDER|GROUP|LIMIT|JOIN|HAVING)\b)|(\bDROP\s+(TABLE|DATABASE|VIEW)\b)|(\bTRUNCATE\s+TABLE\b)|(\bINSERT\s+INTO\b[\s\S]*?\bVALUES\b)|(\bDELETE\s+FROM\b)|(' OR '1'='1|' OR 1=1|(?:'|"|\bOR\b|\bAND\b|\bUNION\b)\s*(?:--\s|#|\/\*[\s\S]*?\*\/)|;\s*(DROP|ALTER|DELETE|TRUNCATE)\b))/i;
-const XSS_PATTERN = /(<script\b[^>]*>[\s\S]*?<\/script>|javascript:\s*|data:image\/svg\+xml|[a-z0-9_-]+\s*=\s*["']?javascript:|<iframe\b|eval\s*\(\s*["']|[a-z0-9_-]+\s*=\s*["']?alert\([^)]*\)|on(?:error|load|click|mouseover|focus)\s*=\s*["']?[^>\s]+)/i;
+const XSS_PATTERN = /(<script\b[^>]*>[\s\S]*?<\/script[^>]*>|javascript:\s*|data:image\/svg\+xml|[a-z0-9_-]+\s*=\s*["']?javascript:|<iframe\b|eval\s*\(\s*["']|[a-z0-9_-]+\s*=\s*["']?alert\([^)]*\)|on(?:error|load|click|mouseover|focus)\s*=\s*["']?[^>\s]+)/i;
 const PATH_TRAVERSAL_PATTERN = /(\.\.\/|\.\.\\|%2e%2e%2f|%2e%2e\/|\/etc\/passwd|c:\\windows\\system32)/i;
 const CMD_INJECTION_PATTERN = /(;\s*(cat|ls|whoami|id|wget|curl|bash|sh|cmd|powershell)\b|\b(Invoke-WebRequest|Invoke-RestMethod|powershell\.exe|cmd\.exe)\b)/i;
 const MALICIOUS_SCANNER_USER_AGENTS = /(sqlmap|nikto|nmap|dirbuster|gobuster|ffuf|wfuzz|metasploit|acunetix|masscan|zgrab)/i;

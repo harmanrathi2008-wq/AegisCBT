@@ -25,8 +25,13 @@ const localBroadcasts = new BoundedTtlCache({
 const ALLOWED_SEVERITIES = new Set(['info', 'warning', 'correction', 'urgent']);
 
 export function sanitizeBroadcastMessage(raw) {
-  return String(raw || '')
-    .replace(/<[^>]*>/g, '')
+  let clean = String(raw || '');
+  let prev = '';
+  for (let pass = 0; pass < 10 && clean !== prev; pass += 1) {
+    prev = clean;
+    clean = clean.replace(/<[^>]*>/g, '');
+  }
+  return clean
     .replace(/[\u0000-\u001F\u007F<>]/g, '')
     .trim()
     .slice(0, 400);

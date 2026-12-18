@@ -83,10 +83,13 @@ export function parseCsvText(csvText) {
  * and neutralizes leading spreadsheet formula prefixes when `blockFormulaPrefix` is true.
  */
 export function sanitizeImportCell(value, { maxLen = 500, blockFormulaPrefix = true } = {}) {
-  let str = String(value ?? '')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/<\s*\/?\s*(script|iframe|object|embed|style|svg|form|input)[^>]*>/gi, '')
-    .trim();
+  let str = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  let prev = '';
+  for (let pass = 0; pass < 10 && str !== prev; pass += 1) {
+    prev = str;
+    str = str.replace(/<\s*\/?\s*(script|iframe|object|embed|style|svg|form|input)[^>]*>/gi, '');
+  }
+  str = str.trim();
 
   if (blockFormulaPrefix && /^[=+\-@\t\r]/.test(str)) {
     str = str.replace(/^[=+\-@\t\r]+/, '').trim();

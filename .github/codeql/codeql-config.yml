@@ -1,0 +1,6 @@
+name: "AegisCBT CodeQL Configuration"
+
+paths-ignore:
+  - tests/**
+  - '**/*.test.js'
+  - dist/**

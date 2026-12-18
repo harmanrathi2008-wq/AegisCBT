@@ -124,6 +124,7 @@ import {
   signCloudinaryAssetUrl,
   resolvePrivateMediaUrl,
   signSubjectiveAnswersMedia,
+  isCloudinaryAssetUrl,
   resolveExamProctoringFlags,
   normalizeExamProctoringWriteFields
 } from './services/securityHardeningHelpers.js';
@@ -144,7 +145,7 @@ import {
   telemetryLivenessMonitor,
   analyzeAnswerTimingAnomalies
 } from './services/examIntegrityService.js';
-import { outboundWebhookManager, isPrivateOrReservedIp } from './services/outboundWebhookService.js';
+import { outboundWebhookManager, isPrivateOrReservedIp, verifyWebhookDnsSafety } from './services/outboundWebhookService.js';
 import { publishExamBroadcast, getExamBroadcasts, computeValidatedTimeExtension } from './services/liveExamOpsService.js';
 import { buildInstitutionalBackupBundle } from './services/backupExportService.js';
 import {
@@ -4479,10 +4480,9 @@ const validateGetUploadUrl = [
 // Native TOTP MFA Functions using Cryptographically Secure Random Bytes
 function generateBase32Secret() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const randomBytes = crypto.randomBytes(20);
   let secret = '';
   for (let i = 0; i < 20; i++) {
-    secret += chars.charAt(randomBytes[i] % chars.length);
+    secret += chars.charAt(crypto.randomInt(0, chars.length));
   }
   return secret;
 }
@@ -6674,19 +6674,25 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
     const hostname = (parsed.hostname || '').toLowerCase();
     const protocol = (parsed.protocol || '').toLowerCase();
 
-    // 1. Strict Protocol Enforcement
+    // 1. Strict Protocol & Credential Enforcement
     if (isProd && protocol !== 'https:') {
       return res.status(403).json({ error: 'HTTPS protocol required for secure media assets' });
     }
     if (!['https:', 'http:'].includes(protocol)) {
       return res.status(403).json({ error: 'Invalid URL protocol' });
     }
+    if (parsed.username || parsed.password) {
+      return res.status(403).json({ error: 'Credentials in media asset URLs are not permitted' });
+    }
 
     // 2. Strict Anti-SSRF Defense: Block Cloud Metadata, Private IPs & Loopbacks
+    const localPort = String(Number(process.env.PORT || 3000));
     const blockedHosts = ['localhost', '127.0.0.1', '0.0.0.0', '::1', '169.254.169.254'];
-    const isPrivateIp = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|169\.254\.)/.test(hostname);
-    const isLocalDev = !isProd && (hostname === 'localhost' || hostname === '127.0.0.1');
-    if (!isLocalDev && (blockedHosts.includes(hostname) || isPrivateIp || hostname.endsWith('.local') || hostname.endsWith('.internal'))) {
+    const isLocalDev = !isProd &&
+      (hostname === 'localhost' || hostname === '127.0.0.1') &&
+      (!parsed.port || String(parsed.port) === localPort) &&
+      /^\/(?:assets|uploads|media|public|images)\//i.test(parsed.pathname || '');
+    if (!isLocalDev && (blockedHosts.includes(hostname) || isPrivateOrReservedIp(hostname) || hostname.endsWith('.local') || hostname.endsWith('.internal'))) {
       return res.status(403).json({ error: 'Access to private and metadata network addresses is prohibited' });
     }
 
@@ -6694,29 +6700,39 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
     const configuredCloud = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
     const isCloudinary =
       hostname === 'res.cloudinary.com' &&
+      (!parsed.port || parsed.port === '443') &&
       (configuredCloud ? parsed.pathname.startsWith(`/${configuredCloud}/`) : !isProd);
+    const canonicalRoot = (CANONICAL_ROOT_DOMAIN || '').trim().toLowerCase();
     const hasConfiguredPrimaryDomain =
-      Boolean(CANONICAL_ROOT_DOMAIN) && !CANONICAL_ROOT_DOMAIN.toUpperCase().includes('YOUR_DOMAIN_HERE');
-    const isConfiguredDomain =
+      Boolean(canonicalRoot) && !canonicalRoot.toUpperCase().includes('YOUR_DOMAIN_HERE');
+    const isExactPrimaryHost = hasConfiguredPrimaryDomain && hostname === canonicalRoot;
+    const isTrustedSubdomainHost =
       hasConfiguredPrimaryDomain &&
-      (hostname === CANONICAL_ROOT_DOMAIN.toLowerCase() || hostname.endsWith(`.${CANONICAL_ROOT_DOMAIN.toLowerCase()}`)) &&
-      /^\/(?:assets|uploads|media|public|images)\//i.test(parsed.pathname || '');
+      hostname.endsWith(`.${canonicalRoot}`) &&
+      /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname);
+    const isConfiguredDomain =
+      (isExactPrimaryHost || isTrustedSubdomainHost) &&
+      !parsed.port &&
+      /^\/(?:assets|uploads|media|public|images)\/[A-Za-z0-9._\-\/]+$/i.test(parsed.pathname || '') &&
+      !(parsed.pathname || '').includes('..');
 
     if (!isCloudinary && !isConfiguredDomain && !isLocalDev) {
       return res.status(403).json({ error: 'Untrusted media asset origin blocked' });
     }
 
     // 3b. Per-Asset Ownership & Tenant Authorization for non-admin callers on Cloudinary media
+    let canonicalCloudinaryUrl = '';
     if (isCloudinary) {
       const urlCheck = validateSafeCloudinaryUrl(rawUrl, configuredCloud);
       if (!urlCheck.valid) {
         return res.status(403).json({ error: urlCheck.reason || 'Malformed or unsafe Cloudinary URL blocked' });
       }
+      canonicalCloudinaryUrl = `https://res.cloudinary.com${parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`}`;
     }
 
     if (isCloudinary && !isAdminRole(req.role)) {
-      const parsedCloudAsset = parseCloudinaryAssetPath(rawUrl, configuredCloud);
-      const cleanUrl = parsedCloudAsset?.canonicalUrl || `${parsed.origin}${parsed.pathname}`;
+      const parsedCloudAsset = parseCloudinaryAssetPath(canonicalCloudinaryUrl || rawUrl, configuredCloud);
+      const cleanUrl = parsedCloudAsset?.canonicalUrl || canonicalCloudinaryUrl;
       const publicIdWithExt = parsedCloudAsset?.publicIdWithExt || '';
 
       const authorized = await isStudentAuthorizedForCloudinaryAsset({
@@ -6737,21 +6753,47 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       }
     }
 
-    const upstreamFetchUrl = isCloudinary
-      ? await resolvePrivateMediaUrl(parsed.toString(), {
-          cloudinaryClient: cloudinary,
-          supabaseAdmin,
-          cloudName: configuredCloud,
-          ttlSeconds: 300,
-          onlyPrivateCloudinary: true
-        })
-      : parsed.toString();
+    // 3c. DNS-Rebinding Guard & Canonical Origin Construction (never pass untrusted host/port into upstream fetch)
+    let upstreamFetchUrl = '';
+    if (isCloudinary) {
+      const dnsOk = await verifyWebhookDnsSafety('res.cloudinary.com');
+      if (!dnsOk) {
+        return res.status(403).json({ error: 'Upstream DNS verification failed' });
+      }
+      upstreamFetchUrl = await resolvePrivateMediaUrl(canonicalCloudinaryUrl, {
+        cloudinaryClient: cloudinary,
+        supabaseAdmin,
+        cloudName: configuredCloud,
+        ttlSeconds: 300,
+        onlyPrivateCloudinary: true
+      });
+      const resolvedParsed = new URL(upstreamFetchUrl);
+      if (resolvedParsed.hostname.toLowerCase() !== 'res.cloudinary.com' || resolvedParsed.protocol !== 'https:') {
+        return res.status(403).json({ error: 'Resolved upstream Cloudinary host rejected' });
+      }
+    } else if (isConfiguredDomain) {
+      const safeDomainHost = isExactPrimaryHost ? canonicalRoot : hostname;
+      const dnsOk = await verifyWebhookDnsSafety(safeDomainHost);
+      if (!dnsOk) {
+        return res.status(403).json({ error: 'Upstream DNS resolution blocked' });
+      }
+      const cleanPath = String(parsed.pathname || '').replace(/\/{2,}/g, '/');
+      upstreamFetchUrl = `https://${safeDomainHost}${cleanPath}`;
+    } else if (isLocalDev) {
+      const cleanPath = String(parsed.pathname || '').replace(/\/{2,}/g, '/').replace(/\.\./g, '');
+      upstreamFetchUrl = `http://127.0.0.1:${localPort}${cleanPath}`;
+    }
+
+    if (!upstreamFetchUrl) {
+      return res.status(403).json({ error: 'Unable to construct safe upstream asset URL' });
+    }
 
     // 4. Stream the binary asset through the server with strict redirect blocking & payload limits
     const upstream = await axios.get(upstreamFetchUrl, {
       responseType: 'stream',
       timeout: 15000,
       maxRedirects: 0,
+      proxy: false,
       maxContentLength: 30 * 1024 * 1024, // 30 MB max payload to prevent DoS
       headers: {
         'User-Agent': 'HRTA-Asset-Shield/2.0'
@@ -9213,6 +9255,7 @@ const generateCoturnRestCredentials = (secret, userId, ttlSeconds = 86400) => {
   try {
     const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
     const username = `${expiry}:${userId || 'candidate'}`;
+    // Coturn TURN REST API (draft-uberti-behave-turn-rest use-auth-secret) specifies HMAC-SHA1 credentials
     const hmac = crypto.createHmac('sha1', secret);
     hmac.update(username);
     const credential = hmac.digest('base64');
@@ -12682,7 +12725,7 @@ app.get('/api/admin/students', verifyAdminJWT, async (req, res) => {
     const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
     const decryptedStudents = (data || []).map((s) => {
       const clean = sanitizeStudentForCandidate(decryptStudent(s));
-      if (clean?.snapshot_url?.includes('res.cloudinary.com')) {
+      if (isCloudinaryAssetUrl(clean?.snapshot_url)) {
         clean.snapshot_url = signCloudinaryAssetUrl(clean.snapshot_url, {
           cloudinaryClient: cloudinary,
           cloudName,
@@ -12690,7 +12733,7 @@ app.get('/api/admin/students', verifyAdminJWT, async (req, res) => {
           onlyPrivateTypes: true
         });
       }
-      if (clean?.photo_url?.includes('res.cloudinary.com')) {
+      if (isCloudinaryAssetUrl(clean?.photo_url)) {
         clean.photo_url = signCloudinaryAssetUrl(clean.photo_url, {
           cloudinaryClient: cloudinary,
           cloudName,

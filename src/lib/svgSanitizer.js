@@ -24,17 +24,22 @@ export function sanitizeSvgContent(rawSvg) {
       ALLOW_DATA_ATTR: false
     });
   } else {
-    // Defensive sanitizer fallback for Node.js test / SSR environments where window is not present
-    sanitized = rawSvg
-      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-      .replace(/<foreignObject\b[^<]*(?:(?!<\/foreignObject>)<[^<]*)*<\/foreignObject>/gi, '')
-      .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-      .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
-      .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
-      .replace(/<(?:animate|set|mpath)\b[^>]*\/?>/gi, '')
-      .replace(/\son\w+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
-      .replace(/\s(?:xlink:)?href\s*=\s*(?:'\s*(?:javascript|vbscript|data):[^']*'|"\s*(?:javascript|vbscript|data):[^"]*"|(?:javascript|vbscript|data):[^\s>]+)/gi, '')
-      .replace(/\s(?:xlink:)?href\s*=\s*(?:"\s*(?:\/\/|\/\\)[^"]*"|'\s*(?:\/\/|\/\\)[^']*'|(?:\s*(?:\/\/|\/\\)[^\s>]*))/gi, '');
+    // Defensive fixed-point sanitizer fallback for Node.js test / SSR environments where window is not present
+    sanitized = rawSvg;
+    let prev = '';
+    for (let pass = 0; pass < 10 && sanitized !== prev; pass += 1) {
+      prev = sanitized;
+      sanitized = sanitized
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '')
+        .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject[^>]*>/gi, '')
+        .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe[^>]*>/gi, '')
+        .replace(/<object\b[^>]*>[\s\S]*?<\/object[^>]*>/gi, '')
+        .replace(/<embed\b[^>]*>[\s\S]*?<\/embed[^>]*>/gi, '')
+        .replace(/<\/?(?:script|foreignObject|iframe|object|embed|animate|set|mpath|meta|link|base)\b[^>]*>/gi, '')
+        .replace(/\son\w+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, '')
+        .replace(/\s(?:xlink:)?href\s*=\s*(?:'\s*(?:javascript|vbscript|data):[^']*'|"\s*(?:javascript|vbscript|data):[^"]*"|(?:javascript|vbscript|data):[^\s>]+)/gi, '')
+        .replace(/\s(?:xlink:)?href\s*=\s*(?:"\s*(?:\/\/|\/\\)[^"]*"|'\s*(?:\/\/|\/\\)[^']*'|(?:\s*(?:\/\/|\/\\)[^\s>]*))/gi, '');
+    }
   }
 
   // Strip external SSRF/exfiltration refs on <use> or <image> (allow local #fragment refs only)
