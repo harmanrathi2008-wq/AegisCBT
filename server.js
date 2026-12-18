@@ -194,7 +194,9 @@ import {
   isTrustedServerHost,
   maskEmailStrict,
   isStrictSixDigitOtp,
-  sanitizeExamSessionForCandidate
+  sanitizeExamSessionForCandidate,
+  trimTrailingSlashes,
+  isSafeEmailFormat
 } from './services/securityUtils.js';
 import {
   BoundedMap,
@@ -476,7 +478,7 @@ const CANONICAL_ID_PREFIX = String(process.env.INSTITUTE_SHORT_NAME || process.e
   .toUpperCase()
   .replace(/[^A-Z0-9]/g, '')
   .slice(0, 8) || 'HRTA';
-const CANONICAL_FRONTEND_ORIGIN = (process.env.PRIMARY_DOMAIN || process.env.FRONTEND_URL || 'https://YOUR_DOMAIN_HERE').replace(/\/+$/, '');
+const CANONICAL_FRONTEND_ORIGIN = trimTrailingSlashes(process.env.PRIMARY_DOMAIN || process.env.FRONTEND_URL || 'https://YOUR_DOMAIN_HERE');
 const CANONICAL_ROOT_DOMAIN = (() => {
   try {
     return new URL(CANONICAL_FRONTEND_ORIGIN).hostname.replace(/^www\./i, '');
@@ -528,20 +530,6 @@ const corsOptions = {
   optionsSuccessStatus: 200,
   preflightContinue: false
 };
-
-// Sovereign Dynamic Preflight Handler for Trusted Origins (strict allowlisted headers only)
-app.use((req, res, next) => {
-  const origin = req.headers.origin;
-  if (req.method === 'OPTIONS' && origin && isTrustedOrigin(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD');
-    res.setHeader('Access-Control-Allow-Headers', corsOptions.allowedHeaders.join(', '));
-    return res.status(200).end();
-  }
-  next();
-});
 
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
@@ -629,7 +617,7 @@ app.get(['/.well-known/security.txt', '/security.txt'], (req, res) => {
 // Canonical dynamic /sitemap.xml endpoint is mounted below with request-aware HTTPS base URL resolution.
 
 // Canonical robots.txt Endpoint
-app.get('/robots.txt', (req, res) => {
+app.get('/robots.txt', wakeupLimiter, (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -642,7 +630,7 @@ app.get('/robots.txt', (req, res) => {
 });
 
 // Canonical llms.txt Endpoint
-app.get('/llms.txt', (req, res) => {
+app.get('/llms.txt', wakeupLimiter, (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -655,7 +643,7 @@ app.get('/llms.txt', (req, res) => {
 });
 
 // RFC 8617 / BIMI (Brand Indicators for Message Identification) Static Asset Endpoint
-app.get('/hrta-bimi-logo.svg', (req, res) => {
+app.get('/hrta-bimi-logo.svg', wakeupLimiter, (req, res) => {
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -4520,9 +4508,9 @@ function verifyTOTP(token, secret, window = 1) {
       if (exp <= now) consumedTotpCache.delete(k);
     }
 
-    // Replay attack prevention check
-    const secretHash = crypto.createHash('sha256').update(String(secret)).digest('hex').slice(0, 16);
-    const replayKey = `${secretHash}:${cleanToken}`;
+    // Replay attack prevention cache tag (HMAC lookup identifier, never a password hash)
+    const replayKeyId = crypto.createHmac('sha256', 'hrta-totp-replay-cache-v1').update(String(secret)).digest('hex').slice(0, 16);
+    const replayKey = `${replayKeyId}:${cleanToken}`;
     if (consumedTotpCache.has(replayKey) && consumedTotpCache.get(replayKey) > now) {
       console.warn('[TOTP Security] Replay attack blocked: Authenticator code was already consumed.');
       return false;
@@ -4563,8 +4551,8 @@ async function verifyTotpWithDistributedReplayGuard(token, secret, window = 1) {
   }
   if (isRedisConfigured()) {
     const cleanToken = String(token || '').trim();
-    const secretHash = crypto.createHash('sha256').update(String(secret)).digest('hex').slice(0, 16);
-    const replayHash = crypto.createHash('sha256').update(`${secretHash}:${cleanToken}`).digest('hex');
+    const replayKeyId = crypto.createHmac('sha256', 'hrta-totp-replay-cache-v1').update(String(secret)).digest('hex').slice(0, 16);
+    const replayHash = crypto.createHash('sha256').update(`${replayKeyId}:${cleanToken}`).digest('hex');
     const ttlSec = Math.max(60, (window + 1) * 30);
     const dist = await getDistributedStoreModule().catch(() => null);
     if (dist?.acquireDistributedLeaseStatus) {
@@ -5112,8 +5100,7 @@ app.post('/api/send-superadmin-otp', adminAuthLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Executive email address is required.' });
     }
     const cleanEmail = String(email).trim().toLowerCase();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(cleanEmail)) {
+    if (!isSafeEmailFormat(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid executive email address.' });
     }
     if (!secretKey || String(secretKey).trim() === '') {
@@ -5478,7 +5465,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
         expiresInMinutes: 5
       });
     } catch (otpDbErr) {
-      console.warn(`[Student OTP] DB persistent storage warning for key [${key}]:`, otpDbErr.message);
+      console.warn('[Student OTP] DB persistent storage warning for key:', String(key), otpDbErr.message);
     }
 
     otpStore.set(key, {
@@ -6479,7 +6466,7 @@ async function flushServerAuditQueue() {
       if (item._retries <= 3) {
         retryable.push(item);
       } else {
-        console.warn(`[Worker] Dropping permanently un-insertable audit log after 3 failed attempts (${item.action}):`, item.details);
+        console.warn('[Worker] Dropping permanently un-insertable audit log after 3 failed attempts:', String(item.action), item.details);
       }
     }
     if (retryable.length > 0 && serverAuditQueue.length < MAX_SERVER_AUDIT_QUEUE) {
@@ -6889,7 +6876,7 @@ app.post('/api/send-result-published-email', verifyAdminJWT, async (req, res) =>
     const secureToken = signScorecardAccessToken(submissionId, secret);
 
     const scorecardLink = sanitizeHttpUrl(
-      `${portalDomain.replace(/\/+$/, '')}/student/results?resultId=${encodeURIComponent(submissionId)}&token=${encodeURIComponent(secureToken)}`,
+      `${trimTrailingSlashes(portalDomain)}/student/results?resultId=${encodeURIComponent(submissionId)}&token=${encodeURIComponent(secureToken)}`,
       `${CANONICAL_FRONTEND_ORIGIN}/student/results?resultId=${encodeURIComponent(submissionId)}&token=${encodeURIComponent(secureToken)}`
     );
     const safeScorecardHref = escapeHtml(scorecardLink);
@@ -7064,7 +7051,7 @@ app.post('/api/admin/mail/compose', verifyAdminJWT, async (req, res) => {
     const validRecipients = [...new Set(
       recipients
         .map(r => (typeof r === 'string' ? r.replace(/[\r\n]/g, '').trim().toLowerCase() : ''))
-        .filter(r => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r))
+        .filter(r => isSafeEmailFormat(r))
     )];
 
     if (validRecipients.length === 0) {
@@ -7222,7 +7209,7 @@ app.post('/api/contact', appSubmitLimiter, verifyTurnstileToken, async (req, res
     if (!cleanName || !cleanEmail || !cleanSubject || !cleanMessage) {
       return res.status(400).json({ error: 'Name, email, subject, and message are required.' });
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!isSafeEmailFormat(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
 
@@ -12893,7 +12880,7 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
     }
     const newPlainEmail = typeof encryptedUpdates.email === 'string' ? encryptedUpdates.email.trim().toLowerCase() : null;
     if (newPlainEmail !== null) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newPlainEmail)) {
+      if (!isSafeEmailFormat(newPlainEmail)) {
         return res.status(400).json({ error: 'Invalid candidate email address format.' });
       }
       encryptedUpdates.email = encryptData(newPlainEmail, 'student');
@@ -13349,8 +13336,7 @@ app.post('/api/apply-student', appSubmitLimiter, verifyTurnstileToken, async (re
     return res.status(400).json({ error: 'Full name, email, and date of birth are required.' });
   }
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(applicantEmail)) {
+  if (!isSafeEmailFormat(applicantEmail)) {
     return res.status(400).json({ error: 'Invalid email address format.' });
   }
 
@@ -20670,7 +20656,7 @@ app.get('/sitemap.xml', (req, res) => {
   const configuredOrigin = (CANONICAL_FRONTEND_ORIGIN && !CANONICAL_FRONTEND_ORIGIN.includes('YOUR_DOMAIN_HERE'))
     ? CANONICAL_FRONTEND_ORIGIN
     : `${req.protocol || 'https'}://${req.get('host') || 'localhost:3000'}`;
-  const baseUrl = configuredOrigin.replace(/\/+$/, '');
+  const baseUrl = trimTrailingSlashes(configuredOrigin);
   const routes = [
     { path: '/', changefreq: 'daily', priority: '1.0' },
     { path: '/login', changefreq: 'monthly', priority: '0.8' },

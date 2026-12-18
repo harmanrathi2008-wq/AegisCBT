@@ -235,9 +235,30 @@ export function resolveSafeExamIdentifier({ role, sessionUserId, requestedApplic
  * Never allows wildcard third-party PaaS origins (*.pages.dev, *.vercel.app, *.netlify.app)
  * with credentials unless explicitly listed in FRONTEND_URL / API_DOMAIN / ALLOWED_ORIGINS.
  */
+export function trimTrailingSlashes(value) {
+  let out = String(value ?? '');
+  while (out.endsWith('/')) {
+    out = out.slice(0, -1);
+  }
+  return out;
+}
+
+export function isSafeEmailFormat(email) {
+  if (typeof email !== 'string') return false;
+  const trimmed = email.trim();
+  if (!trimmed || trimmed.length > 254 || /\s/.test(trimmed)) return false;
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0 || atIdx !== trimmed.lastIndexOf('@') || atIdx === trimmed.length - 1) return false;
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  if (local.length > 64 || domain.length < 3 || domain.length > 253) return false;
+  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) return false;
+  return true;
+}
+
 export function isTrustedCorsOrigin(origin, { env = process.env, isDevEnv = false } = {}) {
   if (!origin) return true; // Non-browser / same-origin requests without Origin header
-  const normalizedOrigin = String(origin).trim().replace(/\/+$/, '').toLowerCase();
+  const normalizedOrigin = trimTrailingSlashes(String(origin).trim()).toLowerCase();
 
   if (
     normalizedOrigin === 'capacitor://localhost' ||
@@ -255,7 +276,7 @@ export function isTrustedCorsOrigin(origin, { env = process.env, isDevEnv = fals
     ...(env.ALLOWED_ORIGINS ? String(env.ALLOWED_ORIGINS).split(',') : [])
   ]
     .filter((v) => typeof v === 'string' && v.trim() !== '' && !v.toUpperCase().includes('YOUR_DOMAIN_HERE'))
-    .map((v) => v.trim().replace(/\/+$/, '').toLowerCase());
+    .map((v) => trimTrailingSlashes(v.trim()).toLowerCase());
 
   if (configuredOrigins.includes(normalizedOrigin)) {
     return true;

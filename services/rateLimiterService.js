@@ -71,7 +71,7 @@ export async function checkRateLimit({ key, maxPoints, windowSeconds, supabaseAd
         };
       }
     } catch (rpcErr) {
-      console.warn(`[DurableRateLimiter] RPC failed for ${key}, using memory fallback:`, rpcErr.message);
+      console.warn('[DurableRateLimiter] RPC failed, using memory fallback:', String(key), rpcErr.message);
     }
   }
 

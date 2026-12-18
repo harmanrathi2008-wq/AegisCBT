@@ -300,7 +300,7 @@ export async function getEffectivePolicyForStudent(studentId, supabaseAdmin, { b
           batchPolicy = resolveMultiBatchPolicy(batchList);
         }
       } catch (err) {
-        console.warn(`[AccessPolicy] Error resolving policy for student ${studentId}:`, err.message);
+        console.warn('[AccessPolicy] Error resolving policy for student:', String(studentId), err.message);
       }
     }
 

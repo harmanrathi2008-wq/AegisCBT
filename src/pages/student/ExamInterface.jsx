@@ -856,7 +856,7 @@ export default function ExamInterface() {
               throw err;
             } catch (err) {
               if (err.nonRetryable || attempt === retries) throw err;
-              console.warn(`[HRTA] Fetch attempt ${attempt} failed for ${url}:`, err.message);
+              console.warn('[HRTA] Fetch attempt failed:', attempt, String(url), err.message);
               await new Promise(r => setTimeout(r, 800 * attempt));
             }
           }

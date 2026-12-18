@@ -98,13 +98,15 @@ export function sanitizeImportCell(value, { maxLen = 500, blockFormulaPrefix = t
 }
 
 function mapHeaders(headerRow) {
-  return headerRow.map((h) =>
-    String(h || '')
+  return headerRow.map((h) => {
+    let key = String(h || '')
       .trim()
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-  );
+      .replace(/[^a-z0-9]+/g, '_');
+    while (key.startsWith('_')) key = key.slice(1);
+    while (key.endsWith('_')) key = key.slice(0, -1);
+    return key;
+  });
 }
 
 /**

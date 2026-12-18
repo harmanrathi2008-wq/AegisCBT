@@ -501,7 +501,7 @@ export default function MobileSubjectiveUpload() {
               {previews.map((prev, idx) => (
                 <div key={idx} className="relative rounded-lg overflow-hidden border border-white/[0.08] bg-black flex flex-col items-center">
                   <img 
-                    src={prev.url} 
+                    src={typeof prev?.url === 'string' && prev.url.startsWith('blob:') ? prev.url : ''} 
                     alt={`Selected page ${idx + 1}`} 
                     className="h-28 w-full object-contain bg-black"
                   />

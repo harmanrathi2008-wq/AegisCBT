@@ -7,7 +7,9 @@ import {
   sanitizeExamForCandidate,
   isTrustedCorsOrigin,
   isTrustedServerHost,
-  sanitizeEmailHtmlBody
+  sanitizeEmailHtmlBody,
+  isSafeEmailFormat,
+  trimTrailingSlashes
 } from '../services/securityUtils.js';
 import {
   parseCloudinaryAssetPath,
@@ -294,4 +296,10 @@ test('10. CodeQL hardening: SSRF DNS guard, strict Cloudinary URL host check, cr
   assert.ok(streamSlice.includes('verifyWebhookDnsSafety'));
   assert.ok(streamSlice.includes('proxy: false'));
   assert.ok(srv.includes('crypto.randomInt(0, chars.length)'));
+
+  assert.equal(isSafeEmailFormat('student@example.edu'), true);
+  assert.equal(isSafeEmailFormat('bad@@example.com'), false);
+  assert.equal(isSafeEmailFormat('a@' + 'b.'.repeat(200) + 'com'), false);
+  assert.equal(trimTrailingSlashes('https://example.org///'), 'https://example.org');
+  assert.ok(readRel('src/pages/public/MobileSubjectiveUpload.jsx').includes("prev.url.startsWith('blob:')"));
 });
