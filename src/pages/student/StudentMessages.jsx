@@ -69,7 +69,7 @@ export default function StudentMessages() {
     <div className="aegis-editorial max-w-3xl mx-auto space-y-5 pb-8">
       <div>
         <p className="aegis-kicker">Direct Support</p>
-        <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Messages</h1>
+        <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white mt-2">Messages</h1>
         <p className="text-sm text-slate-400 mt-2">Contact the administration desk and follow replies in this thread.</p>
       </div>
       <hr className="aegis-rule" />

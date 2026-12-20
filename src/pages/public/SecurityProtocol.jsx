@@ -46,7 +46,7 @@ export default function SecurityProtocol() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -61,7 +61,7 @@ export default function SecurityProtocol() {
               <span>Trust &amp; Assessment Integrity</span>
             </div>
 
-            <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+            <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
               Platform Trust &amp; Fairness
             </h1>
 
@@ -99,7 +99,7 @@ export default function SecurityProtocol() {
         </div>
       </div>
 
-      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
         <div className="space-y-6">
           {sections.map((sec) => (
             <div key={sec.id} className="aurora-border-card group p-7 sm:p-8 space-y-4">

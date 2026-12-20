@@ -201,7 +201,7 @@ const VerifyScorecardSearch = () => {
     : `${PORTAL_URL}/verify-scorecard`;
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative landing-scroll selection:bg-cyan-300 selection:text-[#080A0F]">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative landing-scroll selection:bg-cyan-300 selection:text-[#080A0F]">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -219,7 +219,7 @@ const VerifyScorecardSearch = () => {
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             <span className="tracking-wide">Institutional Cryptographic Verification Gate</span>
           </div>
-          <h1 className="aegis-display text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight">
+          <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight">
             {verifyMode === 'receipt' ? 'Fee Receipt Authenticity Verification' : 'Scorecard Authenticity Verification'}
           </h1>
           <p className="mt-3 text-zinc-400 text-sm sm:text-base max-w-2xl leading-relaxed">
@@ -255,7 +255,7 @@ const VerifyScorecardSearch = () => {
       </div>
 
       {/* Main Verification Container */}
-      <main className="aegis-editorial flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10">
         
         {/* Verification Form Card */}
         {verifyMode === 'receipt' ? (

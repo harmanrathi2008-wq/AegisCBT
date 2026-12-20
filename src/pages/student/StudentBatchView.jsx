@@ -152,7 +152,7 @@ export default function StudentBatchView() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center p-6 font-sans relative overflow-hidden">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex flex-col items-center justify-center p-6 font-sans relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(20,20,35,0.7),_#000000_75%)]" />
         <div className="relative z-10 bg-white/[0.03] border border-white/10 p-8 max-w-md w-full text-center shadow-2xl rounded-2xl backdrop-blur-xl">
           <div className="w-12 h-12 border-4 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-4 shadow-[0_0_20px_rgba(6,182,212,0.5)]" />
@@ -166,7 +166,7 @@ export default function StudentBatchView() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-6 font-sans relative overflow-hidden">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-6 font-sans relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(20,20,35,0.7),_#000000_75%)]" />
         <div className="max-w-md w-full bg-white/[0.03] border border-red-500/40 p-8 text-center shadow-2xl rounded-2xl backdrop-blur-xl relative z-10">
           <ShieldAlert className="w-14 h-14 text-red-500 mx-auto mb-3" />
@@ -231,7 +231,7 @@ export default function StudentBatchView() {
     examCategory === 'completed' ? completedExams : missedExams;
 
   return (
-    <div className="aegis-student-batch min-h-screen bg-[#080A0F] text-white font-sans flex flex-col antialiased relative overflow-x-hidden selection:bg-cyan-300 selection:text-[#080A0F]">
+    <div data-aegis-screen="" className="aegis-student-batch min-h-screen bg-[#080A0F] text-white font-sans flex flex-col antialiased relative overflow-x-hidden selection:bg-cyan-300 selection:text-[#080A0F]">
 
       {/* Holographic Crystal Emblem Prism Radial Background */}
       <div className="aegis-ambient-glow" />
@@ -268,7 +268,7 @@ export default function StudentBatchView() {
         {/* Logo & Agency Branding */}
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full overflow-hidden border border-cyan-400/30 bg-black shrink-0 flex items-center justify-center shadow-[0_0_16px_rgba(6,182,212,0.2)]">
-            <img src="/assets/brand/aegis-emblem.png" alt="HRTA Aegis" className="w-full h-full object-cover" />
+            <img src="/assets/brand/aegis-orbit-logo.png" alt="HRTA Aegis" className="w-full h-full object-cover" />
           </div>
           <div className="flex flex-col leading-tight">
             <span className="text-white text-base sm:text-lg font-bold tracking-tight whitespace-nowrap">
@@ -322,7 +322,7 @@ export default function StudentBatchView() {
       </header>
 
       {/* ─── 3. MAIN WORKSPACE CONTAINER ────────────────────────────────── */}
-      <main className="aegis-editorial max-w-7xl p-3 sm:p-6 space-y-6 flex-1 relative z-10">
+      <main data-aegis-content="" className="aegis-editorial max-w-7xl p-3 sm:p-6 space-y-6 flex-1 relative z-10">
 
         {/* ─── BATCH DOSSIER INSTITUTIONAL CARD (Apple-Grade Bento Style) ─── */}
         <section aria-label="Batch overview" className="border-y border-white/[0.14] overflow-hidden relative">
@@ -350,7 +350,7 @@ export default function StudentBatchView() {
                   )}
                 </div>
 
-                <h1 className="aegis-display text-3xl sm:text-4xl text-white uppercase">
+                <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white uppercase">
                   {batch?.title || 'National Assessment Batch Workspace'}
                 </h1>
                 <p className="text-xs text-neutral-400 mt-1.5 max-w-4xl leading-relaxed">

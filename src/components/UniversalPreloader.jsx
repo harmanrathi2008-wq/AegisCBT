@@ -25,7 +25,7 @@ const UniversalPreloader = ({ label = 'Preparing your secure workspace' }) => {
         <div className="aegis-preloader__emblem" aria-hidden="true">
           <span className="aegis-preloader__orbit aegis-preloader__orbit--one" />
           <span className="aegis-preloader__orbit aegis-preloader__orbit--two" />
-          <img src="/assets/brand/aegis-emblem.png" alt="" />
+          <img src="/assets/brand/aegis-orbit-logo.png" alt="" />
         </div>
         <div className="aegis-preloader__copy">
           <p className="aegis-preloader__eyebrow">SIGNAL / 01</p>

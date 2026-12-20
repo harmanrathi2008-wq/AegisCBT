@@ -307,7 +307,7 @@ export default function ExecutiveAccess() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#090B10] text-slate-100 flex flex-col justify-between selection:bg-blue-500/30 selection:text-white relative overflow-x-clip font-sans">
+    <div data-aegis-screen="" className="min-h-screen w-full bg-[#090B10] text-slate-100 flex flex-col justify-between selection:bg-blue-500/30 selection:text-white relative overflow-x-clip font-sans">
       {/* Subtle Stationary Top-Edge Atmospheric Light */}
       <div className="aegis-ambient-glow" />
 
@@ -325,7 +325,7 @@ export default function ExecutiveAccess() {
           <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-200">
             <div className="w-7 h-7 rounded-lg overflow-hidden border border-white/[0.12] bg-black shrink-0">
               <img
-                src="/assets/brand/aegis-emblem.png"
+                src="/assets/brand/aegis-orbit-logo.png"
                 alt="HRTA Aegis"
                 className="w-full h-full object-cover"
               />
@@ -336,13 +336,13 @@ export default function ExecutiveAccess() {
       </header>
 
       {/* Main Executive Auth Container */}
-      <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-10">
+      <main data-aegis-content="" className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-10">
         <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(25rem,0.9fr)] bg-[#080d15]/65 border-y border-white/[0.14]">
           <aside aria-label="Executive console access" className="hidden lg:flex min-h-[36rem] flex-col justify-between p-10 xl:p-14 border-r border-white/[0.12] bg-gradient-to-br from-blue-950/20 via-transparent to-cyan-950/10">
             <div>
               <div className="flex items-center gap-3 mb-12">
                 <div className="w-11 h-11 overflow-hidden border border-white/[0.16] bg-black shrink-0">
-                  <img src="/assets/brand/aegis-emblem.png" alt="HRTA Aegis" className="w-full h-full object-cover" />
+                  <img src="/assets/brand/aegis-orbit-logo.png" alt="HRTA Aegis" className="w-full h-full object-cover" />
                 </div>
                 <div>
                   <span className="aegis-kicker">Institutional operations</span>
@@ -371,14 +371,14 @@ export default function ExecutiveAccess() {
             <div className="flex items-center gap-3.5">
               <div className="w-11 h-11 rounded-xl bg-black border border-cyan-400/25 overflow-hidden flex items-center justify-center shadow-[0_0_20px_rgba(6,182,212,0.18)] shrink-0">
                 <img
-                  src="/assets/brand/aegis-emblem.png"
+                  src="/assets/brand/aegis-orbit-logo.png"
                   alt="HRTA Aegis Emblem"
                   className="w-full h-full object-cover"
                 />
               </div>
               <div className="min-w-0">
                 <span className="aegis-kicker">Access / operator sign-in</span>
-                <h1 id="executive-access-title" className="text-2xl sm:text-3xl font-semibold tracking-tight text-white mt-1">
+                <h1 data-aegis-title="" id="executive-access-title" className="text-2xl sm:text-3xl font-semibold tracking-tight text-white mt-1">
                   Executive Console
                 </h1>
                 <p className="text-xs text-slate-400 mt-1">

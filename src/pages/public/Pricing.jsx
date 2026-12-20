@@ -122,7 +122,7 @@ export default function Pricing() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -134,7 +134,7 @@ export default function Pricing() {
             <span>EXAMINATION ENROLLMENT TIERS</span>
           </div>
 
-          <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+          <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
             Transparent Pricing &amp; Institutional Grants
           </h1>
 
@@ -144,7 +144,7 @@ export default function Pricing() {
         </div>
       </div>
 
-      <main className="aegis-editorial flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-12">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-12">
         <nav aria-label="Pricing page sections" className="flex flex-wrap gap-x-6 gap-y-2 border-y border-white/10 py-3">
           <a href="#capacity-estimator" className="min-h-9 inline-flex items-center text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200">01 / Capacity estimator</a>
           <a href="#institutional-tiers" className="min-h-9 inline-flex items-center text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200">02 / Institutional tiers</a>

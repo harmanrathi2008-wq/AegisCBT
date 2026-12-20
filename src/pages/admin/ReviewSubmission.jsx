@@ -750,7 +750,7 @@ const ReviewSubmission = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
         <div className="flex items-center gap-3 text-sm font-semibold text-slate-300">
           <span className="w-4 h-4 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
           Loading Submission Data...
@@ -761,7 +761,7 @@ const ReviewSubmission = () => {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
         <div className="bg-[#090D16] border border-red-500/30 rounded-2xl p-6 text-center text-red-400 font-bold max-w-md">
           {error}
         </div>
@@ -778,7 +778,7 @@ const ReviewSubmission = () => {
   });
 
   return (
-    <div className="min-h-screen bg-black text-white p-4 sm:p-6 font-sans relative overflow-x-hidden">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-white p-4 sm:p-6 font-sans relative overflow-x-hidden">
       <div className="aegis-ambient-glow" />
       
       {/* Header & Back Button */}
@@ -788,7 +788,7 @@ const ReviewSubmission = () => {
             &larr; Back to Dashboard
           </Link>
           <span className="aegis-kicker mb-1">Assessment / human review</span>
-          <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Review Submission</h1>
+          <h1 data-aegis-title="" className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Review Submission</h1>
         </div>
         <div className="w-full xl:w-auto flex flex-wrap gap-2 border-t xl:border-t-0 xl:border-l border-white/[0.12] pt-3 xl:pt-0 xl:pl-5">
           <button

@@ -6,6 +6,7 @@ import { apiClient, API_BASE_URL } from './lib/api'
 import { generateDynamicCsrf } from './lib/authToken'
 import { recordRouteTelemetry, getOrCreateTraceId } from './lib/universalTelemetry'
 import { ConfirmDialogHost } from './components/ui/ConfirmDialog'
+import AegisPageTurn from './components/AegisPageTurn'
 
 function isFirstPartyApiRequest(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
@@ -268,6 +269,15 @@ function DesignProfileObserver() {
   return null;
 }
 
+function RouteDesignCanvas({ children }) {
+  const { pathname } = useLocation();
+  return (
+    <div className="aegis-route-canvas" data-design-family={resolveDesignFamily(pathname)}>
+      {children}
+    </div>
+  );
+}
+
 function App() {
   useEffect(() => {
     const checkSessionAndHeartbeat = async () => {
@@ -312,6 +322,8 @@ function App() {
               <TelemetryObserver />
               <DesignProfileObserver />
               <PortalMotionField />
+              <AegisPageTurn />
+              <RouteDesignCanvas>
               <Routes>
                 {/* Public visitors see the institutional landing page. */}
                 <Route path="/" element={<LandingPage />} />
@@ -393,6 +405,7 @@ function App() {
                 {/* Fallback */}
                 <Route path="*" element={<PageNotFound />} />
               </Routes>
+              </RouteDesignCanvas>
               <Toaster position="top-right" richColors />
               <ConfirmDialogHost />
               <OfflineIndicator />

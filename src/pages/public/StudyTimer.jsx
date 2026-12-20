@@ -138,7 +138,7 @@ export default function StudyTimer() {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('HRTA Focus Session Completed', {
             body: 'Your planned study sprint has finished.',
-            icon: '/assets/brand/aegis-emblem.png'
+            icon: '/assets/brand/aegis-orbit-logo.png'
           });
         }
         return;
@@ -358,7 +358,7 @@ export default function StudyTimer() {
       {/* 1. PUBLIC NAVBAR (Hidden in Fullscreen Desk-Clock Mode) */}
       {!isFullscreen && <Navbar />}
 
-      <main className={`flex-1 flex flex-col items-center justify-center relative z-10 px-3 sm:px-6 ${isFullscreen ? 'py-4' : 'py-10 sm:py-16 max-w-7xl mx-auto w-full'}`}>
+      <main data-aegis-content="" className={`flex-1 flex flex-col items-center justify-center relative z-10 px-3 sm:px-6 ${isFullscreen ? 'py-4' : 'py-10 sm:py-16 max-w-7xl mx-auto w-full'}`}>
         
         {/* Institutional Title & Badge Header */}
         {!isFullscreen && (
@@ -369,7 +369,7 @@ export default function StudyTimer() {
               <span className="text-zinc-600">|</span>
               <span className="font-mono text-cyan-400">{istTime}</span>
             </div>
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight">
+            <h1 data-aegis-title="" className="text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight">
               Institutional Study Timer
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl mx-auto font-medium leading-relaxed">

@@ -1,0 +1,266 @@
+/* Shared dark canvas, with a quieter grid on working screens. */
+body[data-aegis-family]:not([data-aegis-family="exam"]) #root .aegis-portal-page {
+  --saas-grid: rgba(151, 173, 204, .055);
+  background-color: #090b10 !important;
+  background-image:
+    radial-gradient(ellipse 55rem 32rem at 50% 0%, color-mix(in srgb, var(--aegis-page-accent) 10%, transparent), transparent 75%),
+    linear-gradient(var(--saas-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--saas-grid) 1px, transparent 1px) !important;
+  background-size: auto, 48px 48px, 48px 48px;
+  background-attachment: scroll;
+}
+body[data-aegis-family="admin"] #root .aegis-portal-page,
+body[data-aegis-family="student"] #root .aegis-portal-page,
+body[data-aegis-family="documents"] #root .aegis-portal-page {
+  --saas-grid: rgba(151, 173, 204, .025);
+}
+body[data-aegis-family] #root .aegis-portal-page .aegis-ambient-glow {
+  pointer-events: none;
+}
+body[data-aegis-family="public"] #root .aegis-portal-page .aegis-ambient-glow,
+body[data-aegis-family="auth"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .12;
+}
+
+/* The navigation floats over the marketing canvas. */
+#root .aegis-saas-nav {
+  top: .75rem;
+  width: min(calc(100% - 2rem), 80rem);
+  margin: .75rem auto 0;
+  border: 1px solid rgba(191, 207, 230, .14);
+  border-radius: 1rem;
+  background: rgba(17, 20, 27, .88);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, .18);
+}
+#root .aegis-saas-nav > nav {
+  border-radius: inherit;
+}
+
+/* Centered headline and a full-width product showcase. */
+.aegis-hero.aegis-saas-hero {
+  min-height: auto;
+  background: transparent;
+  color: #f5f6fa;
+}
+.aegis-saas-hero .aegis-hero-grid {
+  opacity: .5;
+  background-image: linear-gradient(rgba(167, 185, 214, .11) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(167, 185, 214, .11) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse at 50% 24%, black, transparent 76%);
+}
+.aegis-saas-hero-inner {
+  position: relative;
+  width: min(calc(100% - 2rem), 72rem);
+  margin: 0 auto;
+  padding: clamp(3rem, 7vw, 6.5rem) 0 2rem;
+}
+.aegis-saas-hero-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.aegis-saas-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .48rem .85rem;
+  border: 1px solid rgba(173, 193, 220, .17);
+  border-radius: 999px;
+  background: rgba(24, 29, 39, .72);
+  color: #c5cfdf;
+  font-size: .74rem;
+  font-weight: 600;
+}
+body[data-aegis-page="landing"] #root .aegis-saas-hero .aegis-hero-title,
+.aegis-saas-hero .aegis-hero-title {
+  max-width: 18ch;
+  margin: 1.45rem 0 0;
+  font-size: clamp(2.65rem, 6.5vw, 5.9rem);
+  line-height: .99;
+  font-weight: 650;
+  letter-spacing: -.065em;
+}
+.aegis-saas-hero .aegis-hero-title span {
+  background: linear-gradient(100deg, #c7d9ff, #8bb8ff 48%, #87e5de);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.aegis-saas-hero-copy > p {
+  max-width: 38rem;
+  margin: 1.25rem 0 0;
+  color: #aeb8c9;
+  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  line-height: 1.65;
+}
+.aegis-saas-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .75rem;
+  margin-top: 1.7rem;
+}
+.aegis-saas-hero .aegis-hero-primary,
+.aegis-saas-hero .aegis-hero-secondary {
+  min-height: 46px;
+  border-radius: .7rem;
+  padding: 0 1.15rem;
+}
+.aegis-saas-hero .aegis-hero-primary {
+  color: #10141b;
+  border: 1px solid #f5f7ff;
+  background: #f1f4fa;
+  box-shadow: 0 0 24px rgba(153, 188, 255, .13);
+}
+.aegis-saas-hero .aegis-hero-secondary {
+  color: #e5eaf3;
+  border: 1px solid #343c4a;
+  background: #151922;
+}
+.aegis-saas-showcase {
+  margin: clamp(2.5rem, 5vw, 4.5rem) auto 0;
+  overflow: hidden;
+  border: 1px solid rgba(156, 185, 231, .24);
+  border-radius: 1.5rem;
+  background: #11151d;
+  box-shadow: 0 0 0 5px rgba(94, 143, 219, .035), 0 24px 80px rgba(0, 0, 0, .32);
+}
+.aegis-saas-showcase-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .8rem 1.2rem;
+  border-bottom: 1px solid rgba(170, 190, 220, .13);
+  color: #a5b1c3;
+  font: 500 .68rem/1.4 ui-monospace, monospace;
+}
+.aegis-saas-showcase-bar > span:first-child { display: flex; gap: .35rem; }
+.aegis-saas-showcase-bar i {
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  background: #475365;
+}
+.aegis-saas-showcase-bar i:first-child { background: #5b8dff; }
+.aegis-saas-showcase-content {
+  display: grid;
+  grid-template-columns: 1.15fr .85fr;
+  align-items: center;
+  gap: clamp(1rem, 4vw, 4rem);
+  padding: clamp(1rem, 3vw, 2.5rem);
+  background-image: linear-gradient(rgba(145, 175, 211, .05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(145, 175, 211, .05) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+.aegis-saas-showcase .aegis-crystal-scene { width: min(100%, 460px); }
+.aegis-saas-capabilities { display: grid; gap: .75rem; }
+.aegis-saas-capability {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  padding: 1rem;
+  border: 1px solid rgba(168, 188, 219, .13);
+  border-radius: .9rem;
+  background: rgba(24, 30, 41, .88);
+}
+.aegis-saas-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.6rem;
+  height: 2.6rem;
+  border-radius: .7rem;
+  color: #9dc7ff;
+  background: rgba(65, 111, 198, .18);
+}
+.aegis-saas-capability h2 { color: #f0f3f8; font-size: 1rem; font-weight: 650; }
+.aegis-saas-capability p { color: #aab5c6; font-size: .82rem; line-height: 1.5; }
+
+/* Candidate sign-in uses the same canvas and a focused form column. */
+body[data-aegis-family="auth"] #root .aegis-login-page .aegis-login-backdrop { display: none; }
+body[data-aegis-family="auth"] #root .aegis-login-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1.25rem;
+  width: min(100%, 32rem);
+  margin: 0 auto;
+}
+body[data-aegis-family="auth"] #root .aegis-login-overview { display: contents; }
+body[data-aegis-family="auth"] #root .aegis-login-identity {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: .25rem;
+  order: 0;
+  padding: 0;
+  border: 0;
+  text-align: center;
+}
+body[data-aegis-family="auth"] #root .aegis-login-identity .aegis-crystal-scene-compact {
+  display: grid;
+  width: 5.5rem;
+}
+body[data-aegis-family="auth"] #root .aegis-login-form { order: 1; }
+body[data-aegis-family="auth"] #root .aegis-login-overview > :not(.aegis-login-identity) {
+  order: 2;
+  margin: 0;
+}
+body[data-aegis-family="auth"] #root .aegis-login-form > .aurora-border-card-active,
+body[data-aegis-family="auth"] #root .aegis-login-overview > .aurora-border-card {
+  border: 1px solid rgba(166, 187, 218, .19) !important;
+  border-radius: 1.15rem !important;
+  background: #141923 !important;
+}
+body[data-aegis-family="auth"] #root .aegis-login-form > .aurora-border-card-active::before {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  #root .aegis-saas-nav { width: calc(100% - 1rem); margin-top: .5rem; top: .5rem; }
+  .aegis-saas-showcase-content { grid-template-columns: 1fr; }
+  .aegis-saas-showcase .aegis-crystal-scene { width: min(100%, 320px); }
+  .aegis-saas-hero-inner { padding-top: 3rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aegis-saas-hero .aegis-hero-primary,
+  .aegis-saas-hero .aegis-hero-secondary { transition: none; }
+}
+
+.aegis-saas-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.aegis-saas-feature-tile {
+  grid-template-columns: 1fr;
+  align-content: start;
+  padding: clamp(1.2rem, 2.5vw, 2rem);
+  border: 1px solid rgba(170, 191, 220, .15);
+  border-radius: 1.15rem;
+  background: radial-gradient(ellipse at 100% 0%, rgba(70, 110, 180, .12), transparent 60%), #121720;
+}
+.aegis-saas-feature-tile > :last-child {
+  border-left: 0;
+  border-top: 1px solid rgba(170, 191, 220, .13);
+  padding: 1rem 0 0;
+}
+#root #features:has(.aegis-saas-feature-grid) h2 {
+  text-transform: none;
+  font-weight: 650;
+}
+/* Give existing panels a restrained edge on workspaces. Exam screens stay quiet. */
+body:is([data-aegis-family="student"], [data-aegis-family="admin"]) #root .aegis-portal-page :is(.aegis-card, .aegis-card-interactive, .glass-card) {
+  border: 1px solid rgba(164, 185, 214, .14) !important;
+  border-radius: .95rem !important;
+  background: linear-gradient(145deg, rgba(26, 34, 47, .9), rgba(15, 20, 29, .92)) !important;
+}
+body:is([data-aegis-family="student"], [data-aegis-family="admin"]) #root .aegis-portal-page :is(.aegis-card, .aegis-card-interactive, .glass-card)::before {
+  display: none;
+}
+@media (max-width: 700px) {
+  .aegis-saas-feature-grid { grid-template-columns: 1fr; }
+}

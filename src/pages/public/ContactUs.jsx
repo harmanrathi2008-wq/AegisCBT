@@ -96,7 +96,7 @@ const ContactUs = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -111,7 +111,7 @@ const ContactUs = () => {
             <span>Support &amp; Helpdesk</span>
           </div>
 
-          <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase">
+          <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase">
             <span className="bg-gradient-to-r from-white via-cyan-100 to-emerald-200 bg-clip-text text-transparent">
               Contact HRTA Support
             </span>
@@ -124,7 +124,7 @@ const ContactUs = () => {
       </div>
 
       {/* Main Content */}
-      <main className="aegis-editorial flex-grow max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 z-10">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 z-10">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
           {/* Support routes and privacy guidance */}
           <aside aria-label="Support channels" className="md:col-span-5 space-y-6">

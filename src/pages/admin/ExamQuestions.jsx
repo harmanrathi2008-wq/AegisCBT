@@ -511,7 +511,7 @@ const ExamQuestions = () => {
   };
 
   if (loading) return (
-    <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
       <div className="flex items-center gap-3 text-sm font-semibold text-slate-300">
         <span className="w-4 h-4 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
         Loading Question Editor...
@@ -520,7 +520,7 @@ const ExamQuestions = () => {
   );
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans p-4 sm:p-6 relative overflow-x-hidden">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-white font-sans p-4 sm:p-6 relative overflow-x-hidden">
       <div className="aegis-ambient-glow" />
       
       {/* Header */}
@@ -530,7 +530,7 @@ const ExamQuestions = () => {
             &larr; Back to Command Center
           </Link>
           <span className="aegis-kicker">Assessment / question authoring</span>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-1">Manage Questions: {exam?.title}</h1>
+          <h1 data-aegis-title="" className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-1">Manage Questions: {exam?.title}</h1>
         </div>
         <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end flex-wrap">
           <Link

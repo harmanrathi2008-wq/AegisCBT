@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { ArrowRight, RefreshCw, Phone, Mail, Shield, MapPin, X, KeyRound, Lock, AlertTriangle } from 'lucide-react';
+import { ArrowRight, RefreshCw, Phone, Mail, Shield, MapPin, X, KeyRound, Lock, AlertTriangle, BookOpen, GraduationCap, FileText, Layers3 } from 'lucide-react';
 import { apiClient, SUPPORT_EMAIL, ADMIN_EMAIL } from '../lib/api';
 import { useDynamicTabFavicon } from '../lib/faviconManager';
+import AegisCrystalStage from '../components/AegisCrystalStage';
+import AmbientLightField from '../components/AmbientLightField';
 import '../styles/landing.css';
 
 const HRTACosmicBackground = React.memo(() => {
   return (
-    <div aria-hidden="true" className="fixed inset-0 w-full h-full pointer-events-none z-0 overflow-hidden select-none bg-[#090B10]">
+    <div aria-hidden="true" className="aegis-login-backdrop fixed inset-0 w-full h-full pointer-events-none z-0 overflow-hidden select-none bg-[#090B10]">
       <div
         className="absolute -top-24 left-1/2 -translate-x-1/2 w-[min(960px,92vw)] h-[360px] rounded-full blur-[110px]"
         style={{
@@ -366,16 +368,15 @@ const MainLogin = () => {
   };
 
   return (
-    <div className="aegis-login-page min-h-screen bg-[#080A0F] text-slate-100 font-sans flex flex-col relative overflow-x-clip selection:bg-cyan-500/30 selection:text-white">
-      <div className="aegis-ambient-glow" />
-      <HRTACosmicBackground />
+    <div data-aegis-screen="" className="aegis-login-page min-h-screen bg-[#080A0F] text-slate-100 font-sans flex flex-col relative overflow-x-clip selection:bg-cyan-500/30 selection:text-white">
+      <AmbientLightField variant="login" />
 
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-20 bg-[#080A0F]/85 backdrop-blur-xl border-b border-white/[0.08]">
+      <header className="aegis-saas-nav sticky top-0 z-20 bg-[#080A0F]/85 backdrop-blur-xl border-b border-white/[0.08]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex justify-between items-center gap-4">
           <Link to="/" className="flex items-center gap-3 min-w-0 group">
             <img
-              src="/assets/brand/aegis-emblem.png"
+              src="/assets/brand/aegis-orbit-logo.png"
               alt="HRTA Aegis"
               className="h-9 w-9 rounded-full object-contain p-0.5 bg-[#0E131D] border border-white/[0.12] shrink-0"
             />
@@ -424,20 +425,22 @@ const MainLogin = () => {
       </header>
 
       {/* Main Split Portal Layout */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14 flex-1 w-full z-10 relative flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+      <main data-aegis-content="" className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14 flex-1 w-full z-10 relative flex items-center">
+        <div className="aegis-login-layout w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
           {/* Left Column: Candidate Portal Overview */}
-          <section className="lg:col-span-7 space-y-7 lg:pt-2">
-            <div className="space-y-3.5">
-              <div className="aegis-kicker">
-                HRTA AEGIS &bull; Candidate Portal
+          <section className="aegis-login-overview lg:col-span-7 space-y-7 lg:pt-2">
+            <div className="aegis-login-identity">
+              <div className="space-y-3.5">
+                <div className="aegis-kicker">Harman Rathi Testing Agency</div>
+                <h1 data-aegis-title="" className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight leading-[1.12]">
+                  Welcome to <span className="aegis-display-spectrum">HRTA AEGIS.</span>
+                </h1>
+                <p className="aegis-login-tagline">Secure. Intelligent. Future-Ready.</p>
+                <p className="text-sm sm:text-base text-slate-300/90 leading-relaxed max-w-xl">
+                  Access scheduled assessments, batch study resources, doubt support, and verified official scorecards from one unified portal.
+                </p>
               </div>
-              <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight leading-[1.12]">
-                Sign in to your <span className="aegis-display-spectrum">academic workspace.</span>
-              </h1>
-              <p className="text-sm sm:text-base text-slate-300/90 leading-relaxed max-w-xl">
-                Access scheduled assessments, batch study resources, doubt support, and verified official scorecards from one unified portal.
-              </p>
+              <AegisCrystalStage compact />
             </div>
 
             {/* Institutional Notice Card */}
@@ -455,46 +458,23 @@ const MainLogin = () => {
               </button>
             </div>
 
-            {/* Portal Highlights (Zero Auth/Security Disclosure) */}
-            <div className="aurora-border-card overflow-hidden divide-y divide-white/[0.06]">
-              <div className="p-5 flex gap-4 items-start">
-                <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-cyan-400/25 text-cyan-300 font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                  01
+            <div className="aegis-login-capabilities">
+              {[
+                { icon: GraduationCap, label: 'Assessments' },
+                { icon: BookOpen, label: 'Study resources' },
+                { icon: FileText, label: 'Scorecards' },
+                { icon: Layers3, label: 'Unified workspace' }
+              ].map(({ icon: Icon, label }) => (
+                <div key={label}>
+                  <span><Icon size={22} aria-hidden="true" /></span>
+                  <p>{label}</p>
                 </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Scheduled Assessments</h2>
-                  <p className="text-xs text-slate-400 leading-relaxed mt-1">
-                    Access assigned institutional tests and practice series aligned with your enrolled batch calendar.
-                  </p>
-                </div>
-              </div>
-              <div className="p-5 flex gap-4 items-start">
-                <div className="w-8 h-8 rounded-xl bg-white/[0.05] border border-white/[0.1] text-slate-200 font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                  02
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Batch Study Workspace</h2>
-                  <p className="text-xs text-slate-400 leading-relaxed mt-1">
-                    Review lectures, curated notes, subject modules, and structured preparation tools in one place.
-                  </p>
-                </div>
-              </div>
-              <div className="p-5 flex gap-4 items-start">
-                <div className="w-8 h-8 rounded-xl bg-white/[0.05] border border-white/[0.1] text-slate-200 font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                  03
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Official Academic Records</h2>
-                  <p className="text-xs text-slate-400 leading-relaxed mt-1">
-                    Track published results, subject-wise analytics, and verifiable institutional scorecards anytime.
-                  </p>
-                </div>
-              </div>
+              ))}
             </div>
           </section>
 
           {/* Right Column: Candidate Sign-In Card */}
-          <section className="lg:col-span-5 w-full">
+          <section className="aegis-login-form lg:col-span-5 w-full">
             <div className="aurora-border-card-active overflow-hidden">
               <div className="aegis-prism-hairline" />
 

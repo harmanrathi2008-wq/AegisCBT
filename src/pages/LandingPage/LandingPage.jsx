@@ -9,6 +9,8 @@ import InstitutionalTrust from './components/InstitutionalTrust';
 import PreFooterCTA from './components/PreFooterCTA';
 import InstitutionalFooter from './components/InstitutionalFooter';
 import '../../styles/landing.css';
+import '../../styles/aegis-cinematic-landing.css';
+import AmbientLightField from '../../components/AmbientLightField';
 
 const LandingPage = () => {
   const progressBarRef = useRef(null);
@@ -66,7 +68,8 @@ const LandingPage = () => {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans selection:bg-cyan-300 selection:text-[#080A0F] flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="aegis-reference-landing min-h-screen bg-[#080A0F] text-white font-sans selection:bg-cyan-300 selection:text-[#080A0F] flex flex-col relative overflow-x-hidden landing-scroll">
+      <AmbientLightField />
       {/* Razor-thin Crystal Scroll Progress Hairline */}
       <div
         aria-hidden="true"
@@ -79,26 +82,11 @@ const LandingPage = () => {
         />
       </div>
 
-      {/* Holographic Crystal Emblem Prism Atmospheric Glow */}
-      <div className="aegis-ambient-glow" />
-      <div
-        aria-hidden="true"
-        className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
-      >
-        <div
-          className="absolute top-[10%] left-1/2 -translate-x-1/2 w-[min(760px,82vw)] h-[clamp(220px,30vh,360px)] rounded-full blur-[70px] opacity-55"
-          style={{
-            background:
-              'radial-gradient(ellipse at 35% 45%, rgba(37, 99, 235, 0.2) 0%, rgba(6, 182, 212, 0.15) 45%, rgba(16, 185, 129, 0.09) 72%, transparent 88%)',
-          }}
-        />
-      </div>
-
       {/* Top Floating Header Navigation */}
       <Navbar />
 
       {/* Main Content Sections */}
-      <main ref={mainRef} className="flex-grow z-10 relative">
+      <main data-aegis-content="" ref={mainRef} className="flex-grow z-10 relative">
         {/* 1. Hero statement and crystal brand artwork */}
         <HeroSection />
         

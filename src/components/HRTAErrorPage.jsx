@@ -31,7 +31,7 @@ export default function HRTAErrorPage({ status = 403, title, subtitle, message, 
     <main className="aegis-error-page min-h-screen w-full overflow-hidden text-white" data-aegis-error-code={details.code}>
       <header className="aegis-error-page__header">
         <button type="button" onClick={() => navigate('/')} className="aegis-error-page__brand" aria-label="Go to AEGIS home">
-          <img src="/assets/brand/aegis-emblem.png" alt="" />
+          <img src="/assets/brand/aegis-orbit-logo.png" alt="" />
           <span><strong>AEGIS</strong><small>HRTA ASSESSMENT SYSTEM</small></span>
         </button>
         <span className="aegis-error-page__header-meta">REQUEST RECOVERY / {details.code}</span>

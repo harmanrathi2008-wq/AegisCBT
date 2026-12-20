@@ -296,7 +296,7 @@ export default function ExamLogin() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0C0D10] text-blue-400 font-bold font-sans select-none">
+      <div data-aegis-screen="" className="min-h-screen flex items-center justify-center bg-[#0C0D10] text-blue-400 font-bold font-sans select-none">
         <svg className="animate-spin h-8 w-8 mr-3 text-blue-400" viewBox="0 0 24 24">
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle>
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -309,7 +309,7 @@ export default function ExamLogin() {
   const candidatePhoto = student?.photo_url || student?.avatar_url || student?.profile_photo_url || student?.passport_photo_url || student?.snapshot_url;
 
   return (
-    <div className="aegis-exam-gate aegis-exam-login min-h-screen bg-[#080A0F] text-white font-sans select-none flex flex-col justify-between relative overflow-x-hidden">
+    <div data-aegis-screen="" className="aegis-exam-gate aegis-exam-login min-h-screen bg-[#080A0F] text-white font-sans select-none flex flex-col justify-between relative overflow-x-hidden">
       
       {/* Holographic Crystal Emblem Prism Ambient Glow */}
       <div className="aegis-ambient-glow" />
@@ -327,7 +327,7 @@ export default function ExamLogin() {
       <header className="relative z-10 bg-[#080A0F]/85 backdrop-blur-xl border-b border-white/10 px-4 sm:px-8 py-3.5 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3.5">
           <img
-            src="/assets/brand/aegis-emblem.png"
+            src="/assets/brand/aegis-orbit-logo.png"
             alt="HRTA Aegis"
             className="h-10 sm:h-11 w-10 sm:w-11 object-cover bg-black rounded-full border border-cyan-400/30 shadow-[0_0_16px_rgba(6,182,212,0.25)] shrink-0"
           />
@@ -376,7 +376,7 @@ export default function ExamLogin() {
       </div>
 
       {/* 3. MAIN DUAL-COLUMN HRTA AUTHENTICATION TERMINAL */}
-      <main className="aegis-editorial max-w-5xl relative z-10 flex-1 p-4 sm:p-6 flex flex-col justify-center">
+      <main data-aegis-content="" className="aegis-editorial max-w-5xl relative z-10 flex-1 p-4 sm:p-6 flex flex-col justify-center">
         <nav aria-label="Examination entry steps" className="mb-5 border-y border-white/[0.12] py-3">
           <ol className="grid grid-cols-3 gap-2 text-[10px] sm:text-xs">
             <li aria-current="step" className="flex items-center gap-2 text-cyan-300 font-semibold">

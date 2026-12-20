@@ -636,7 +636,7 @@ const StudentResults = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0C0D10] flex items-center justify-center font-sans">
+      <div data-aegis-screen="" className="min-h-screen bg-[#0C0D10] flex items-center justify-center font-sans">
         <div className="text-white font-semibold text-base flex items-center gap-3">
           <svg className="animate-spin h-5 w-5 text-blue-400" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle>
@@ -650,7 +650,7 @@ const StudentResults = () => {
 
   if (isBlocked) {
     return (
-      <div className="min-h-screen bg-[#080A0F] flex items-center justify-center font-sans p-6 text-white relative overflow-hidden">
+      <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] flex items-center justify-center font-sans p-6 text-white relative overflow-hidden">
         <div className="aegis-ambient-glow" />
         <div
           aria-hidden="true"
@@ -697,7 +697,7 @@ const StudentResults = () => {
   }
 
   return (
-    <div className="aegis-student-results min-h-screen bg-[#080A0F] text-white font-sans pb-14 print:bg-white print:text-black print:pb-0 print:p-0 print:m-0 print:overflow-visible print:h-auto relative overflow-x-hidden">
+    <div data-aegis-screen="" className="aegis-student-results min-h-screen bg-[#080A0F] text-white font-sans pb-14 print:bg-white print:text-black print:pb-0 print:p-0 print:m-0 print:overflow-visible print:h-auto relative overflow-x-hidden">
       {/* Holographic Crystal Emblem Prism Ambient Glow (Screen only) */}
       <div className="print:hidden aegis-ambient-glow" />
       <div
@@ -714,7 +714,7 @@ const StudentResults = () => {
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <p className="aegis-kicker print:hidden">Official Verified Record</p>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1 print:text-black">Candidate Scorecard</h1>
+            <h1 data-aegis-title="" className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1 print:text-black">Candidate Scorecard</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             {selectedResult && (
@@ -784,7 +784,7 @@ const StudentResults = () => {
 
               {/* Scorecard Header */}
               <div className="border-b border-white/[0.08] pb-5 mb-6 text-center relative flex flex-col sm:flex-row justify-center items-center gap-4">
-                <img src="/assets/brand/aegis-emblem.png" alt="HRTA Aegis" className="h-14 sm:h-16 w-14 sm:w-16 object-cover bg-black rounded-full border border-cyan-400/30 shrink-0" />
+                <img src="/assets/brand/aegis-orbit-logo.png" alt="HRTA Aegis" className="h-14 sm:h-16 w-14 sm:w-16 object-cover bg-black rounded-full border border-cyan-400/30 shrink-0" />
                 <div className="flex-1 px-2">
                   <h2 className="text-white text-2xl font-bold uppercase tracking-tight">HRTA AEGIS</h2>
                   <p className="text-emerald-400 font-semibold text-xs tracking-[0.2em] uppercase mt-1">Excellence in Assessment</p>

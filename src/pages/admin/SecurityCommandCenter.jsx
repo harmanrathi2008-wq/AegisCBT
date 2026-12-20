@@ -948,7 +948,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
               <div className="flex items-center gap-3">
                 <div>
                   <span className="aegis-kicker mb-2">Security operations / command</span>
-                  <h1 className="text-3xl sm:text-4xl font-bold text-white">HRTA Shield Command Center</h1>
+                  <h1 data-aegis-title="" className="text-3xl sm:text-4xl font-bold text-white">HRTA Shield Command Center</h1>
                 </div>
                 <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${
                   stats?.isIsolated 

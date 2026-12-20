@@ -153,7 +153,7 @@ const EditExam = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
         <div className="flex items-center gap-3 text-sm font-semibold text-slate-300">
           <div className="w-5 h-5 rounded-full border-2 border-white/20 border-t-emerald-400 animate-spin" />
           Loading Exam Details...
@@ -163,13 +163,13 @@ const EditExam = () => {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans pb-14 relative overflow-x-hidden">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-white font-sans pb-14 relative overflow-x-hidden">
       <div className="aegis-ambient-glow" />
       <div className="relative z-10 border-b border-white/[0.08] bg-black/40 px-4 sm:px-8 py-6 mb-8">
         <div className="max-w-4xl mx-auto">
           <Link to="/admin/exams" className="text-slate-400 hover:text-white text-xs font-semibold mb-2 inline-block transition-colors">&larr; Back to Roster</Link>
           <span className="aegis-kicker mb-2">Assessment / configuration record</span>
-          <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Edit Exam Configuration</h1>
+          <h1 data-aegis-title="" className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Edit Exam Configuration</h1>
           <p className="text-sm text-slate-400 mt-1">Modify test timings, details, active state, and scheduled window bounds.</p>
         </div>
       </div>

@@ -54,7 +54,7 @@ const InstitutionalFooter = () => {
             <div className="relative">
               <div className="absolute -inset-1 bg-gradient-to-tr from-blue-500/25 via-cyan-400/25 to-emerald-400/20 rounded-full blur-sm" />
               <img 
-                src="/assets/brand/aegis-emblem.png" 
+                src="/assets/brand/aegis-orbit-logo.png"
                 alt="HRTA Aegis" 
                 className="relative h-11 w-11 rounded-full bg-black border border-cyan-400/30 object-cover shadow-lg"
               />

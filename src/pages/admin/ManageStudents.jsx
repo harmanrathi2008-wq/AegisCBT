@@ -279,7 +279,7 @@ const ManageStudents = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
         <div className="flex items-center gap-3 text-sm font-semibold text-slate-300">
           <div className="w-5 h-5 rounded-full border-2 border-white/20 border-t-emerald-400 animate-spin" />
           Loading Candidate Database...
@@ -289,7 +289,7 @@ const ManageStudents = () => {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans pb-14 relative overflow-x-hidden">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-white font-sans pb-14 relative overflow-x-hidden">
       <div className="aegis-ambient-glow" />
 
       {/* Header */}
@@ -298,7 +298,7 @@ const ManageStudents = () => {
           <div>
             <Link to="/admin/dashboard" className="text-slate-400 hover:text-white text-xs font-semibold mb-2 inline-block transition-colors">&larr; Back to Dashboard</Link>
             <span className="aegis-kicker mb-2">Institutional operations / people</span>
-            <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Candidate Database</h1>
+            <h1 data-aegis-title="" className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Candidate Database</h1>
             <p className="text-sm text-slate-400 mt-1">Manage registered students, profile photos, and portal access.</p>
           </div>
           <button

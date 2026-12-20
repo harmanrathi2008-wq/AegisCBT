@@ -51,7 +51,7 @@ export default function AIDoubtSolverPage() {
   };
 
   return (
-    <div
+    <div data-aegis-screen=""
       className="aegis-student-chat-shell aegis-student-ai-page h-screen w-full overflow-hidden bg-[#0C0D10] flex flex-col relative"
       role="region"
       aria-label={batchInfo?.title ? `${batchInfo.title} AI doubt solver` : 'AI doubt solver workspace'}

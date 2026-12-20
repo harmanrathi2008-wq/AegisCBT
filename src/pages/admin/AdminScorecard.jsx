@@ -462,7 +462,7 @@ const AdminScorecard = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
         <div className="flex items-center gap-3 text-sm font-semibold text-slate-300">
           <div className="w-5 h-5 rounded-full border-2 border-white/20 border-t-emerald-400 animate-spin" />
           Generating Report Card...
@@ -473,7 +473,7 @@ const AdminScorecard = () => {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+      <div data-aegis-screen="" className="min-h-screen bg-black text-white flex items-center justify-center p-8">
         <div className="bg-[#090D16] border border-red-500/30 rounded-2xl p-6 text-center max-w-md">
           <p className="text-red-400 font-semibold text-sm">{error}</p>
         </div>
@@ -490,7 +490,7 @@ const AdminScorecard = () => {
   const maxExamMarks = submission?.total_marks ?? exam?.total_marks ?? subsList.reduce((acc, s) => acc + (s.total_marks || 0), 0);
 
   return (
-    <div className="min-h-screen bg-black text-white p-4 sm:p-6 font-sans pb-14 print:bg-white print:text-black print:pb-0 print:p-0 print:m-0 print:overflow-visible print:h-auto relative overflow-x-hidden">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-white p-4 sm:p-6 font-sans pb-14 print:bg-white print:text-black print:pb-0 print:p-0 print:m-0 print:overflow-visible print:h-auto relative overflow-x-hidden">
       <div className="aegis-ambient-glow print:hidden" />
 
       {/* Action Bar (Hidden on print) */}

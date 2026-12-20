@@ -6,7 +6,7 @@ import '../../styles/landing.css';
 
 export default function SystemStatusPage() {
   return (
-    <div className="aegis-public-status min-h-screen bg-[#080A0F] text-slate-100 px-4 sm:px-6 lg:px-8 py-8 sm:py-12 relative overflow-x-clip">
+    <div data-aegis-screen="" className="aegis-public-status min-h-screen bg-[#080A0F] text-slate-100 px-4 sm:px-6 lg:px-8 py-8 sm:py-12 relative overflow-x-clip">
       <div className="aegis-ambient-glow" />
       <div className="aegis-editorial relative z-10 space-y-6">
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-5">
@@ -16,7 +16,7 @@ export default function SystemStatusPage() {
             </div>
             <div>
               <span className="aegis-kicker mb-1">Service telemetry</span>
-              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+              <h1 data-aegis-title="" className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                 HRTA AEGIS — Live Platform Status
               </h1>
               <p className="text-xs sm:text-sm text-slate-400">

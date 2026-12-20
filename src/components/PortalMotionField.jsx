@@ -156,7 +156,7 @@ export default function PortalMotionField() {
   const { pathname } = useLocation();
   const focusCriticalRoute = pathname.startsWith('/student/exam/') || pathname === '/timer' || pathname === '/study-timer' || pathname === '/stopwatch';
   const atmosphericRoute = [
-    '/', '/portal-home', '/about', '/features', '/how-it-works', '/security', '/pricing'
+    '/about', '/features', '/how-it-works', '/security', '/pricing'
   ].includes(pathname);
 
   useEffect(() => {

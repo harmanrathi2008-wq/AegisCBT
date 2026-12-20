@@ -291,7 +291,7 @@ export default function ResultsManagement() {
       {/* Header */}
       <div>
         <span className="aegis-kicker mb-2">Institutional operations / outcomes</span>
-        <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Results &amp; Attempt Management</h1>
+        <h1 data-aegis-title="" className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Results &amp; Attempt Management</h1>
         <p className="text-xs font-bold text-slate-400 mt-1 uppercase tracking-wide">Review exam submissions, control candidate access, and manage personalized attempt permissions.</p>
       </div>
 

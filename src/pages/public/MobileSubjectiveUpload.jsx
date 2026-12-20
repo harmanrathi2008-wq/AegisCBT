@@ -297,7 +297,7 @@ export default function MobileSubjectiveUpload() {
   // Completion Screen (Token Revoked)
   if (isCompletedAndRevoked) {
     return (
-      <div className="min-h-screen bg-[#0C0D10] text-white flex flex-col items-center justify-center p-6 text-center selection:bg-blue-500 selection:text-white relative">
+      <div data-aegis-screen="" className="min-h-screen bg-[#0C0D10] text-white flex flex-col items-center justify-center p-6 text-center selection:bg-blue-500 selection:text-white relative">
         <div className="aegis-ambient-glow" />
         <div className="relative z-10 aurora-border-card-active p-8 sm:p-10 rounded-3xl max-w-md w-full shadow-2xl space-y-4 animate-fadeIn">
           <div className="w-16 h-16 bg-emerald-500/10 text-emerald-400 rounded-full flex items-center justify-center mx-auto border border-emerald-500/30 shadow-lg shadow-emerald-500/10">
@@ -324,13 +324,13 @@ export default function MobileSubjectiveUpload() {
   // Loading Screen
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0C0D10] text-white flex flex-col items-center justify-center p-6 text-center selection:bg-blue-500 selection:text-white relative">
+      <div data-aegis-screen="" className="min-h-screen bg-[#0C0D10] text-white flex flex-col items-center justify-center p-6 text-center selection:bg-blue-500 selection:text-white relative">
         <div className="aegis-ambient-glow" />
         <div className="relative z-10 flex items-center justify-center mb-6">
           <div className="aurora-halo-spinner w-20 h-20" />
           <div className="absolute inset-2 rounded-full overflow-hidden flex items-center justify-center bg-black">
             <img 
-              src="/assets/brand/aegis-emblem.png" 
+              src="/assets/brand/aegis-orbit-logo.png"
               alt="HRTA Aegis" 
               className="w-full h-full object-cover"
             />
@@ -345,7 +345,7 @@ export default function MobileSubjectiveUpload() {
   // Error Screen
   if (error || !sessionData) {
     return (
-      <div className="min-h-screen bg-[#0C0D10] text-white flex flex-col items-center justify-center p-6 text-center selection:bg-rose-500 selection:text-white relative">
+      <div data-aegis-screen="" className="min-h-screen bg-[#0C0D10] text-white flex flex-col items-center justify-center p-6 text-center selection:bg-rose-500 selection:text-white relative">
         <div className="aegis-ambient-glow" />
         <div className="relative z-10 aurora-border-card p-8 rounded-3xl max-w-md w-full shadow-2xl">
           <div className="w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto mb-4">
@@ -366,18 +366,18 @@ export default function MobileSubjectiveUpload() {
   const remainingSlots = Math.max(0, maxImages - existingCount);
 
   return (
-    <div className="min-h-screen bg-[#0C0D10] text-white flex flex-col selection:bg-blue-500 selection:text-white relative">
+    <div data-aegis-screen="" className="min-h-screen bg-[#0C0D10] text-white flex flex-col selection:bg-blue-500 selection:text-white relative">
       <div className="aegis-ambient-glow" />
       {/* Header */}
       <header className="bg-[#080d15]/88 backdrop-blur-lg border-b border-white/10 px-4 py-3 sticky top-0 z-20 flex items-center justify-between">
         <div className="flex items-center space-x-2.5">
           <img 
-            src="/assets/brand/aegis-emblem.png" 
+            src="/assets/brand/aegis-orbit-logo.png"
             alt="HRTA Aegis" 
             className="w-8 h-8 rounded-full bg-black object-cover border border-cyan-400/30"
           />
           <div>
-            <h1 className="text-sm font-bold text-white tracking-wide">HRTA Candidate Gateway</h1>
+            <h1 data-aegis-title="" className="text-sm font-bold text-white tracking-wide">HRTA Candidate Gateway</h1>
             <p className="text-[10px] text-cyan-400 font-semibold uppercase tracking-wider">Mobile Subjective Upload</p>
           </div>
         </div>
@@ -392,7 +392,7 @@ export default function MobileSubjectiveUpload() {
       </header>
 
       {/* Main Content Area */}
-      <main className="aegis-editorial flex-1 p-4 max-w-lg mx-auto w-full space-y-4">
+      <main data-aegis-content="" className="aegis-editorial flex-1 p-4 max-w-lg mx-auto w-full space-y-4">
         {/* Candidate & Question Context Card */}
         <div className="aurora-border-card p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs text-zinc-400 mb-1">

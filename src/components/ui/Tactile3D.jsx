@@ -565,7 +565,7 @@ export function AegisSnapshotTrail3D({ onExploreRoute, className = '' }) {
       <div className="px-5 py-3.5 border-b border-white/[0.08] bg-gradient-to-b from-white/[0.04] to-transparent flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 text-left">
           <img
-            src="/assets/brand/aegis-emblem.png"
+            src="/assets/brand/aegis-orbit-logo.png"
             alt="HRTA Aegis"
             className="w-6 h-6 rounded-full border border-cyan-400/40 object-cover"
           />

@@ -1,0 +1,365 @@
+:root {
+  --aegis-night: #050f22;
+  --aegis-navy: #0a1d3d;
+  --aegis-blue: #3b8dff;
+  --aegis-ice: #b9ddff;
+  --aegis-border-blue: rgba(97, 163, 255, .25);
+}
+
+/* The same navy canvas follows the portal, with quieter light on work screens. */
+body[data-aegis-family]:not([data-aegis-family="exam"]) #root .aegis-portal-page {
+  background-color: var(--aegis-night) !important;
+  background-image: url('/assets/brand/aegis-blue-field.svg'),
+    radial-gradient(ellipse 70% 34rem at 50% 0%, rgba(32, 92, 194, .2), transparent 78%),
+    linear-gradient(180deg, #061126, #0b1b35 48%, #071323) !important;
+  background-size: 100% max(100vh, 700px), auto, auto;
+  background-repeat: no-repeat;
+}
+body:is([data-aegis-family="admin"], [data-aegis-family="student"], [data-aegis-family="documents"]) #root .aegis-portal-page {
+  background-image: radial-gradient(ellipse 60% 32rem at 85% 0%, rgba(30, 83, 164, .14), transparent 78%),
+    linear-gradient(180deg, #071427, #0a182c 50%, #071222) !important;
+}
+
+#root .aegis-saas-nav {
+  border-color: rgba(133, 180, 246, .17);
+  border-radius: 999px;
+  background: rgba(7, 20, 42, .85);
+  box-shadow: 0 8px 32px rgba(0, 7, 24, .2);
+}
+img[src*="aegis-orbit-logo.png"] {
+  border-radius: 50%;
+  object-fit: cover;
+  padding: 0;
+}
+
+/* Landing page follows the reference's spacious, centered introduction. */
+.aegis-saas-hero {
+  background: linear-gradient(180deg, #07142c 0%, #102b61 43%, #2456bd 72%, #68a9ff 100%) !important;
+}
+.aegis-saas-hero .aegis-hero-grid {
+  opacity: .9;
+  mask-image: none;
+  background: url('/assets/brand/aegis-blue-field.svg') center / 100% 100% no-repeat;
+}
+.aegis-saas-hero-inner { padding-top: 0; }
+.aegis-saas-hero-copy {
+  min-height: clamp(460px, 73svh, 780px);
+  justify-content: center;
+  padding: 2rem 0;
+}
+.aegis-saas-hero .aegis-hero-title {
+  max-width: 20ch;
+  font-weight: 550;
+  letter-spacing: -.06em;
+}
+.aegis-saas-hero .aegis-hero-title span {
+  color: #f4f8ff;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+.aegis-saas-hero .aegis-hero-title em {
+  color: #c9e1ff;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  letter-spacing: -.07em;
+}
+.aegis-saas-hero-copy > p { color: #d1e3ff; }
+.aegis-saas-hero .aegis-hero-primary,
+.aegis-saas-hero .aegis-hero-secondary {
+  border-radius: 999px;
+  padding: 0 1.6rem;
+  min-height: 52px;
+}
+.aegis-saas-hero .aegis-hero-primary {
+  color: #f3f7ff;
+  background: #071225;
+  border-color: #29416b;
+  box-shadow: 0 6px 20px rgba(0, 17, 55, .2);
+}
+.aegis-saas-hero .aegis-hero-secondary {
+  color: white;
+  background: rgba(24, 59, 126, .35);
+  border-color: rgba(183, 212, 255, .3);
+}
+.aegis-saas-showcase {
+  background: #101c30;
+  border-color: rgba(164, 202, 255, .3);
+}
+.aegis-saas-showcase-content {
+  background-image: radial-gradient(ellipse at 20% 10%, rgba(37, 109, 255, .17), transparent 60%),
+    linear-gradient(rgba(145, 175, 211, .05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(145, 175, 211, .05) 1px, transparent 1px);
+}
+.aegis-saas-feature-tile {
+  background: radial-gradient(ellipse at 100% 0%, rgba(44, 107, 210, .16), transparent 60%), #0c1b31;
+  border-color: var(--aegis-border-blue);
+}
+
+/* Sign-in uses the split composition and a perspective floor. */
+body[data-aegis-family="auth"] #root .aegis-login-page.aegis-portal-page {
+  background-image: url('/assets/brand/aegis-blue-floor.svg'),
+    url('/assets/brand/aegis-blue-field.svg'),
+    radial-gradient(ellipse 65% 15% at 50% 81%, rgba(24, 117, 255, .35), transparent 80%),
+    linear-gradient(180deg, #050e20, #091c3c 66%, #07152d) !important;
+  background-size: 100% 100%, 100% 100%, auto, auto;
+}
+body[data-aegis-family="auth"] #root .aegis-login-page .aegis-saas-nav {
+  width: 100%;
+  margin: 0;
+  top: 0;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--aegis-border-blue);
+  background: rgba(5, 15, 34, .86);
+}
+body[data-aegis-family="auth"] #root .aegis-login-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+  align-items: center;
+  gap: clamp(2rem, 5vw, 5rem);
+  width: 100%;
+  max-width: 82rem;
+}
+body[data-aegis-family="auth"] #root .aegis-login-overview {
+  display: block;
+  min-width: 0;
+}
+body[data-aegis-family="auth"] #root .aegis-login-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 35%);
+  gap: .5rem;
+  text-align: left;
+  align-items: center;
+}
+body[data-aegis-family="auth"] #root .aegis-login-identity h1 {
+  font-size: clamp(2rem, 3.4vw, 3.5rem);
+  letter-spacing: -.055em;
+}
+body[data-aegis-family="auth"] #root .aegis-login-identity .aegis-crystal-scene-compact {
+  width: 100%;
+}
+.aegis-login-identity .aegis-scene-emblem {
+  width: 100%;
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(circle, black 52%, transparent 72%);
+}
+body[data-aegis-family="auth"] #root .aegis-login-form > .aurora-border-card-active,
+body[data-aegis-family="auth"] #root .aegis-login-overview > .aurora-border-card {
+  background: rgba(8, 26, 53, .88) !important;
+  border-color: rgba(73, 155, 255, .36) !important;
+  box-shadow: 0 16px 50px rgba(0, 7, 22, .24) !important;
+}
+body[data-aegis-family="auth"] #root .aegis-login-form :is(input, select) {
+  background-color: #0a1b34;
+  border-color: rgba(91, 157, 245, .3);
+  color: #e3f1ff;
+  border-radius: .7rem;
+}
+body[data-aegis-family="auth"] #root .aegis-login-form :is(input, select):focus {
+  border-color: #65b3ff;
+  outline: 2px solid rgba(67, 144, 255, .22);
+  outline-offset: 1px;
+}
+body[data-aegis-family="auth"] #root .aegis-login-form button[type="submit"] {
+  border-radius: 999px;
+  background: linear-gradient(105deg, #2874ff, #35d8ed);
+  color: white;
+}
+
+@media (max-width: 900px) {
+  body[data-aegis-family="auth"] #root .aegis-login-layout {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1.5rem;
+    max-width: 34rem;
+  }
+  body[data-aegis-family="auth"] #root .aegis-login-overview { display: contents; }
+  body[data-aegis-family="auth"] #root .aegis-login-identity { order: 0; }
+  body[data-aegis-family="auth"] #root .aegis-login-form { order: 1; }
+  body[data-aegis-family="auth"] #root .aegis-login-overview > :not(.aegis-login-identity) { order: 2; }
+}
+@media (max-width: 600px) {
+  #root .aegis-saas-nav { border-radius: 1.25rem; }
+  .aegis-saas-hero-copy { min-height: 440px; }
+  body[data-aegis-family="auth"] #root .aegis-login-identity {
+    grid-template-columns: minmax(0, 1fr) 85px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aegis-saas-hero .aegis-hero-grid {
+    animation: aegis-field-breathe 8s ease-in-out infinite alternate;
+  }
+  @keyframes aegis-field-breathe {
+    from { opacity: .65; }
+    to { opacity: .95; }
+  }
+}
+
+/* Route-level canvas also covers pages whose content loads later. */
+.aegis-route-canvas {
+  min-height: 100svh;
+  background-color: #071427;
+  background-image: url('/assets/brand/aegis-blue-field.svg'),
+    radial-gradient(ellipse 75% 32rem at 50% 0%, rgba(34, 91, 190, .22), transparent 76%),
+    linear-gradient(180deg, #061126, #0b1b35 48%, #071323);
+  background-size: 100% min(100vh, 900px), auto, auto;
+  background-repeat: no-repeat;
+}
+body #root .aegis-route-canvas:not([data-design-family="auth"]):not([data-design-family="exam"]) > :is(.min-h-screen, .h-screen, .aegis-portal-page) {
+  background: transparent !important;
+}
+.aegis-route-canvas[data-design-family="exam"] {
+  background: #071427;
+}
+body #root .aegis-route-canvas[data-design-family="exam"] > :is(.min-h-screen, .h-screen, .aegis-portal-page) {
+  background-color: #071427 !important;
+  background-image: none !important;
+}
+
+/* Shared workspace navigation and existing panels. */
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"]) :is(aside, header) {
+  background-color: rgba(7, 21, 43, .94);
+  border-color: rgba(94, 155, 239, .2);
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"]) :is(.aegis-card, .aegis-card-interactive, .glass-card) {
+  border: 1px solid rgba(94, 155, 239, .2) !important;
+  border-radius: 1rem !important;
+  background: linear-gradient(145deg, #102745, #0a192e) !important;
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"]) main :is(h1, h2) {
+  letter-spacing: -.035em;
+}
+body #root .aegis-route-canvas:is([data-design-family="public"], [data-design-family="documents"]) h1 {
+  text-transform: none;
+  font-weight: 600;
+  letter-spacing: -.055em;
+}
+
+/* Privacy and terms share a reading layout with a persistent contents column. */
+body #root .aegis-route-canvas .aegis-document-hero {
+  background: url('/assets/brand/aegis-blue-field.svg') center / 100% 100% no-repeat,
+    linear-gradient(115deg, #0a1c38, #15386c 65%, #10274c);
+  border-color: rgba(94, 155, 239, .22);
+}
+.aegis-document-hero > .absolute { display: none; }
+.aegis-document-hero .aegis-editorial { max-width: 72rem; }
+.aegis-document-hero h1 { font-size: clamp(2.4rem, 5vw, 4.5rem); }
+body #root .aegis-document-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  align-items: start;
+  gap: 1.5rem 2rem;
+  max-width: 72rem;
+}
+.aegis-document-layout > :first-child { grid-column: 2; }
+.aegis-document-layout > nav {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  position: sticky;
+  top: 6rem;
+  border: 1px solid rgba(94, 155, 239, .2);
+  border-radius: 1rem;
+  background: #0b1b33;
+  padding: 1rem;
+}
+.aegis-document-layout > nav ol { grid-template-columns: 1fr; }
+.aegis-document-layout > :last-child { grid-column: 2; }
+body #root .aegis-document-layout .aegis-document-section {
+  border: 1px solid rgba(94, 155, 239, .2) !important;
+  border-radius: 1rem !important;
+  background: linear-gradient(145deg, #10243e, #0a192e) !important;
+  scroll-margin-top: 6rem;
+}
+.aegis-document-section p { font-size: .95rem; line-height: 1.75; }
+@media (max-width: 760px) {
+  body #root .aegis-document-layout { grid-template-columns: 1fr; }
+  .aegis-document-layout > :first-child,
+  .aegis-document-layout > nav,
+  .aegis-document-layout > :last-child { grid-column: 1; }
+  .aegis-document-layout > nav { grid-row: auto; position: static; }
+}
+
+body:is([data-aegis-family="admin"], [data-aegis-family="student"], [data-aegis-family="documents"]) #root .aegis-portal-page {
+  background-image: url('/assets/brand/aegis-blue-field.svg'),
+    radial-gradient(ellipse 60% 32rem at 85% 0%, rgba(30, 83, 164, .14), transparent 78%),
+    linear-gradient(180deg, #071427, #0a182c 50%, #071222) !important;
+  background-size: 100% 700px, auto, auto;
+}
+body[data-aegis-family] #root .aegis-display-spectrum {
+  background: linear-gradient(105deg, #4195ff, #42d4ff);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+body[data-aegis-family="auth"] #root .aegis-login-page > main {
+  max-width: 92rem;
+}
+.aegis-login-identity .aegis-kicker {
+  color: #75b9ff;
+  letter-spacing: .19em;
+}
+.aegis-login-identity h1 .aegis-display-spectrum {
+  display: block;
+}
+.aegis-login-tagline {
+  color: #8ec9ff;
+  font-size: clamp(1rem, 1.5vw, 1.35rem);
+  font-weight: 500;
+}
+body[data-aegis-family="auth"] #root .aegis-login-overview > .aegis-login-capabilities {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .65rem;
+  padding: 1rem 0;
+}
+.aegis-login-capabilities > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .55rem;
+  text-align: center;
+  color: #b9d9fb;
+  font-size: .78rem;
+  line-height: 1.35;
+}
+.aegis-login-capabilities > div > span {
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border: 1px solid rgba(68, 155, 255, .38);
+  border-radius: 50%;
+  color: #70baff;
+  background: radial-gradient(circle at 50% 20%, #12386b, #081a34 75%);
+  box-shadow: 0 0 20px rgba(32, 114, 255, .12);
+}
+body[data-aegis-family="auth"] #root .aegis-login-form > .aurora-border-card-active {
+  border: 1px solid rgba(73, 155, 255, .42) !important;
+  border-radius: 1rem !important;
+  background: linear-gradient(145deg, rgba(10, 30, 62, .96), rgba(6, 19, 40, .95)) !important;
+}
+@media (max-width: 420px) {
+  .aegis-login-capabilities > div > span { width: 2.7rem; height: 2.7rem; }
+}
+
+/* The extracted reference uses short upward entrances and pulsing opacity. */
+@keyframes aegis-content-arrive {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aegis-saas-hero-copy > * {
+    animation: aegis-content-arrive 480ms ease-out both;
+  }
+  .aegis-saas-hero-copy > :nth-child(2) { animation-delay: 60ms; }
+  .aegis-saas-hero-copy > :nth-child(3) { animation-delay: 120ms; }
+  .aegis-saas-hero-copy > :nth-child(4) { animation-delay: 180ms; }
+  .aegis-login-identity, .aegis-login-form {
+    animation: aegis-content-arrive 400ms ease-out both;
+  }
+  .aegis-login-form { animation-delay: 70ms; }
+  .aegis-saas-feature-tile {
+    transition: border-color 200ms ease, background-color 200ms ease;
+  }
+  .aegis-saas-feature-tile:hover { border-color: rgba(103, 178, 255, .5); }
+}

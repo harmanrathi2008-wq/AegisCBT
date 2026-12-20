@@ -3431,7 +3431,7 @@ export default function ExamInterface() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-black text-white px-4 text-center">
+      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-black text-white px-4 text-center">
         <div className="w-11 h-11 mb-4 rounded-full border-2 border-white/15 border-t-emerald-400 animate-spin" />
         <span className="text-xs font-bold tracking-widest uppercase text-white">
           Loading HRTA AEGIS Examination Terminal...
@@ -3443,7 +3443,7 @@ export default function ExamInterface() {
   // Error screen — shown if data failed to load (network issue, RLS error, etc.)
   if (loadError) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-black text-white p-6 text-center">
+      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-black text-white p-6 text-center">
         <div className="w-full max-w-md bg-[#090D16] border border-white/[0.08] rounded-3xl p-8 flex flex-col items-center">
           <svg className="w-12 h-12 text-red-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
@@ -3471,7 +3471,7 @@ export default function ExamInterface() {
 
   if (questions.length === 0) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-black text-white p-6 text-center">
+      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-black text-white p-6 text-center">
         <div className="w-full max-w-md bg-[#090D16] border border-white/[0.08] rounded-3xl p-8 flex flex-col items-center">
           <p className="text-base font-semibold text-white mb-2">No Questions Configured</p>
           <p className="text-sm text-slate-400 mb-6">No questions have been configured for this examination yet.</p>
@@ -3497,7 +3497,7 @@ export default function ExamInterface() {
   } = examProctorFlags;
 
   return (
-    <div className="aegis-exam-session h-screen flex flex-col bg-black text-slate-100 font-sans select-none overflow-hidden antialiased">
+    <div data-aegis-screen="" className="aegis-exam-session h-screen flex flex-col bg-black text-slate-100 font-sans select-none overflow-hidden antialiased">
       
       {!isOnline && (
         <div className="aegis-exam-connectivity bg-rose-600 text-white font-bold px-4 py-2 text-center text-xs tracking-wider animate-pulse flex items-center justify-center gap-2 z-50 shrink-0 border-b border-rose-700">
@@ -3592,7 +3592,7 @@ export default function ExamInterface() {
           <div className="relative group">
             <div className="absolute -inset-0.5 bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-500 rounded-full blur-xs opacity-75"></div>
             <img
-              src="/assets/brand/aegis-emblem.png"
+              src="/assets/brand/aegis-orbit-logo.png"
               alt="HRTA Aegis"
               className="relative h-10 md:h-11 w-10 md:w-11 object-cover rounded-full bg-black border border-cyan-400/30 shadow-md shrink-0"
             />

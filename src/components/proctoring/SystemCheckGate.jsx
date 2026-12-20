@@ -493,7 +493,7 @@ export default function SystemCheckGate({
         {/* ================================================================= */}
         <div className="bg-[#1f497d] text-white px-3 sm:px-5 py-2.5 sm:py-3 border-b-4 border-yellow-500 flex flex-wrap items-center justify-between gap-2 shadow-md">
           <div className="flex items-center gap-2 sm:gap-3">
-            <img src="/assets/brand/aegis-emblem.png" alt="HRTA Aegis" className="h-9 w-9 sm:h-11 sm:w-11 object-cover bg-black rounded-full border border-cyan-400/40 shadow-xs shrink-0" />
+            <img src="/assets/brand/aegis-orbit-logo.png" alt="HRTA Aegis" className="h-9 w-9 sm:h-11 sm:w-11 object-cover bg-black rounded-full border border-cyan-400/40 shadow-xs shrink-0" />
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base md:text-lg font-black tracking-wide uppercase leading-tight truncate">
                 HRTA AEGIS

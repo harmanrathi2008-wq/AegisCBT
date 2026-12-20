@@ -467,7 +467,7 @@ export default function StudentTasks() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <p className="aegis-kicker">Daily preparation log</p>
-          <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Daily Tasks &amp; Subject Progress</h1>
+          <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white mt-2">Daily Tasks &amp; Subject Progress</h1>
           <p className="text-sm text-[#94A3B8] mt-0.5">Log, manage, and share your subject-wise tasks daily</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">

@@ -95,7 +95,7 @@ export default function StudentProfile() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#080A0F] flex items-center justify-center text-slate-400 text-sm relative overflow-hidden">
+      <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] flex items-center justify-center text-slate-400 text-sm relative overflow-hidden">
         <div className="aegis-ambient-glow" />
         <span className="relative z-10">Loading candidate profile…</span>
       </div>
@@ -103,14 +103,14 @@ export default function StudentProfile() {
   }
 
   return (
-    <div className="aegis-student-profile min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
+    <div data-aegis-screen="" className="aegis-student-profile min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
       <div className="aegis-ambient-glow" />
 
       <header className="relative z-10 border-b border-white/[0.08] bg-[#080A0F]/85 backdrop-blur-xl">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <p className="aegis-kicker">Student Workspace · Account</p>
-            <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Candidate Profile</h1>
+            <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white mt-2">Candidate Profile</h1>
           </div>
           <div className="flex items-center gap-2.5">
             <Link to="/student/dashboard" className="aegis-btn-secondary">
@@ -129,7 +129,7 @@ export default function StudentProfile() {
         </div>
       </header>
 
-      <main className="aegis-editorial max-w-5xl relative z-10 pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <main data-aegis-content="" className="aegis-editorial max-w-5xl relative z-10 pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Identity & Editable Fields */}
         <section aria-labelledby="profile-identity-heading" className="lg:col-span-7 aurora-border-card-active overflow-hidden">
           <div className="aegis-prism-hairline" />

@@ -67,11 +67,11 @@ export default function PrivacyPolicy() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
-      <div className="relative pt-20 pb-12 border-b border-white/10 z-10 overflow-hidden">
+      <div className="aegis-document-hero relative pt-20 pb-12 border-b border-white/10 z-10 overflow-hidden">
         <div className="absolute inset-0 pointer-events-none opacity-35">
           <AegisHairlineGrid className="w-full h-full" />
         </div>
@@ -81,7 +81,7 @@ export default function PrivacyPolicy() {
             <span>Privacy Policy</span>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase">
+          <h1 data-aegis-title="" className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase">
             Privacy &amp; Data Protection
           </h1>
 
@@ -91,7 +91,7 @@ export default function PrivacyPolicy() {
         </div>
       </div>
 
-      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main data-aegis-content="" className="aegis-document-layout aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10">
         <div className="aurora-border-card rounded-2xl p-6 text-xs leading-relaxed text-zinc-300 font-medium flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
           <p>
@@ -118,7 +118,7 @@ export default function PrivacyPolicy() {
             <div
               key={sec.id}
               id={sec.id}
-              className="aurora-border-card group rounded-3xl p-7 sm:p-8 space-y-4"
+              className="aegis-document-section aurora-border-card group rounded-3xl p-7 sm:p-8 space-y-4"
             >
               <div className="flex items-center justify-between text-white font-bold text-base sm:text-lg border-b border-white/10 pb-3.5 gap-3">
                 <h2>{sec.title}</h2>

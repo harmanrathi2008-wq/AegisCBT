@@ -335,7 +335,7 @@ export default function StudentApply() {
   };
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll selection:bg-cyan-300 selection:text-[#080A0F]">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll selection:bg-cyan-300 selection:text-[#080A0F]">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -354,7 +354,7 @@ export default function StudentApply() {
             <span className="tracking-wide">Official Candidate Enrollment</span>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
+          <h1 data-aegis-title="" className="text-3xl sm:text-5xl font-black text-white tracking-tight">
             Student Registration Portal
           </h1>
 
@@ -383,7 +383,7 @@ export default function StudentApply() {
       </div>
 
       {/* Main Form Container */}
-      <main className="aegis-editorial flex-grow max-w-2xl mx-auto w-full px-4 sm:px-6 py-12 z-10">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-2xl mx-auto w-full px-4 sm:px-6 py-12 z-10">
         
         {/* Error Notification Alert */}
         {error && (

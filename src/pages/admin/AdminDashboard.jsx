@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import AegisMeasure from '../../components/AegisMeasure';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { getAuthToken, generateDynamicCsrf } from '../../lib/authToken';
@@ -3583,7 +3584,7 @@ HRTA AEGIS`);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#080A0F] flex items-center justify-center font-sans relative overflow-hidden">
+      <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] flex items-center justify-center font-sans relative overflow-hidden">
         <div className="aegis-ambient-glow" />
         <div className="relative z-10 flex items-center gap-3 px-6 py-4 rounded-2xl aegis-card text-slate-200 text-sm font-semibold">
           <RefreshCw className="w-4 h-4 text-cyan-400 animate-spin" />
@@ -3691,7 +3692,7 @@ HRTA AEGIS`);
   }[activeTab] || { section: 'Command Center', title: 'Executive Console' };
 
   return (
-    <div className="h-screen h-[100dvh] bg-[#080A0F] text-slate-100 font-sans relative overflow-hidden flex flex-col md:flex-row selection:bg-cyan-500/30 selection:text-white">
+    <div data-aegis-screen="" className="h-screen h-[100dvh] bg-[#080A0F] text-slate-100 font-sans relative overflow-hidden flex flex-col md:flex-row selection:bg-cyan-500/30 selection:text-white">
       {/* Landing-Page Radial Crystal Prism Atmospheric Glow */}
       <div className="aegis-ambient-glow" />
 
@@ -3716,7 +3717,7 @@ HRTA AEGIS`);
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl overflow-hidden border border-white/[0.12] bg-black shrink-0 flex items-center justify-center">
                 <img
-                  src="/assets/brand/aegis-emblem.png"
+                  src="/assets/brand/aegis-orbit-logo.png"
                   alt="HRTA AEGIS"
                   className="w-full h-full object-cover"
                 />
@@ -3809,7 +3810,7 @@ HRTA AEGIS`);
       </aside>
 
       {/* Main Executive Workspace */}
-      <main className="flex-1 min-w-0 min-h-0 h-full z-10 relative overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 custom-scrollbar">
+      <main data-aegis-content="" className="flex-1 min-w-0 min-h-0 h-full z-10 relative overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 custom-scrollbar">
         {/* Top Executive Bar */}
         <header className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6 pb-5 border-b border-white/[0.08]">
           <div className="flex items-center gap-3 w-full lg:w-auto">
@@ -3828,7 +3829,7 @@ HRTA AEGIS`);
                 <span className="text-slate-600">/</span>
                 <span className="text-cyan-300 truncate">{activeMeta.title}</span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight truncate mt-1">
+              <h1 data-aegis-title="" className="text-2xl sm:text-3xl font-bold text-white tracking-tight truncate mt-1">
                 {activeMeta.title}
               </h1>
             </div>
@@ -3923,6 +3924,10 @@ HRTA AEGIS`);
                 iconPath="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </div>
+            <section aria-label="Assessment and account proportions" className="grid gap-5 border-y border-white/10 py-5 sm:grid-cols-2">
+              <AegisMeasure label="Active accounts" value={stats.activeStudents} total={stats.totalStudents} />
+              <AegisMeasure label="Published examinations" value={stats.publishedExams} total={stats.totalExams} />
+            </section>
 
             {/* Server Telemetry Monitor & Connection Health */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

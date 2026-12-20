@@ -86,7 +86,7 @@ export default function Leaderboard() {
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 border-b border-white/[0.12] pb-5">
         <div className="space-y-1.5">
           <p className="aegis-kicker">Official Merit Standings</p>
-          <h1 className="aegis-display text-3xl sm:text-4xl text-white">Leaderboard</h1>
+          <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white">Leaderboard</h1>
           <p className="text-sm text-[#94A3B8]">Verified top performers from published exam evaluations</p>
         </div>
         <label className="flex flex-col gap-1.5 w-full sm:w-auto sm:min-w-[20rem]">

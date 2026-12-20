@@ -83,11 +83,11 @@ const FeaturesGrid = () => {
         </div>
 
         {/* Open capability sequence: each pillar and specific capability remains actionable. */}
-        <div className="border-t border-white/12">
+        <div className="aegis-saas-feature-grid">
           {features.map((feat, index) => (
             <article
               key={feat.id}
-              className="grid grid-cols-1 gap-5 border-b border-white/12 py-7 sm:py-8 lg:grid-cols-[4.5rem_minmax(0,1.1fr)_minmax(18rem,0.9fr)] lg:gap-8"
+              className="aegis-saas-feature-tile grid gap-5"
             >
               <div className="aegis-kicker pt-1">0{index + 1}</div>
 

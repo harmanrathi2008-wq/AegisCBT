@@ -58,7 +58,7 @@ export default function HowItWorks() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative overflow-x-hidden landing-scroll">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -70,7 +70,7 @@ export default function HowItWorks() {
             <span>OPERATIONAL OVERVIEW &bull; HRTA AEGIS</span>
           </div>
           
-          <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+          <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
             How The Examination Workflow Operates
           </h1>
 
@@ -81,7 +81,7 @@ export default function HowItWorks() {
       </div>
 
       {/* Main Content Area */}
-      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
         
         {/* Numbered lifecycle: ordered markup keeps the sequence understandable without the diagram. */}
         <ol aria-label="Examination lifecycle" className="relative space-y-0 border-l border-cyan-300/20 pl-5 sm:pl-8">

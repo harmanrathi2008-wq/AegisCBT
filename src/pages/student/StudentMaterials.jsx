@@ -29,7 +29,7 @@ export default function StudentMaterials() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0C0D10] flex items-center justify-center font-sans">
+      <div data-aegis-screen="" className="min-h-screen bg-[#0C0D10] flex items-center justify-center font-sans">
         <div className="text-white font-semibold text-base flex items-center gap-3">
           <svg className="animate-spin h-5 w-5 text-blue-400" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle>
@@ -49,7 +49,7 @@ export default function StudentMaterials() {
   )
 
   return (
-    <div className="aegis-student-library min-h-screen bg-[#080A0F] text-white font-sans pb-14 relative overflow-x-hidden">
+    <div data-aegis-screen="" className="aegis-student-library min-h-screen bg-[#080A0F] text-white font-sans pb-14 relative overflow-x-hidden">
       {/* Holographic Crystal Emblem Prism Ambient Glow */}
       <div className="aegis-ambient-glow" />
       <div
@@ -72,7 +72,7 @@ export default function StudentMaterials() {
               &larr; Back to Dashboard
             </Link>
             <p className="aegis-kicker mb-2">Learning library</p>
-            <h1 className="aegis-display text-3xl sm:text-4xl text-white">Study Materials</h1>
+            <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white">Study Materials</h1>
             <p className="text-sm text-[#94A3B8] mt-1">Access formula sheets, practice files, and verified study notes shared for your batch.</p>
           </div>
         </div>

@@ -602,7 +602,7 @@ export default function VisualPaperStudio() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#090D16] flex items-center justify-center text-white font-sans">
+      <div data-aegis-screen="" className="min-h-screen bg-[#090D16] flex items-center justify-center text-white font-sans">
         <div className="flex flex-col items-center gap-3">
           <RefreshCw className="w-8 h-8 text-indigo-400 animate-spin" />
           <p className="font-semibold tracking-wide text-sm">Loading Visual Paper Studio...</p>
@@ -612,7 +612,7 @@ export default function VisualPaperStudio() {
   }
 
   return (
-    <div 
+    <div data-aegis-screen=""
       className="min-h-screen bg-black text-slate-100 flex flex-col font-sans select-none"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -637,7 +637,7 @@ export default function VisualPaperStudio() {
             <ArrowLeft className="w-4 h-4" /> Exit Studio
           </Link>
           <div className="h-5 w-px bg-slate-700 mx-1" />
-          <h1 className="text-sm font-semibold text-slate-100 tracking-tight flex flex-wrap items-center gap-2">
+          <h1 data-aegis-title="" className="text-sm font-semibold text-slate-100 tracking-tight flex flex-wrap items-center gap-2">
             <span className="aegis-kicker">Paper editor</span>
             <span>Visual Paper Studio: <span className="text-white">{exam?.title || 'Exam'}</span></span>
           </h1>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="none">
+  <defs>
+    <style>
+      .mark { transform-box: fill-box; transform-origin: center; animation: mark-pulse 2.8s ease-in-out infinite; }
+      .wave-left { animation: wave-drift 7s ease-in-out infinite alternate; }
+      .wave-right { animation: wave-drift 8s ease-in-out -3s infinite alternate-reverse; }
+      .glint { animation: glint-pulse 3.6s ease-in-out -1.2s infinite; }
+      @keyframes mark-pulse {
+        0%, 100% { transform: scaleY(.42); }
+        50% { transform: scaleY(1); }
+      }
+      @keyframes wave-drift {
+        from { transform: translate(0, -30px); }
+        to { transform: translate(38px, 35px); }
+      }
+      @keyframes glint-pulse {
+        0%, 100% { opacity: .12; }
+        50% { opacity: .7; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mark, .wave-left, .wave-right, .glint { animation: none; }
+      }
+    </style>
+    <pattern id="marks" width="19" height="27" patternUnits="userSpaceOnUse">
+      <path class="mark" d="M9 5v11" stroke="#83b9ff" stroke-width="2.5" stroke-linecap="round"/>
+    </pattern>
+    <pattern id="highlights" width="19" height="27" patternUnits="userSpaceOnUse">
+      <path class="mark" d="M9 3v15" stroke="#d6edff" stroke-width="2.5" stroke-linecap="round"/>
+    </pattern>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#071326" stop-opacity=".12"/>
+      <stop offset=".5" stop-color="#326bd1" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#66b9ff" stop-opacity=".3"/>
+    </linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="38"/></filter>
+    <mask id="waves">
+      <rect width="1600" height="900" fill="#101010"/>
+      <g fill="none" stroke="white" filter="url(#soft)" stroke-linecap="round">
+        <path class="wave-left" d="M-60 80 C150 180 25 300 135 450 S15 650 -30 830" stroke-width="130"/>
+        <path class="wave-right" d="M1650 20 C1440 190 1570 280 1480 410 S1570 640 1640 840" stroke-width="140"/>
+      </g>
+    </mask>
+    <mask id="glints">
+      <g fill="none" stroke="white" filter="url(#soft)" stroke-linecap="round" stroke-width="44">
+        <path class="wave-left" d="M-25 310 Q95 410 35 540"/>
+        <path class="wave-right" d="M1620 380 Q1510 480 1570 610"/>
+      </g>
+    </mask>
+    <linearGradient id="floor" x2="0" y2="1">
+      <stop stop-color="#2b8fff" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#1258d2" stop-opacity=".04"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#marks)" mask="url(#waves)"/>
+  <rect class="glint" width="1600" height="900" fill="url(#highlights)" mask="url(#glints)"/>
+</svg>

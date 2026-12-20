@@ -147,7 +147,7 @@ const ExamInstructions = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#05070d] text-white font-sans">
+      <div data-aegis-screen="" className="min-h-screen flex items-center justify-center bg-[#05070d] text-white font-sans">
         <div className="flex flex-col items-center gap-4">
           <div className="relative">
             <div className="w-12 h-12 rounded-full border-2 border-blue-500/20 border-t-blue-500 animate-spin"></div>
@@ -164,7 +164,7 @@ const ExamInstructions = () => {
   }
 
   return (
-    <div className="aegis-exam-gate aegis-exam-instructions min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans select-none antialiased overflow-x-hidden relative">
+    <div data-aegis-screen="" className="aegis-exam-gate aegis-exam-instructions min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans select-none antialiased overflow-x-hidden relative">
       <div className="aegis-ambient-glow" />
       
       {/* 1. TOP SECURE SYSTEM BAR */}
@@ -194,7 +194,7 @@ const ExamInstructions = () => {
           <div className="relative group">
             <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-500 rounded-full blur-xs opacity-70 group-hover:opacity-100 transition duration-500"></div>
             <img
-              src="/assets/brand/aegis-emblem.png"
+              src="/assets/brand/aegis-orbit-logo.png"
               alt="HRTA Aegis"
               className="relative h-11 w-11 object-cover rounded-full bg-black border border-cyan-400/30 shadow-md"
             />

@@ -10,7 +10,7 @@ const AboutUs = () => {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans selection:bg-cyan-300 selection:text-black flex flex-col relative overflow-x-hidden landing-scroll">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans selection:bg-cyan-300 selection:text-black flex flex-col relative overflow-x-hidden landing-scroll">
       <div className="aegis-ambient-glow" />
       <Navbar />
 
@@ -23,7 +23,7 @@ const AboutUs = () => {
               <span>HRTA AEGIS</span>
             </div>
 
-            <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+            <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
               Pioneering Fair &amp; Secure Assessments
             </h1>
 
@@ -57,7 +57,7 @@ const AboutUs = () => {
       </div>
 
       {/* Main Content */}
-      <main className="aegis-editorial flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-16 z-10 space-y-12">
+      <main data-aegis-content="" className="aegis-editorial flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-16 z-10 space-y-12">
         
         {/* Mission Card with Smooth Prism Matrix Surface */}
         <div className="aurora-border-card p-8 sm:p-10 space-y-6">

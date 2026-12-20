@@ -167,7 +167,7 @@ export default function SEOHead() {
     };
 
     if (isExplicitlyPublic) {
-      const emblemUrl = resolvedOrigin ? `${resolvedOrigin}/assets/brand/aegis-emblem.png` : '/assets/brand/aegis-emblem.png';
+      const emblemUrl = resolvedOrigin ? `${resolvedOrigin}/assets/brand/aegis-orbit-logo.png` : '/assets/brand/aegis-orbit-logo.png';
       setOgTag('og:title', meta.title);
       setOgTag('og:description', meta.description);
       if (canonicalUrl) setOgTag('og:url', canonicalUrl);

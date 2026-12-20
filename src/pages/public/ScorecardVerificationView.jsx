@@ -66,13 +66,13 @@ export default function ScorecardVerificationView() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#080A0F] flex flex-col items-center justify-center p-6 text-white font-sans selection:bg-cyan-300 selection:text-[#080A0F] relative">
+      <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] flex flex-col items-center justify-center p-6 text-white font-sans selection:bg-cyan-300 selection:text-[#080A0F] relative">
         <div className="aegis-ambient-glow" />
         <div className="relative flex items-center justify-center mb-6">
           <div className="aurora-halo-spinner w-20 h-20" />
           <div className="absolute inset-2 rounded-full overflow-hidden flex items-center justify-center bg-black">
             <img 
-              src="/assets/brand/aegis-emblem.png" 
+              src="/assets/brand/aegis-orbit-logo.png"
               alt="HRTA Aegis" 
               className="w-full h-full object-cover"
             />
@@ -90,7 +90,7 @@ export default function ScorecardVerificationView() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#080A0F] flex items-center justify-center p-6 font-sans selection:bg-rose-500 selection:text-white relative">
+      <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] flex items-center justify-center p-6 font-sans selection:bg-rose-500 selection:text-white relative">
         <div className="aegis-ambient-glow" />
         <div className="relative z-10 max-w-md w-full aurora-border-card p-8 text-center shadow-2xl">
           <div className="w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto mb-4">
@@ -113,7 +113,7 @@ export default function ScorecardVerificationView() {
   const { student, exam, result } = data;
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative selection:bg-cyan-300 selection:text-[#080A0F] print:bg-white print:text-black">
+    <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col relative selection:bg-cyan-300 selection:text-[#080A0F] print:bg-white print:text-black">
       <div className="print:hidden aegis-ambient-glow" />
       <div className="print:hidden">
         <Navbar />
@@ -134,7 +134,7 @@ export default function ScorecardVerificationView() {
                 </span>
                 <span className="text-xs text-zinc-400 font-mono">ID: {student.application_no}</span>
               </div>
-              <h1 className="text-xl font-black text-white tracking-tight mt-1 print:text-2xl">Authenticated Candidate Scorecard</h1>
+              <h1 data-aegis-title="" className="text-xl font-black text-white tracking-tight mt-1 print:text-2xl">Authenticated Candidate Scorecard</h1>
             </div>
           </div>
           
@@ -154,7 +154,7 @@ export default function ScorecardVerificationView() {
           <div className="flex justify-between items-start pb-8 border-b border-white/[0.08] print:border-black">
             <div className="flex items-center gap-3.5">
               <img 
-                src="/assets/brand/aegis-emblem.png" 
+                src="/assets/brand/aegis-orbit-logo.png"
                 alt="HRTA Aegis" 
                 className="w-12 h-12 rounded-full bg-black object-cover border border-cyan-400/30 print:border-black"
               />

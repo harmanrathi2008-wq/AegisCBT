@@ -1,0 +1,48 @@
+/* Shared page structure for the public, student and administration screens. */
+body #root .aegis-route-canvas:not([data-design-family="auth"]):not([data-design-family="exam"]) [data-aegis-screen] {
+  background: transparent !important;
+}
+body #root .aegis-route-canvas[data-design-family="exam"] [data-aegis-screen] {
+  background-color: #071427 !important;
+  background-image: none !important;
+}
+
+body #root .aegis-route-canvas:is([data-design-family="public"], [data-design-family="documents"], [data-design-family="utility"], [data-design-family="verification"]) [data-aegis-title] {
+  color: #edf7ff;
+  font-weight: 600;
+  letter-spacing: -.05em;
+  text-transform: none;
+  text-wrap: balance;
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"]) [data-aegis-title] {
+  color: #edf7ff;
+  font-weight: 600;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"]) [data-aegis-content] > header {
+  border-bottom: 1px solid rgba(78, 148, 246, .26);
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"], [data-design-family="public"]) :is(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive) {
+  border: 1px solid rgba(78, 148, 246, .23) !important;
+  border-radius: 1rem !important;
+  background: linear-gradient(145deg, #10243f, #0a192e) !important;
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"], [data-design-family="public"]) :is(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive)::before {
+  display: none;
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"]) :is(aside, header) {
+  border-color: rgba(78, 148, 246, .22);
+}
+body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"], [data-design-family="public"], [data-design-family="documents"], [data-design-family="utility"], [data-design-family="verification"]) :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid #66baff;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"], [data-design-family="documents"], [data-design-family="public"]) :is(.aurora-border-card, .aegis-card-interactive) {
+    transition: border-color 180ms ease;
+  }
+  body #root .aegis-route-canvas:is([data-design-family="admin"], [data-design-family="student"], [data-design-family="public"]) :is(.aurora-border-card, .aegis-card-interactive):hover {
+    border-color: rgba(88, 176, 255, .55) !important;
+  }
+}

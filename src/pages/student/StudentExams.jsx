@@ -242,7 +242,7 @@ const StudentExams = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#080A0F] flex items-center justify-center font-sans relative overflow-hidden">
+      <div data-aegis-screen="" className="min-h-screen bg-[#080A0F] flex items-center justify-center font-sans relative overflow-hidden">
         <div className="aegis-ambient-glow" />
         <div className="relative z-10 text-slate-300 font-medium text-sm flex items-center gap-3">
           <RefreshCw className="w-4 h-4 text-cyan-400 animate-spin" />
@@ -260,7 +260,7 @@ const StudentExams = () => {
   const visibleCompletedExams = completedExams.filter(matchesExamSearch);
 
   return (
-    <div className="aegis-student-exams min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
+    <div data-aegis-screen="" className="aegis-student-exams min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
       <div className="aegis-ambient-glow" />
 
       {/* Top Header */}
@@ -268,7 +268,7 @@ const StudentExams = () => {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <p className="aegis-kicker">Student workspace · Assessments</p>
-            <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Examination Center</h1>
+            <h1 data-aegis-title="" className="aegis-display text-3xl sm:text-4xl text-white mt-2">Examination Center</h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
               Active assessment sessions, scheduled windows, and verified attempt history.
             </p>

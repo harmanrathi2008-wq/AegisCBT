@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import AegisMeasure from '../../components/AegisMeasure';
 import { useNavigate, Link } from 'react-router-dom';
 import { 
   Target, ChevronDown, Bell, Moon, Sun, HelpCircle, Shield, Sparkles, 
@@ -304,7 +305,7 @@ export default function StudentDashboard() {
     : 'HR';
 
   return (
-    <div className="aegis-student-dashboard min-h-screen bg-[#080A0F] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-white overflow-x-clip relative">
+    <div data-aegis-screen="" className="aegis-student-dashboard min-h-screen bg-[#080A0F] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-white overflow-x-clip relative">
       <div className="aegis-ambient-glow" />
 
       {/* =========================================================================
@@ -315,7 +316,7 @@ export default function StudentDashboard() {
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-[#0E131D] border border-white/[0.12] overflow-hidden flex items-center justify-center shrink-0">
             <img
-              src="/assets/brand/aegis-emblem.png"
+              src="/assets/brand/aegis-orbit-logo.png"
               alt="HRTA Aegis"
               className="w-full h-full object-cover"
             />
@@ -619,7 +620,7 @@ export default function StudentDashboard() {
         {/* =====================================================================
             MAIN WORKSPACE CANVAS
         ===================================================================== */}
-        <main className="flex-1 overflow-y-auto bg-transparent p-4 sm:p-6 lg:p-8 custom-scrollbar">
+        <main data-aegis-content="" className="flex-1 overflow-y-auto bg-transparent p-4 sm:p-6 lg:p-8 custom-scrollbar">
           {/* Mobile Quick Navigation Strip */}
           <div className="md:hidden flex items-center gap-2 overflow-x-auto pb-4 mb-2 -mx-1 px-1">
             {[
@@ -657,7 +658,7 @@ export default function StudentDashboard() {
                     <Lock className="w-3.5 h-3.5" />
                     <span>Batch Activation Required</span>
                   </p>
-                  <h1 id="batch-activation-heading" className="aegis-display text-3xl sm:text-4xl text-white mt-3">
+                  <h1 data-aegis-title="" id="batch-activation-heading" className="aegis-display text-3xl sm:text-4xl text-white mt-3">
                     Unlock your academic preparation workspace.
                   </h1>
                   <p className="mt-2.5 text-sm text-slate-400 leading-relaxed">
@@ -802,50 +803,20 @@ export default function StudentDashboard() {
                         </>
                       )}
                     </p>
-                    <h1 id="active-batch-heading" className="aegis-display text-3xl sm:text-4xl text-white mt-2 truncate">
+                    <h1 data-aegis-title="" id="active-batch-heading" className="aegis-display text-3xl sm:text-4xl text-white mt-2 truncate">
                       {workspace?.batch?.title || activeBatchObj?.title || 'Active Batch'}
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-400 mt-1">
                       Track your syllabus progress, upcoming assessments, and daily study targets.
                     </p>
+                    <div className="mt-4 max-w-sm">
+                      <AegisMeasure label="Syllabus progress" value={workspace?.batchProgress} total={100} suffix="%" />
+                    </div>
                   </div>
 
                   {/* Right: Key Tabular Metrics + Single Primary CTA */}
                   <div className="flex flex-wrap items-center gap-6 w-full lg:w-auto justify-between lg:justify-end">
                     <div className="flex items-center gap-5 sm:gap-6">
-                      {/* Batch Progress Ring */}
-                      <div className="flex items-center gap-3">
-                        <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
-                          <svg className="w-12 h-12 -rotate-90" viewBox="0 0 36 36">
-                            <path
-                              className="text-white/[0.08]"
-                              strokeWidth="3.2"
-                              stroke="currentColor"
-                              fill="none"
-                              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                            />
-                            <path
-                              className="text-blue-500 transition-all duration-700 ease-out"
-                              strokeDasharray={`${workspace?.batchProgress ?? 0}, 100`}
-                              strokeWidth="3.2"
-                              strokeLinecap="round"
-                              stroke="currentColor"
-                              fill="none"
-                              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                            />
-                          </svg>
-                          <span className="absolute text-[11px] font-bold font-mono text-white tabular-nums">
-                            {workspace?.batchProgress ?? 0}%
-                          </span>
-                        </div>
-                        <div>
-                          <p className="text-[11px] text-slate-400">Progress</p>
-                          <p className="text-sm font-semibold text-white tabular-nums">Syllabus</p>
-                        </div>
-                      </div>
-
-                      <div className="h-8 w-px bg-white/[0.08] hidden sm:block" />
-
                       {/* Rank */}
                       <div>
                         <p className="text-[11px] text-slate-400">Batch Rank</p>

@@ -232,14 +232,14 @@ export default function ManageSupportTickets() {
   });
 
   return (
-    <div className="min-h-screen bg-black text-slate-100 p-4 sm:p-6 flex flex-col font-sans">
+    <div data-aegis-screen="" className="min-h-screen bg-black text-slate-100 p-4 sm:p-6 flex flex-col font-sans">
       <div className="max-w-7xl mx-auto w-full flex-1 flex flex-col gap-6">
         
         {/* HEADER BAR */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <span className="aegis-kicker mb-2">Institutional operations / support</span>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white flex items-center gap-2">
+            <h1 data-aegis-title="" className="text-3xl sm:text-4xl font-bold tracking-tight text-white flex items-center gap-2">
               <ClipboardList className="w-6 h-6 text-cyan-400" /> Support Tickets & Inquiries
             </h1>
             <p className="text-xs text-slate-400 mt-1">

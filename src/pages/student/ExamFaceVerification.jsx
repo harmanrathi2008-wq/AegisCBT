@@ -274,7 +274,7 @@ export default function ExamFaceVerification() {
 
   if (isVerifyingProctoring) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#05070d] text-white font-sans" role="status" aria-live="polite">
+      <div data-aegis-screen="" className="min-h-screen flex items-center justify-center bg-[#05070d] text-white font-sans" role="status" aria-live="polite">
         <div className="flex flex-col items-center gap-4">
           <div className="relative">
             <div className="w-12 h-12 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin"></div>
@@ -291,7 +291,7 @@ export default function ExamFaceVerification() {
   }
 
   return (
-    <div className="aegis-exam-gate aegis-face-verification min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans antialiased overflow-x-hidden relative">
+    <div data-aegis-screen="" className="aegis-exam-gate aegis-face-verification min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans antialiased overflow-x-hidden relative">
       <div className="aegis-ambient-glow" />
 
       {/* 1. TOP SECURE SYSTEM BAR */}
@@ -322,7 +322,7 @@ export default function ExamFaceVerification() {
       <div className="relative z-10 bg-[#141518]/80 backdrop-blur-xl px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] shrink-0">
         <div className="flex items-center gap-3.5">
           <img
-            src="/assets/brand/aegis-emblem.png"
+            src="/assets/brand/aegis-orbit-logo.png"
             alt="HRTA Aegis"
             className="h-11 w-11 object-cover rounded-full bg-black border border-cyan-400/30 shadow-[0_0_16px_rgba(6,182,212,0.2)]"
           />
@@ -370,7 +370,7 @@ export default function ExamFaceVerification() {
       </div>
 
       {/* 4. MAIN VERIFICATION BODY */}
-      <main className="aegis-editorial max-w-6xl flex-1 p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
+      <main data-aegis-content="" className="aegis-editorial max-w-6xl flex-1 p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
         <nav aria-label="Examination entry steps" className="mb-5 border-y border-white/[0.12] py-3">
           <ol className="grid grid-cols-3 gap-2 text-[10px] sm:text-xs">
             <li className="flex items-center gap-2 text-emerald-300 font-semibold"><span className="font-mono">01</span><span>Candidate access</span></li>

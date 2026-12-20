@@ -1,0 +1,138 @@
+body #root .aegis-route-canvas .aegis-reference-landing {
+  background: transparent !important;
+  isolation: isolate;
+}
+body #root .aegis-route-canvas[data-design-family="auth"] .aegis-login-page.aegis-portal-page {
+  background: transparent !important;
+  isolation: isolate;
+}
+#root .aegis-reference-landing .aegis-saas-nav {
+  background: rgba(7, 20, 42, .76);
+  border-color: rgba(155, 193, 255, .19);
+}
+.aegis-reference-hero {
+  display: grid;
+  place-items: center;
+  min-height: clamp(460px, 73svh, 780px);
+  padding: 3rem 1rem;
+  text-align: center;
+}
+.aegis-reference-copy {
+  width: min(100%, 54rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.aegis-reference-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .35rem .8rem .35rem .4rem;
+  border: 1px solid rgba(152, 193, 250, .2);
+  border-radius: 999px;
+  background: rgba(12, 31, 63, .56);
+  color: #d5e7ff;
+  font-size: .82rem;
+  font-weight: 600;
+}
+.aegis-reference-badge img {
+  width: 1.65rem;
+  height: 1.65rem;
+  object-fit: cover;
+  border-radius: 50%;
+}
+body #root .aegis-reference-hero h1 {
+  margin: 1.7rem 0 0;
+  color: #f4f8ff;
+  font-size: clamp(3rem, 7vw, 6.5rem);
+  font-weight: 550;
+  line-height: .99;
+  letter-spacing: -.065em;
+}
+.aegis-reference-hero h1 span { display: block; }
+.aegis-reference-hero h1 em {
+  color: #c6dfff;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  letter-spacing: -.07em;
+}
+.aegis-reference-copy > p {
+  max-width: 38rem;
+  margin: 1.4rem 0 0;
+  color: #d0e3ff;
+  font-size: clamp(1rem, 1.6vw, 1.4rem);
+  line-height: 1.6;
+}
+.aegis-reference-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-top: 1.8rem;
+}
+.aegis-reference-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  min-height: 3.5rem;
+  padding: 0 1.7rem;
+  border: 1px solid rgba(180, 213, 255, .26);
+  border-radius: 999px;
+  color: #f2f7ff;
+  font-size: 1rem;
+  font-weight: 600;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+.aegis-reference-primary { background: #10151f; }
+.aegis-reference-secondary { background: rgba(28, 64, 126, .35); }
+.aegis-reference-actions a:hover { border-color: #a5d5ff; background-color: #1b3970; }
+.aegis-reference-overview {
+  position: relative;
+  padding: 2rem max(1.25rem, calc((100% - 72rem) / 2)) 2.5rem;
+  background: linear-gradient(180deg, #14283e, #0a192c);
+  border-top: 1px solid rgba(153, 201, 255, .25);
+}
+.aegis-reference-overview-label {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  color: #b8cee8;
+  font-size: .85rem;
+  font-weight: 600;
+}
+.aegis-reference-overview-label span {
+  flex: 1;
+  height: 1px;
+  background: rgba(154, 190, 232, .2);
+}
+.aegis-reference-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+.aegis-reference-links a {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  padding: 1rem;
+  border: 1px solid rgba(155, 193, 255, .16);
+  border-radius: .9rem;
+  background: #101b29;
+  color: #e0efff;
+  font-weight: 600;
+}
+.aegis-reference-links a > svg:last-child { margin-left: auto; }
+.aegis-reference-link-icon { color: #8bc9ff; }
+.aegis-reference-landing main > .aegis-reveal {
+  background: rgba(7, 19, 36, .96);
+}
+@media (max-width: 600px) {
+  .aegis-reference-hero { min-height: 470px; padding: 2rem 1rem; }
+  body #root .aegis-reference-hero h1 { font-size: clamp(2.7rem, 11vw, 4.5rem); }
+  .aegis-reference-links { grid-template-columns: 1fr; gap: .65rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aegis-reference-actions a { transition: none; }
+}
