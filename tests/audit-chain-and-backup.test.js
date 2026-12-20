@@ -73,6 +73,51 @@ test('audit log hash chain + HMAC signature verifies cleanly and catches mid-cha
   assert.ok(deletedRes.hashMismatches >= 1);
 });
 
+test('audit v2 binds created_at and rejects a truncated prefix unless an external anchor is supplied', () => {
+  const secret = 'unit-test-audit-v2-secret';
+  const rows = [];
+  let prevSignature = '';
+  let prevHash = '';
+  for (let i = 0; i < 3; i++) {
+    const content = {
+      event_type: `V2_EVENT_${i}`,
+      description: `v2 audit entry ${i}`,
+      user_id: null,
+      ip_address: '198.51.100.11',
+      user_agent: 'AegisTest/2.0',
+      created_at: new Date(1_760_000_000_000 + i * 1000).toISOString()
+    };
+    const signature = signLogEntry(content, prevSignature, secret);
+    const entryHash = computeAuditEntryHash(content, prevHash);
+    rows.push({
+      id: `v2-${i}`,
+      seq_num: i + 1,
+      ...content,
+      hash_version: 2,
+      previous_signature: prevSignature,
+      signature,
+      prev_hash: prevHash,
+      entry_hash: entryHash
+    });
+    prevSignature = signature;
+    prevHash = entryHash;
+  }
+
+  assert.equal(verifyLogChainDetailed(rows, { secret }).isValid, true);
+  const backdated = structuredClone(rows);
+  backdated[1].created_at = new Date(1_750_000_000_000).toISOString();
+  assert.equal(verifyLogChainDetailed(backdated, { secret }).isValid, false);
+
+  const suffix = rows.slice(1);
+  assert.equal(verifyLogChainDetailed(suffix, { secret }).isValid, false);
+  const anchored = verifyLogChainDetailed(suffix, {
+    secret,
+    expectedAnchorSignature: rows[0].signature,
+    expectedAnchorHash: rows[0].entry_hash
+  });
+  assert.equal(anchored.isValid, true);
+});
+
 test('CSV export neutralizes spreadsheet formula injection (CSV injection)', () => {
   assert.equal(escapeCsvCell('=CMD|\' /C calc\'!A0'), "'=CMD|' /C calc'!A0");
   assert.equal(escapeCsvCell('+2+3'), "'+2+3");

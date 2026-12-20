@@ -6,10 +6,28 @@
 import crypto from 'crypto';
 import { signLogEntry, computeAuditEntryHash } from './cryptoService.js';
 import { acquireDistributedLease, releaseDistributedLease, isRedisConfigured } from './distributedStore.js';
+import { sendPinnedWebhookJson } from './outboundWebhookService.js';
 
 const MAX_AUDIT_QUEUE_SIZE = 50_000;
 const MAX_AUDIT_BATCH_SIZE = 50;
 const AUDIT_CHAIN_LOCK_KEY = 'audit_log_chain_lock';
+const WORM_QUEUE_LIMIT = 100;
+const MAX_WORM_PENDING_RECORDS = 5000;
+
+function computeMerkleRoot(values = []) {
+  let level = values.map((value) => crypto.createHash('sha256').update(String(value || '')).digest('hex'));
+  if (level.length === 0) return crypto.createHash('sha256').update('').digest('hex');
+  while (level.length > 1) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const left = level[i];
+      const right = level[i + 1] || left;
+      next.push(crypto.createHash('sha256').update(`${left}:${right}`).digest('hex'));
+    }
+    level = next;
+  }
+  return level[0];
+}
 
 class AuditLogQueue {
   constructor() {
@@ -21,6 +39,11 @@ class AuditLogQueue {
     this.supabaseClient = null;
     this.totalLogsProcessed = 0;
     this.droppedCount = 0;
+    this.wormPending = [];
+    this.wormDeliveryTail = Promise.resolve();
+    this.wormQueueDepth = 0;
+    this.wormFailedCount = 0;
+    this.wormMissingSecretWarned = false;
   }
 
   setClient(client) {
@@ -32,8 +55,8 @@ class AuditLogQueue {
     try {
       const { data: lastLog, error } = await this.supabaseClient
         .from('signed_audit_logs')
-        .select('signature, entry_hash, created_at')
-        .order('created_at', { ascending: false })
+        .select('signature, entry_hash, created_at, seq_num')
+        .order('seq_num', { ascending: false })
         .limit(1)
         .maybeSingle();
 
@@ -86,27 +109,84 @@ class AuditLogQueue {
   }
 
   async _emitExternalWormCheckpoint(record) {
-    const wormUrl = String(process.env.AUDIT_WORM_WEBHOOK_URL || '').trim();
-    if (!wormUrl) return;
-    try {
-      const parsed = new URL(wormUrl);
-      if (parsed.protocol !== 'https:') return;
-      await fetch(wormUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source: 'aegiscbt-audit-chain',
-          id: record.id,
-          event_type: record.event_type,
-          prev_hash: record.prev_hash || '',
-          entry_hash: record.entry_hash || '',
-          signature: record.signature,
-          created_at: record.created_at
-        })
+    if (!String(process.env.AUDIT_WORM_WEBHOOK_URL || '').trim()) return;
+    if (!String(process.env.AUDIT_WORM_SECRET || process.env.APP_HMAC_SECRET || '').trim()) {
+      if (this.wormPending.length >= MAX_WORM_PENDING_RECORDS) {
+        this.wormPending.shift();
+        this.wormFailedCount++;
+      }
+      this.wormPending.push({
+        id: record.id || null,
+        seq_num: record.seq_num || null,
+        entry_hash: record.entry_hash || '',
+        signature: record.signature || '',
+        created_at: record.created_at || ''
       });
-    } catch (_) {
-      // Non-fatal external WORM mirror notification
+      if (!this.wormMissingSecretWarned) {
+        this.wormMissingSecretWarned = true;
+        console.error('[Audit WORM] AUDIT_WORM_SECRET or APP_HMAC_SECRET is required; checkpoints are retained in the bounded in-memory queue.');
+      }
+      return;
     }
+    this.wormPending.push({
+      id: record.id || null,
+      seq_num: record.seq_num || null,
+      entry_hash: record.entry_hash || '',
+      signature: record.signature || '',
+      created_at: record.created_at || ''
+    });
+    const interval = Math.min(500, Math.max(1, Number(process.env.AUDIT_WORM_CHECKPOINT_INTERVAL) || 100));
+    if (this.wormPending.length >= interval) await this._queueWormCheckpoint();
+  }
+
+  async _queueWormCheckpoint() {
+    if (this.wormPending.length === 0) return;
+    const records = this.wormPending.splice(0, Math.min(this.wormPending.length, 500));
+    const payload = {
+      source: 'aegiscbt-audit-chain',
+      version: 1,
+      record_count: records.length,
+      first_seq_num: records[0]?.seq_num || null,
+      last_seq_num: records.at(-1)?.seq_num || null,
+      head_entry_hash: records.at(-1)?.entry_hash || '',
+      head_signature: records.at(-1)?.signature || '',
+      merkle_root: computeMerkleRoot(records.map((record) => record.entry_hash)),
+      created_at: new Date().toISOString()
+    };
+    const wormUrl = String(process.env.AUDIT_WORM_WEBHOOK_URL || '').trim();
+    const secret = String(process.env.AUDIT_WORM_SECRET || process.env.APP_HMAC_SECRET || '').trim();
+    const body = JSON.stringify(payload);
+    const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
+    const deliver = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await sendPinnedWebhookJson(wormUrl, body, {
+            'X-Aegis-Worm-Signature': `sha256=${signature}`
+          }, { timeoutMs: 4000 });
+          return;
+        } catch (err) {
+          if (attempt === 2) {
+            this.wormFailedCount++;
+            console.error('[Audit WORM] Checkpoint delivery failed after retries:', err.message);
+            const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
+            this.wormPending.push(...records.slice(0, room));
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
+        }
+      }
+    };
+    if (this.wormQueueDepth >= WORM_QUEUE_LIMIT) {
+      this.wormFailedCount++;
+      console.error('[Audit WORM] Bounded delivery queue is full; checkpoint could not be queued.');
+      const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
+      this.wormPending.push(...records.slice(0, room));
+      return;
+    }
+    this.wormQueueDepth++;
+    this.wormDeliveryTail = this.wormDeliveryTail.then(deliver).catch(() => {}).finally(() => {
+      this.wormQueueDepth = Math.max(0, this.wormQueueDepth - 1);
+    });
   }
 
   async processQueue() {
@@ -135,94 +215,75 @@ class AuditLogQueue {
         this.latestSignature = head.signature;
         this.latestHash = head.entryHash;
         headCreatedAtMs = head.createdAt ? Date.parse(head.createdAt) || 0 : 0;
-      } else if (this.latestSignature === null) {
+      }
+      let appendSucceeded = false;
+      let appendError = null;
+      for (let attempt = 0; attempt < 8 && !appendSucceeded; attempt++) {
         const head = await this.getLatestHeadFromDb();
         this.latestSignature = head.signature;
         this.latestHash = head.entryHash;
         headCreatedAtMs = head.createdAt ? Date.parse(head.createdAt) || 0 : 0;
-      }
+        let runningSig = head.signature || '';
+        let runningHash = head.entryHash || '';
+        const baseTimeMs = Math.max(Date.now(), this.lastAssignedTimestampMs + 1, headCreatedAtMs + 1);
+        this.lastAssignedTimestampMs = baseTimeMs + batch.length - 1;
+        const payloadsWithHash = [];
 
-      let runningSig = this.latestSignature || '';
-      let runningHash = this.latestHash || '';
-      const baseTimeMs = Math.max(Date.now(), this.lastAssignedTimestampMs + 1, headCreatedAtMs + 1);
-      this.lastAssignedTimestampMs = baseTimeMs + batch.length - 1;
-      const payloadsWithHash = [];
-      const legacyPayloads = [];
-
-      for (let i = 0; i < batch.length; i++) {
-        const { eventData } = batch[i];
-        const logContent = {
-          event_type: eventData.eventType || 'UNKNOWN',
-          description: eventData.description || '',
-          user_id: eventData.userId || null,
-          ip_address: eventData.ip || 'Unknown',
-          user_agent: eventData.userAgent || 'Unknown'
-        };
-
-        const signature = signLogEntry(logContent, runningSig);
-        const entryHash = computeAuditEntryHash(logContent, runningHash);
-        const createdAt = new Date(baseTimeMs + i).toISOString();
-
-        payloadsWithHash.push({
-          event_type: logContent.event_type,
-          description: logContent.description,
-          user_id: logContent.user_id,
-          ip_address: logContent.ip_address,
-          user_agent: logContent.user_agent,
-          previous_signature: runningSig,
-          signature,
-          prev_hash: runningHash,
-          entry_hash: entryHash,
-          created_at: createdAt
-        });
-
-        legacyPayloads.push({
-          event_type: logContent.event_type,
-          description: logContent.description,
-          user_id: logContent.user_id,
-          ip_address: logContent.ip_address,
-          user_agent: logContent.user_agent,
-          previous_signature: runningSig,
-          signature,
-          created_at: createdAt
-        });
-
-        runningSig = signature;
-        runningHash = entryHash;
-      }
-
-      let { data, error } = await this.supabaseClient
-        .from('signed_audit_logs')
-        .insert(payloadsWithHash)
-        .select();
-
-      // Graceful compatibility if Migration 39 columns have not been applied yet
-      if (error && /column .* does not exist/i.test(error.message || '')) {
-        const retry = await this.supabaseClient
-          .from('signed_audit_logs')
-          .insert(legacyPayloads)
-          .select();
-        data = retry.data;
-        error = retry.error;
-      }
-
-      if (error) {
-        this.latestSignature = null;
-        this.latestHash = null;
-        console.error('[Audit Log Queue] Batch insert error:', error.message);
-        for (const item of batch) {
-          item.reject(error);
+        for (let i = 0; i < batch.length; i++) {
+          const { eventData } = batch[i];
+          const createdAt = new Date(baseTimeMs + i).toISOString();
+          const logContent = {
+            event_type: eventData.eventType || 'UNKNOWN',
+            description: eventData.description || '',
+            user_id: eventData.userId || null,
+            ip_address: eventData.ip || 'Unknown',
+            user_agent: eventData.userAgent || 'Unknown',
+            created_at: createdAt
+          };
+          const signature = signLogEntry(logContent, runningSig);
+          const entryHash = computeAuditEntryHash(logContent, runningHash);
+          payloadsWithHash.push({
+            ...logContent,
+            previous_signature: runningSig,
+            signature,
+            prev_hash: runningHash,
+            entry_hash: entryHash,
+            hash_version: 2
+          });
+          runningSig = signature;
+          runningHash = entryHash;
         }
-      } else {
+
+        if (typeof this.supabaseClient.rpc !== 'function') {
+          appendError = new Error('Atomic audit append RPC is required; apply Migration 52 before enabling audit writes.');
+          break;
+        }
+        const { data, error } = await this.supabaseClient.rpc('append_signed_audit_batch', { p_records: payloadsWithHash });
+        if (error) {
+          appendError = error;
+          if (!/AUDIT_CHAIN_HEAD_CHANGED|40001/i.test(String(error.message || error.code || ''))) break;
+          await new Promise((resolve) => setTimeout(resolve, Math.min(200, 20 * (attempt + 1))));
+          continue;
+        }
+
+        appendSucceeded = true;
         this.latestSignature = runningSig;
         this.latestHash = runningHash;
         this.totalLogsProcessed += batch.length;
-        const insertedRows = Array.isArray(data) ? data : [];
-        for (let i = 0; i < batch.length; i++) {
-          const row = insertedRows[i] || payloadsWithHash[i];
+        for (let i = 0; i < payloadsWithHash.length; i++) {
+          const row = payloadsWithHash[i];
+          const assignedSeq = Array.isArray(data?.seq_nums) ? Number(data.seq_nums[i]) : NaN;
+          if (Number.isSafeInteger(assignedSeq) && assignedSeq > 0) row.seq_num = assignedSeq;
           this._emitExternalWormCheckpoint(row).catch(() => {});
           batch[i].resolve(row);
         }
+      }
+      if (!appendSucceeded) {
+        this.latestSignature = null;
+        this.latestHash = null;
+        const error = appendError || new Error('Atomic audit append did not complete.');
+        console.error('[Audit Log Queue] Atomic batch append error:', error.message);
+        for (const item of batch) item.reject(error);
       }
     } catch (err) {
       this.latestSignature = null;
@@ -247,6 +308,13 @@ class AuditLogQueue {
     while ((this.isProcessing || this.queue.length > 0) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
+    if (this.wormPending.length > 0) await this._queueWormCheckpoint();
+    let timeout;
+    await Promise.race([
+      this.wormDeliveryTail,
+      new Promise((resolve) => { timeout = setTimeout(resolve, 1000); })
+    ]);
+    clearTimeout(timeout);
   }
 
   resetCache() {
@@ -259,6 +327,7 @@ class AuditLogQueue {
       pendingQueueLength: this.queue.length,
       maxCapacity: MAX_AUDIT_QUEUE_SIZE,
       droppedCount: this.droppedCount,
+      wormFailedCount: this.wormFailedCount,
       isProcessing: this.isProcessing,
       hasCachedSignature: this.latestSignature !== null,
       hasCachedHash: this.latestHash !== null,

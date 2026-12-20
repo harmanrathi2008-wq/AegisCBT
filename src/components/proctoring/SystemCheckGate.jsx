@@ -880,3 +880,55 @@ export default function SystemCheckGate({
   if (!isProctoringActive || typeof document === 'undefined') return null;
   return createPortal(modalContent, document.body);
 }
+
+/**
+ * Lightweight preflight for the exam runtime. The interactive gate above remains
+ * responsible for the candidate's explicit device and screen-share workflow.
+ */
+export async function runSystemCheckGate({ apiBaseUrl = '', requireCamera = false, requireMicrophone = false } = {}) {
+  const failures = [];
+  if (!globalThis.crypto?.subtle || typeof globalThis.crypto.getRandomValues !== 'function') {
+    failures.push('This browser does not provide secure WebCrypto storage.');
+  }
+  if (typeof window === 'undefined' || !window.indexedDB) {
+    failures.push('IndexedDB is unavailable, so encrypted offline answer recovery cannot be enabled.');
+  }
+
+  let clockOffsetMs = 0;
+  let healthTimeout;
+  try {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    healthTimeout = setTimeout(() => controller.abort(), 5000);
+    const response = await fetch(`${String(apiBaseUrl).replace(/\/+$/, '')}/healthz`, {
+      method: 'GET', cache: 'no-store', signal: controller.signal
+    });
+    const serverTimeMs = Number(response.headers.get('X-Server-Time-Ms'));
+    if (!response.ok) failures.push('The exam server health check did not succeed.');
+    else if (Number.isFinite(serverTimeMs) && serverTimeMs > 0) {
+      clockOffsetMs = serverTimeMs - ((startedAt + Date.now()) / 2);
+    } else failures.push('The exam server did not provide a clock synchronization value.');
+  } catch (_) {
+    failures.push('The exam server could not be reached for the pre-flight check.');
+  } finally {
+    clearTimeout(healthTimeout);
+  }
+
+  if (requireCamera || requireMicrophone) {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      failures.push('This browser cannot provide the media devices required by the exam.');
+    } else {
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: Boolean(requireCamera), audio: Boolean(requireMicrophone)
+        });
+      } catch (_) {
+        failures.push('Permission for the required camera or microphone is not available.');
+      } finally {
+        stream?.getTracks().forEach((track) => track.stop());
+      }
+    }
+  }
+  return { ready: failures.length === 0, failures, clockOffsetMs };
+}

@@ -5,6 +5,7 @@
  */
 
 import net from 'net';
+import proxyaddr from 'proxy-addr';
 import { fetchSecurityBlocklist, insertSecurityBlock, removeSecurityBlock } from '../services/securityDbClient.js';
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { escapeHtml, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
@@ -46,6 +47,9 @@ let lastBlockManagerError = null;
 let edgeBanHook = null;
 let edgeUnbanHook = null;
 const SYNC_INTERVAL_MS = 30 * 1000; // 30 seconds auto-sync loop
+const trustedProxyCidrs = String(process.env.TRUSTED_PROXY_CIDRS || '')
+  .split(',').map((value) => value.trim()).filter(Boolean);
+const trustedProxyMatcher = trustedProxyCidrs.length ? proxyaddr.compile(trustedProxyCidrs) : null;
 
 export function registerEdgeBanHooks({ onBan = null, onUnban = null } = {}) {
   edgeBanHook = typeof onBan === 'function' ? onBan : null;
@@ -79,7 +83,15 @@ export function extractRealClientIp(req) {
   const socketIp = normalizeCandidateIp(req?.socket?.remoteAddress || req?.ip || '');
   const isDevOrTest = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
-  // Trust proxy headers ONLY in explicit development/test OR when Cloudflare edge verification passed
+  // Trust Cloudflare only after its secret-token check. Other proxy headers are
+  // accepted only when the direct TCP peer belongs to the configured proxy CIDRs.
+  const socketIsTrustedProxy = Boolean(trustedProxyMatcher && socketIp && trustedProxyMatcher(socketIp, 0));
+  if (socketIsTrustedProxy) {
+    try {
+      const forwarded = normalizeCandidateIp(proxyaddr(req, trustedProxyMatcher));
+      if (forwarded) return forwarded;
+    } catch (_) {}
+  }
   const canTrustProxyHeaders = isDevOrTest || req?.cfEdgeVerified === true;
 
   if (canTrustProxyHeaders) {

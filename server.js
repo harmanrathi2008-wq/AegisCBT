@@ -3,6 +3,7 @@ import express from 'express'
 import cors from 'cors'
 import cookieParser from 'cookie-parser'
 import net from 'net'
+import proxyaddr from 'proxy-addr'
 import http from 'http'
 import https from 'https'
 import { Resend } from 'resend'
@@ -441,9 +442,18 @@ const PORT = parseInt(
 // Disable X-Powered-By header to hide Express server identity
 app.disable('x-powered-by');
 
-// Trust proxy header when running behind reverse proxy (e.g. Render, Cloudflare)
-// Required for express-rate-limit to safely determine the actual client IP
-app.set('trust proxy', 1);
+// Trust only the configured proxy depth and (when supplied) proxy networks.
+// Deployments behind an LB should list its private CIDRs to prevent forged XFF.
+const TRUSTED_PROXY_HOPS = Math.max(1, Math.min(10, Number.parseInt(process.env.TRUSTED_PROXY_HOPS || '1', 10) || 1));
+const TRUSTED_PROXY_CIDRS = String(process.env.TRUSTED_PROXY_CIDRS || '')
+  .split(',').map((value) => value.trim()).filter(Boolean);
+const trustedProxyCidrs = TRUSTED_PROXY_CIDRS.length ? proxyaddr.compile(TRUSTED_PROXY_CIDRS) : null;
+app.set('trust proxy', (address, index) => {
+  // Never trust an arbitrary direct peer just because a hop count was set.
+  // Forwarded client addresses are accepted only from explicitly configured CIDRs.
+  if (!trustedProxyCidrs || index >= TRUSTED_PROXY_HOPS) return false;
+  return trustedProxyCidrs(address, index);
+});
 
 // Cookie Parser & Secure HttpOnly Cookie Configuration
 app.use(cookieParser());
@@ -527,7 +537,7 @@ const corsOptions = {
     'x-request-id', 'accept', 'origin', 'user-agent', 'apikey', 'x-client-info', 
     'prefer', 'cache-control', 'pragma', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform'
   ],
-  exposedHeaders: ['Content-Range', 'X-Content-Range', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After'],
+  exposedHeaders: ['Content-Range', 'X-Content-Range', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After', 'X-Server-Time-Ms'],
   credentials: true,
   optionsSuccessStatus: 200,
   preflightContinue: false
@@ -535,6 +545,102 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
+
+const httpRequestMetrics = new Map();
+const examSubmitDurationMetrics = { count: 0, sum: 0, buckets: [0, 0, 0, 0, 0] };
+const examSubmitDurationBounds = [100, 250, 500, 1000, Infinity];
+const escapeMetricLabel = (value) => String(value || '').replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', ' ');
+
+// Health probes deliberately bypass host locking and app/database-dependent middleware.
+app.get('/healthz', (req, res) => {
+  const serverTimeMs = Date.now();
+  res.setHeader('X-Server-Time-Ms', String(serverTimeMs));
+  return res.status(200).json({ status: 'alive', timestamp: serverTimeMs });
+});
+let readinessDatabaseState = { checkedAt: 0, ready: false };
+let readinessDatabaseCheck = null;
+async function isDatabaseReadyForTraffic() {
+  if (Date.now() - readinessDatabaseState.checkedAt < 5000) return readinessDatabaseState.ready;
+  if (readinessDatabaseCheck) return readinessDatabaseCheck;
+  readinessDatabaseCheck = (async () => {
+    if (!isSupabaseConfigured || !supabaseAdmin) return false;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1200);
+    try {
+      const { error } = await supabaseAdmin.from('exams').select('id').limit(1).abortSignal(controller.signal);
+      readinessDatabaseState = { checkedAt: Date.now(), ready: !error };
+      return !error;
+    } catch (_) {
+      readinessDatabaseState = { checkedAt: Date.now(), ready: false };
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      readinessDatabaseCheck = null;
+    }
+  })();
+  return readinessDatabaseCheck;
+}
+app.get('/readyz', async (req, res) => {
+  const dbReady = !isShuttingDown && await isDatabaseReadyForTraffic();
+  if (isShuttingDown || !dbReady) {
+    res.setHeader('Retry-After', '5');
+    return res.status(503).json({ status: 'not_ready', shuttingDown: Boolean(isShuttingDown), databaseReady: Boolean(dbReady) });
+  }
+  return res.status(200).json({ status: 'ready', timestamp: Date.now() });
+});
+
+// Keep server clock measurements available to exam clients regardless of host clock drift.
+app.use((req, res, next) => {
+  if (req.path?.startsWith('/api/')) res.setHeader('X-Server-Time-Ms', String(Date.now()));
+  const startedAt = process.hrtime.bigint();
+  res.once('finish', () => {
+    const routePath = String(req.route?.path || req.path || 'unknown')
+      .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ':id').slice(0, 120);
+    const counterKey = `${req.method}|${routePath}|${res.statusCode}`;
+    httpRequestMetrics.set(counterKey, (httpRequestMetrics.get(counterKey) || 0) + 1);
+    if (httpRequestMetrics.size > 1000) httpRequestMetrics.delete(httpRequestMetrics.keys().next().value);
+    if (routePath === '/api/submit-exam') {
+      const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+      examSubmitDurationMetrics.count++;
+      examSubmitDurationMetrics.sum += elapsedMs;
+      examSubmitDurationBounds.forEach((bound, index) => {
+        if (elapsedMs <= bound) examSubmitDurationMetrics.buckets[index]++;
+      });
+    }
+  });
+  next();
+});
+
+app.get('/internal/metrics', (req, res) => {
+  const expected = String(process.env.METRICS_ACCESS_TOKEN || '').trim();
+  const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const supplied = String(req.headers['x-metrics-token'] || auth).trim();
+  if (!expected) return res.status(404).end();
+  const expectedBuf = Buffer.from(expected);
+  const suppliedBuf = Buffer.from(supplied);
+  if (expectedBuf.length !== suppliedBuf.length || !crypto.timingSafeEqual(expectedBuf, suppliedBuf)) {
+    return res.status(404).end();
+  }
+
+  const lines = [
+    '# TYPE http_requests_total counter',
+    ...Array.from(httpRequestMetrics, ([key, value]) => {
+      const [method, routePath, status] = key.split('|');
+      return `http_requests_total{method="${escapeMetricLabel(method)}",route="${escapeMetricLabel(routePath)}",status="${status}"} ${value}`;
+    }),
+    '# TYPE exam_submit_duration_ms histogram',
+    `exam_submit_duration_ms_count ${examSubmitDurationMetrics.count}`,
+    `exam_submit_duration_ms_sum ${examSubmitDurationMetrics.sum.toFixed(3)}`,
+    ...examSubmitDurationBounds.map((bound, index) =>
+      `exam_submit_duration_ms_bucket{le="${Number.isFinite(bound) ? bound : '+Inf'}"} ${examSubmitDurationMetrics.buckets[index]}`),
+    `audit_queue_depth ${auditLogQueue.getStats().pendingQueueLength}`,
+    `audit_queue_dropped_total ${auditLogQueue.getStats().droppedCount}`,
+    `redis_circuit_open ${getDistributedStoreStats().redisCircuitOpen ? 1 : 0}`,
+  ];
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(200).send(`${lines.join('\n')}\n`);
+});
 
 // Host Header Domain Locking Middleware (Blocks direct unauthorized external host calls)
 app.use((req, res, next) => {
@@ -554,14 +660,27 @@ app.use((req, res, next) => {
   next();
 });
 
-// Request Timeout Shield: Terminate hung/slowloris HTTP connections after 25s (exempting streaming routes)
+// Route-aware absolute timeout. Async handlers can pass req.abortSignal to cancellable I/O.
 app.use((req, res, next) => {
   if (req.path && req.path.includes('/stream')) return next();
-  res.setTimeout(25000, () => {
-    if (!res.headersSent) {
-      res.status(408).json({ error: 'Request Timeout: Execution ceiling reached.' });
-    }
+  const path = String(req.path || '');
+  const longRoute = /^\/api\/admin\/(?:backup|bulk-import)(?:\/|$)/.test(path)
+    || /subjective-(?:upload|paper)|\/subjective-upload(?:\/|$)/i.test(path);
+  const timeoutMs = longRoute ? 120_000 : 25_000;
+  const controller = new AbortController();
+  req.abortSignal = controller.signal;
+  req.on('aborted', () => controller.abort(new Error('Client aborted request.')));
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort(new Error('Client disconnected before response completed.'));
   });
+  const timeout = setTimeout(() => {
+    controller.abort(new Error('Request execution ceiling reached.'));
+    if (!res.headersSent) {
+      res.status(408).json({ error: `Request Timeout: ${timeoutMs}ms execution ceiling reached.` });
+    }
+  }, timeoutMs);
+  res.once('finish', () => clearTimeout(timeout));
+  res.once('close', () => clearTimeout(timeout));
   next();
 });
 
@@ -662,7 +781,9 @@ app.use(serverSideOriginValidation);
 
 // Public Wakeup / Health Check Endpoint for Browser Login Warmup & System Health
 app.get(['/health', '/wakeup', '/api/health', '/api/wakeup', '/api/student/wakeup'], (req, res) => {
-  return res.status(200).json({ status: 'online', timestamp: Date.now(), service: 'HRTA_SOVEREIGN_SYSTEM' });
+  const status = isShuttingDown ? 503 : 200;
+  if (isShuttingDown) res.setHeader('Retry-After', '5');
+  return res.status(status).json({ status: isShuttingDown ? 'shutting_down' : 'online', timestamp: Date.now(), service: 'HRTA_SOVEREIGN_SYSTEM' });
 });
 
 // Dedicated Dual-Factor Secret-Gated 24/7 Keep-Alive Endpoint (For Cron-Job.org / UptimeRobot)
@@ -8597,6 +8718,27 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       });
     }
 
+    if (!isAdminRole(req.role)) {
+      const examSessionToken = req.headers['x-exam-session-token']
+        || req.body?.examSessionToken
+        || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
+      if (!verifyExamSessionToken(examSessionToken, draft.exam_id, user.id)) {
+        return res.status(403).json({ error: 'A valid exam session token is required to submit this attempt.', code: 'TERMINAL_SESSION_REQUIRED' });
+      }
+      if (await isExamSessionTokenRevoked(examSessionToken, draft.exam_id, user.id)) {
+        return res.status(403).json({ error: 'Exam session token has been revoked.', code: 'TERMINAL_SESSION_REVOKED' });
+      }
+      if (!await isExamSessionJtiActive({
+        examId: draft.exam_id,
+        studentId: draft.student_id,
+        draftId: draft.id,
+        token: examSessionToken,
+        claimLegacy: true
+      })) {
+        return res.status(409).json({ error: 'This exam session was superseded by another device.', code: 'SESSION_SUPERSEDED' });
+      }
+    }
+
     // 3. Load Exam config and questions via coalesced single-flight scoring cache (verified schema columns only)
     const scoringBundle = await examScoringCache.getOrFetch(String(draft.exam_id), async () => {
       const [examRes, qRes] = await Promise.all([
@@ -9907,11 +10049,12 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
 
     // 7. Upgrade verified Stage 1 + Stage 2 capture to full authoritative examSessionToken
     const finalTimestamp = Date.now();
+    const finalNonce = crypto.randomBytes(16).toString('hex');
     const finalSig = crypto
       .createHmac('sha256', secret)
-      .update(`${examId}:${studentId}:${finalTimestamp}`)
+      .update(`${examId}:${studentId}:${finalTimestamp}:${finalNonce}`)
       .digest('hex');
-    const examSessionToken = `${examId}.${studentId}.${finalTimestamp}.${finalSig}`;
+    const examSessionToken = `${examId}.${studentId}.${finalTimestamp}.${finalNonce}.${finalSig}`;
 
     res.json({
       success: true,
@@ -11080,8 +11223,10 @@ app.get('/api/student/exams/:examId', (req, res, next) => {
 function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
   if (!token || typeof token !== 'string') return false;
   const parts = token.split('.');
-  if (parts.length !== 4) return false;
-  const [tokenExamId, tokenStudentId, timestampStr, signature] = parts;
+  if (parts.length !== 4 && parts.length !== 5) return false;
+  const [tokenExamId, tokenStudentId, timestampStr] = parts;
+  const nonce = parts.length === 5 ? parts[3] : '';
+  const signature = parts.length === 5 ? parts[4] : parts[3];
   if (
     tokenExamId.trim() !== String(expectedExamId).trim() ||
     tokenStudentId.trim().toLowerCase() !== String(expectedStudentId).trim().toLowerCase()
@@ -11102,7 +11247,9 @@ function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
 
   const expectedSig = crypto
     .createHmac('sha256', secret)
-    .update(`${tokenExamId}:${tokenStudentId}:${timestamp}`)
+    .update(parts.length === 5
+      ? `${tokenExamId}:${tokenStudentId}:${timestamp}:${nonce}`
+      : `${tokenExamId}:${tokenStudentId}:${timestamp}`)
     .digest('hex');
 
   if (typeof signature !== 'string' || typeof expectedSig !== 'string') return false;
@@ -11112,10 +11259,48 @@ function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+function getExamSessionJti(token) {
+  if (typeof token !== 'string' || !token.trim()) return '';
+  return crypto.createHash('sha256').update(token.trim()).digest('hex');
+}
+
+async function claimExamSessionJti({ examId, studentId, draftId, token, allowRotate = false }) {
+  const jti = getExamSessionJti(token);
+  if (!jti || !UUID_RE.test(String(studentId || '')) || !UUID_RE.test(String(draftId || ''))) {
+    return { claimed: false, reason: 'invalid_session_claim' };
+  }
+  const { data, error } = await supabaseAdmin.rpc('claim_exam_session_jti', {
+    p_exam_id: examId,
+    p_student_id: studentId,
+    p_draft_id: draftId,
+    p_jti: jti,
+    p_allow_rotate: Boolean(allowRotate)
+  });
+  if (error) throw error;
+  return data || { claimed: false, reason: 'empty_claim_result' };
+}
+
+async function isExamSessionJtiActive({ examId, studentId, draftId = null, token, claimLegacy = false }) {
+  const jti = getExamSessionJti(token);
+  if (!jti) return false;
+  let query = supabaseAdmin.from('exam_results')
+    .select('id, active_session_jti')
+    .eq('exam_id', examId)
+    .eq('student_id', studentId)
+    .eq('status', 'in_progress');
+  if (draftId) query = query.eq('id', draftId);
+  const { data, error } = await query.order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (error || !data) return false;
+  if (data.active_session_jti === jti) return true;
+  if (data.active_session_jti || !claimLegacy) return false;
+  const claim = await claimExamSessionJti({ examId, studentId, draftId: data.id, token, allowRotate: false });
+  return Boolean(claim.claimed);
+}
+
 async function isExamSessionTokenRevoked(token, examId, studentId) {
   if (!token || typeof token !== 'string' || !examId || !studentId) return true;
   const parts = token.split('.');
-  const tokenTs = parts.length === 4 ? parseInt(parts[2], 10) : 0;
+  const tokenTs = (parts.length === 4 || parts.length === 5) ? parseInt(parts[2], 10) : 0;
   if (!Number.isFinite(tokenTs) || tokenTs <= 0) return true;
   try {
     const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
@@ -11160,6 +11345,9 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
           error: 'Examination session token expired after submission. Please re-verify via the exam login terminal.',
           code: 'TERMINAL_SESSION_REVOKED'
         });
+      }
+      if (!await isExamSessionJtiActive({ examId, studentId, token: examSessionToken, claimLegacy: true })) {
+        return res.status(409).json({ error: 'This exam session was superseded by another device.', code: 'SESSION_SUPERSEDED' });
       }
     }
 
@@ -11516,12 +11704,13 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     }
 
     // Proctoring is OFF or Direct Superadmin Bypass: All steps complete, issue full token
+    const nonce = crypto.randomBytes(16).toString('hex');
     const signature = crypto
       .createHmac('sha256', secret)
-      .update(`${examId}:${student.id || studentId}:${timestamp}`)
+      .update(`${examId}:${student.id || studentId}:${timestamp}:${nonce}`)
       .digest('hex');
 
-    const examSessionToken = `${examId}.${student.id || studentId}.${timestamp}.${signature}`;
+    const examSessionToken = `${examId}.${student.id || studentId}.${timestamp}.${nonce}.${signature}`;
 
     return res.json({
       success: true,
@@ -11571,6 +11760,9 @@ async function serializeExamDraftOp(key, fn) {
 app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => {
   const { examId } = req.params;
   const studentId = req.user?.id;
+  const examSessionToken = !isAdminRole(req.role)
+    ? String(req.headers['x-exam-session-token'] || req.body?.examSessionToken || '')
+    : '';
   if (!UUID_RE.test(String(examId || '').trim())) {
     return res.status(400).json({ error: 'Invalid exam ID format.' });
   }
@@ -11582,7 +11774,6 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
 
     // Terminal access check for student role (SEC-05): require valid non-revoked examSessionToken
     if (!isAdminRole(req.role)) {
-      const examSessionToken = req.headers['x-exam-session-token'] || req.body?.examSessionToken;
       const isValidToken = verifyExamSessionToken(examSessionToken, examId, studentId);
 
       if (!isValidToken) {
@@ -11682,6 +11873,27 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
           (Date.now() - startedTimeMs) > (effectiveDurationMin * 60 * 1000);
 
         if (!isExpired) {
+          if (examSessionToken) {
+            const claim = await claimExamSessionJti({
+              examId,
+              studentId,
+              draftId: existingDraft.id,
+              token: examSessionToken,
+              allowRotate: true
+            });
+            if (!claim.claimed) {
+              return res.status(409).json({ error: 'This exam attempt is active on another device.', code: 'SESSION_SUPERSEDED' });
+            }
+            if (claim.rotated) {
+              auditLogQueue.enqueue({
+                eventType: 'EXAM_SESSION_SUPERSEDED',
+                description: `Active exam session rotated for student ${studentId} on exam ${examId}.`,
+                userId: studentId,
+                ip: req.realIp || extractRealClientIp(req) || 'Unknown',
+                userAgent: req.headers['user-agent'] || 'Unknown'
+              }, supabaseAdmin).catch(() => {});
+            }
+          }
           const expiresAt = draftWindowCheck.hardDeadlineIso || new Date(startedTimeMs + effectiveDurationMin * 60 * 1000).toISOString();
           const signedDraftAnswers = await signSubjectiveAnswersMedia(existingDraft.answers, {
             cloudinaryClient: cloudinary,
@@ -11750,6 +11962,7 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
         started_at: startedAt,
         attempt_number: attemptNumber
       };
+      if (examSessionToken) newPayload.active_session_jti = getExamSessionJti(examSessionToken);
 
       let newDraft = null;
       const { data: insertedDraft, error: insertErr } = await supabaseAdmin
@@ -11759,13 +11972,17 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
         .maybeSingle();
 
       if (insertErr) {
+        if (examSessionToken && /active_session_jti|schema cache/i.test(insertErr.message || '')) {
+          return res.status(503).json({ error: 'Exam session fencing is unavailable until Migration 52 is applied.' });
+        }
         console.warn('[Draft Insert] Full schema insert failed, retrying with minimal schema:', insertErr.message);
         const minimalPayload = {
           student_id: studentId,
           exam_id: examId,
           status: 'in_progress',
           answers: {},
-          started_at: startedAt
+          started_at: startedAt,
+          ...(examSessionToken ? { active_session_jti: getExamSessionJti(examSessionToken) } : {})
         };
         const { data: fallbackDraft, error: fallbackErr } = await supabaseAdmin
           .from('exam_results')
@@ -11795,6 +12012,9 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
     });
   } catch (err) {
     console.error('Failed to retrieve or create exam draft:', err);
+    if (/claim_exam_session_jti.*does not exist|function .*claim_exam_session_jti/i.test(err.message || '')) {
+      return res.status(503).json({ error: 'Exam session fencing is unavailable until Migration 52 is applied.' });
+    }
     res.status(500).json({
       error: 'Failed to retrieve or create exam draft.'
     });
@@ -11804,6 +12024,7 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
 app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res) => {
   const { examId } = req.params;
   const studentId = req.user?.id;
+  const examSessionToken = String(req.headers['x-exam-session-token'] || req.body?.examSessionToken || '');
   const { draftId, answers, currentIndex, timeLeft, question_statuses, revision, clientTimestamp } = req.body || {};
 
   if (!UUID_RE.test(String(examId || '').trim()) || !UUID_RE.test(String(draftId || '').trim())) {
@@ -11811,10 +12032,18 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
   }
 
   try {
+    if (!isAdminRole(req.role)) {
+      if (!verifyExamSessionToken(examSessionToken, examId, studentId)) {
+        return res.status(403).json({ error: 'A valid exam session token is required to save this attempt.', code: 'TERMINAL_SESSION_REQUIRED' });
+      }
+      if (await isExamSessionTokenRevoked(examSessionToken, examId, studentId)) {
+        return res.status(403).json({ error: 'Exam session token has been revoked.', code: 'TERMINAL_SESSION_REVOKED' });
+      }
+    }
     const saveOutcome = await withSubjectiveLock(`draft:${draftId}`, async () => {
       const { data: existingDraft, error: draftErr } = await supabaseAdmin
         .from('exam_results')
-        .select('answers, question_statuses, status, started_at, marks_adjustments')
+        .select('answers, question_statuses, status, started_at, marks_adjustments, active_session_jti')
         .eq('id', draftId)
         .eq('exam_id', examId)
         .eq('student_id', studentId)
@@ -11826,6 +12055,16 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
 
       if (existingDraft.status !== 'in_progress') {
         return { status: 409, body: { error: 'Exam attempt is no longer active. Further modifications rejected.' } };
+      }
+
+      if (!isAdminRole(req.role) && !await isExamSessionJtiActive({
+        examId,
+        studentId,
+        draftId,
+        token: examSessionToken,
+        claimLegacy: true
+      })) {
+        return { status: 409, body: { error: 'This exam session was superseded by another device.', code: 'SESSION_SUPERSEDED' } };
       }
 
       // Server-side exam deadline enforcement (honoring server-stored extraTimeMultiplier accommodations)
@@ -19370,6 +19609,9 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
           code: 'TERMINAL_SESSION_REVOKED'
         });
       }
+      if (!await isExamSessionJtiActive({ examId: id, studentId, token: examSessionToken, claimLegacy: true })) {
+        return res.status(409).json({ error: 'This exam session was superseded by another device.', code: 'SESSION_SUPERSEDED' });
+      }
     }
 
     const exam = await examMetaReadCache.getOrLoad(String(id), async () => {
@@ -19650,6 +19892,75 @@ app.post('/api/admin/exams/:examId/extend-time', verifyAdminJWT, async (req, res
   } catch (err) {
     console.error('[Extend Exam Time Error]:', err.message);
     return res.status(500).json({ error: 'Failed to grant exam time extension.' });
+  }
+});
+
+app.post('/api/admin/exams/:examId/outage-extension', verifyCSRF, verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, async (req, res) => {
+  if (!isSupabaseConfigured) return res.status(503).json({ error: 'Database is not configured.' });
+  const examId = String(req.params.examId || '').trim();
+  const addMinutes = Number(req.body?.addMinutes);
+  const reason = String(req.body?.reason || '').trim();
+  const centerCode = String(req.body?.centerCode || '').trim();
+  if (!UUID_RE.test(examId)) return res.status(400).json({ error: 'Valid examId UUID is required.' });
+  if (centerCode && !/^[A-Za-z0-9._ -]{1,80}$/.test(centerCode)) {
+    return res.status(400).json({ error: 'centerCode contains unsupported characters or exceeds 80 characters.' });
+  }
+  const extension = computeValidatedTimeExtension({ currentExtraMinutes: 0, addMinutes, reason });
+  if (!extension.ok) return res.status(400).json({ error: extension.error });
+
+  try {
+    const grantedBy = String(req.user?.email || req.user?.id || '').trim();
+    const { data, error } = await supabaseAdmin.rpc('bulk_extend_exam_time', {
+      p_exam_id: examId,
+      p_add_minutes: extension.addedMinutes,
+      p_reason: extension.reason,
+      p_center_code: centerCode || null,
+      p_granted_by: grantedBy
+    });
+    if (error) {
+      if (/function .*bulk_extend_exam_time.* does not exist/i.test(error.message || '')) {
+        return res.status(503).json({ error: 'Outage extension is unavailable until Migration 52 is applied.' });
+      }
+      if (/cumulative cap|180-minute/i.test(error.message || '')) {
+        return res.status(409).json({ error: 'The requested extension exceeds the allowed cumulative limit for one or more active attempts.' });
+      }
+      throw error;
+    }
+
+    const affectedCount = Number(data?.affected_count) || 0;
+    const clientIp = String(req.realIp || extractRealClientIp(req) || 'Unknown');
+    auditLogQueue.enqueue({
+      eventType: 'EXAM_OUTAGE_BULK_TIME_EXTENDED',
+      description: `Granted +${extension.addedMinutes}m to ${affectedCount} active attempt(s) in exam ${examId}${centerCode ? ` at center ${centerCode}` : ''}: ${extension.reason}`,
+      userId: req.user?.id || null,
+      ip: clientIp,
+      userAgent: req.headers['user-agent'] || 'Unknown'
+    }, supabaseAdmin).catch(() => {});
+    pushSecurityEvent({
+      ip: clientIp,
+      alert_type: 'EXAM_OUTAGE_BULK_TIME_EXTENDED',
+      attack_category: 'EXAM_GOVERNANCE',
+      severity: 'medium',
+      threat_score: 0,
+      description: `Step-up administrator granted +${extension.addedMinutes}m to ${affectedCount} active attempt(s) in exam ${examId}`,
+      endpoint: `/api/admin/exams/${examId}/outage-extension`,
+      method: 'POST',
+      user_agent: req.headers['user-agent'] || 'Unknown',
+      metadata: { examId, centerCode: centerCode || null, addedMinutes: extension.addedMinutes, affectedCount, reason: extension.reason },
+      _soarHandled: true
+    });
+
+    return res.status(200).json({
+      success: true,
+      examId,
+      centerCode: centerCode || null,
+      addedMinutes: extension.addedMinutes,
+      affectedCount,
+      reason: extension.reason
+    });
+  } catch (err) {
+    console.error('[Outage Extension Error]:', err.message);
+    return res.status(500).json({ error: 'Failed to apply the outage extension.' });
   }
 });
 
@@ -21119,18 +21430,33 @@ async function gracefulShutdown(signal) {
   if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
 
   try {
+    // Stop new traffic first, then let in-flight HTTP handlers enqueue their final
+    // audit/security records before draining those queues.
+    let closeServer = Promise.resolve();
+    if (server && typeof server.close === 'function') {
+      closeServer = new Promise((resolve) => server.close(() => resolve()));
+      let closeTimer;
+      const closedInTime = await Promise.race([
+        closeServer.then(() => true),
+        new Promise((resolve) => {
+          closeTimer = setTimeout(() => resolve(false), 6000);
+          if (typeof closeTimer.unref === 'function') closeTimer.unref();
+        })
+      ]);
+      clearTimeout(closeTimer);
+      if (!closedInTime) {
+        console.warn('[Shutdown] HTTP drain reached its 6s ceiling; closing remaining keep-alive connections.');
+        if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+        await Promise.race([closeServer, new Promise((resolve) => setTimeout(resolve, 500))]);
+      }
+    }
+
     await Promise.allSettled([
-      viteDevServer && typeof viteDevServer.close === 'function' ? viteDevServer.close() : Promise.resolve(),
-      new Promise((resolve) => {
-        if (server && typeof server.close === 'function') {
-          server.close(() => resolve());
-        } else {
-          resolve();
-        }
-      }),
       flushServerAuditQueue(),
       auditLogQueue.drain(4000),
-      drainSecurityEventQueue(4000)
+      drainSecurityEventQueue(4000),
+      viteDevServer && typeof viteDevServer.close === 'function' ? viteDevServer.close() : Promise.resolve()
     ]);
   } catch (_) {}
 

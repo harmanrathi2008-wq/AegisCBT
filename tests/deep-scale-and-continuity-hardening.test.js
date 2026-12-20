@@ -67,11 +67,20 @@ test('hashVoucherCode fails closed in production when pepper is absent or placeh
 
 test('offlineDraftQueue supports polymorphic call signatures (object & positional)', async () => {
   const prevStorage = globalThis.localStorage;
+  const prevSessionStorage = globalThis.sessionStorage;
   const mem = new Map();
+  const sessionMem = new Map([['examSessionToken', 'offline-queue-unit-test-session-token-32chars']]);
   globalThis.localStorage = {
+    get length() { return mem.size; },
+    key: (i) => Array.from(mem.keys())[i] || null,
     getItem: (k) => (mem.has(k) ? mem.get(k) : null),
     setItem: (k, v) => { mem.set(k, String(v)); },
     removeItem: (k) => { mem.delete(k); }
+  };
+  globalThis.sessionStorage = {
+    getItem: (k) => (sessionMem.has(k) ? sessionMem.get(k) : null),
+    setItem: (k, v) => { sessionMem.set(k, String(v)); },
+    removeItem: (k) => { sessionMem.delete(k); }
   };
 
   try {
@@ -81,6 +90,7 @@ test('offlineDraftQueue supports polymorphic call signatures (object & positiona
 
     const posOk = await enqueueOfflineDraft(examId, draftId, { answers, currentIndex: 1 });
     assert.equal(posOk, true);
+    assert.equal(mem.size, 0, 'Answer data must never use plaintext localStorage.');
     const queued1 = await getQueuedOfflineDraft(examId, draftId);
     assert.ok(queued1);
     assert.equal(queued1.examId, examId);
@@ -111,9 +121,22 @@ test('offlineDraftQueue supports polymorphic call signatures (object & positiona
     assert.equal(synced, true);
     const remaining = await getQueuedOfflineDraft(examId, draftId);
     assert.equal(remaining, null);
+
+    const expiredDraftId = 'draft-polymorphic-expired';
+    assert.equal(await enqueueOfflineDraft({ examId, draftId: expiredDraftId, answers, revision: 7 }), true);
+    const expired = await flushOfflineDraft({
+      examId,
+      draftId: expiredDraftId,
+      sendFn: async () => ({ ok: false, status: 409 })
+    });
+    assert.equal(expired.expiredOrClosed, true);
+    assert.match(expired.receiptCode, /^AEGIS-[A-F0-9]{8}-[A-Z0-9]{5}$/);
+    assert.equal(await getQueuedOfflineDraft(examId, expiredDraftId), null);
   } finally {
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
+    if (prevSessionStorage === undefined) delete globalThis.sessionStorage;
+    else globalThis.sessionStorage = prevSessionStorage;
   }
 });
 

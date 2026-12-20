@@ -41,11 +41,11 @@ let ephemeralTelemetryRoot = null;
 
 function resolveExamOrderSecret(explicitSecret = '') {
   const candidate = String(
-    explicitSecret || process.env.EXAM_ORDER_SECRET || process.env.SERVER_SECRET || process.env.JWT_SECRET || ''
+    explicitSecret || process.env.EXAM_SHUFFLE_SECRET || process.env.EXAM_ORDER_SECRET || process.env.SERVER_SECRET || process.env.JWT_SECRET || ''
   ).trim();
   if (candidate) return candidate;
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('[CRITICAL SECURITY CONFIGURATION] EXAM_ORDER_SECRET (or SERVER_SECRET/JWT_SECRET) is required in production.');
+    throw new Error('[CRITICAL SECURITY CONFIGURATION] EXAM_SHUFFLE_SECRET (or EXAM_ORDER_SECRET/SERVER_SECRET/JWT_SECRET) is required in production.');
   }
   if (!ephemeralOrderSecret) {
     ephemeralOrderSecret = crypto.randomBytes(32).toString('hex');

@@ -13,6 +13,20 @@ jobs:
   verify:
     name: Test, Lint & Build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: aegis-ci-only
+          POSTGRES_DB: aegis_migration_check
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aegis_migration_check"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,6 +51,72 @@ jobs:
 
       - name: Verify DB migration order (dry-run)
         run: npm run setup:db -- --dry-run
+
+      - name: Validate Migration 52 syntax and idempotency on PostgreSQL
+        env:
+          PGPASSWORD: aegis-ci-only
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE TABLE public.exams (id uuid PRIMARY KEY);
+          CREATE TABLE public.exam_results (
+            id uuid PRIMARY KEY,
+            exam_id uuid NOT NULL REFERENCES public.exams(id),
+            student_id uuid NOT NULL,
+            status text NOT NULL DEFAULT 'in_progress',
+            started_at timestamptz NOT NULL DEFAULT now(),
+            marks_adjustments jsonb NOT NULL DEFAULT '{}'::jsonb
+          );
+          CREATE TABLE public.signed_audit_logs (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            event_type text NOT NULL,
+            description text NOT NULL,
+            user_id uuid,
+            ip_address text,
+            user_agent text,
+            previous_signature text,
+            signature text NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            seq_num bigserial UNIQUE,
+            prev_hash text DEFAULT '',
+            entry_hash text
+          );
+          SQL
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/52_aegis_resilience_and_audit_v2.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/52_aegis_resilience_and_audit_v2.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO public.exams (id) VALUES ('10000000-0000-4000-8000-000000000001');
+          INSERT INTO public.exam_results (id, exam_id, student_id, status)
+          VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'in_progress');
+          SET ROLE service_role;
+          SELECT public.bulk_extend_exam_time(
+            '10000000-0000-4000-8000-000000000001', 10, 'Power outage', NULL, 'ci-admin'
+          );
+          SELECT public.claim_exam_session_jti(
+            '10000000-0000-4000-8000-000000000001',
+            '30000000-0000-4000-8000-000000000001',
+            '20000000-0000-4000-8000-000000000001',
+            repeat('a', 64), false
+          );
+          SELECT public.append_signed_audit_batch(jsonb_build_array(jsonb_build_object(
+            'event_type', 'CI_MIGRATION_CHECK',
+            'description', 'Migration 52 RPC smoke check',
+            'user_id', NULL,
+            'ip_address', '127.0.0.1',
+            'user_agent', 'CI',
+            'previous_signature', '',
+            'signature', repeat('c', 64),
+            'prev_hash', '',
+            'entry_hash', repeat('b', 64),
+            'hash_version', 2,
+            'created_at', now()
+          )));
+          RESET ROLE;
+          SQL
 
       - name: Verify all backend & security module syntax
         run: |

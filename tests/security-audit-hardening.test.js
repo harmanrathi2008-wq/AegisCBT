@@ -410,7 +410,28 @@ test('11. Round 2 scale & security hardening: sanitizer smuggling guard, batch a
       return builder;
     };
 
-    const mockAuditClient = { from: () => makeAuditBuilder() };
+    const mockAuditClient = {
+      from: () => makeAuditBuilder(),
+      async rpc(name, { p_records } = {}) {
+        assert.equal(name, 'append_signed_audit_batch');
+        const head = insertedRows[insertedRows.length - 1];
+        const expectedSignature = head?.signature || '';
+        const expectedHash = head?.entry_hash || '';
+        if (p_records[0]?.previous_signature !== expectedSignature || p_records[0]?.prev_hash !== expectedHash) {
+          return { data: null, error: { code: '40001', message: 'AUDIT_CHAIN_HEAD_CHANGED' } };
+        }
+        for (const record of p_records) {
+          insertedRows.push({ id: `log-${insertedRows.length + 1}`, seq_num: insertedRows.length + 1, ...record });
+        }
+        return {
+          data: {
+            inserted_count: p_records.length,
+            seq_nums: p_records.map((_, index) => insertedRows.length - p_records.length + index + 1)
+          },
+          error: null
+        };
+      }
+    };
     auditLogQueue.resetCache();
     auditLogQueue.lastAssignedTimestampMs = 0;
 
@@ -419,7 +440,7 @@ test('11. Round 2 scale & security hardening: sanitizer smuggling guard, batch a
         auditLogQueue.enqueue({
           eventType: 'SCALE_TEST_EVENT',
           description: `Concurrent audit event #${idx}`,
-          userId: `student-${idx}`,
+          userId: '00000000-0000-4000-8000-000000000001',
           ip: '203.0.113.10',
           userAgent: 'TestHarness/1.0'
         }, mockAuditClient)

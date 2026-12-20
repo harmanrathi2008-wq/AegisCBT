@@ -21,7 +21,8 @@ import { optimizeSubjectiveImage, validateSourceFile } from "../../lib/subjectiv
 import { SUBJECTIVE_CONFIG } from "../../config/subjectiveConfig";
 import { sendRealtimeBroadcast } from "../../lib/realtimeBroadcast";
 import { sendSequencedProctoringEvent, startTelemetryHeartbeat } from "../../lib/proctoringTelemetryClient";
-import { enqueueOfflineDraft, flushOfflineDraft, clearQueuedOfflineDraft } from "../../lib/offlineDraftQueue";
+import { enqueueOfflineDraft, getQueuedOfflineDraft, flushOfflineDraft, clearQueuedOfflineDraft, preserveQueuedOfflineDraftAsReceipt } from "../../lib/offlineDraftQueue";
+import { runSystemCheckGate } from "../../components/proctoring/SystemCheckGate";
 import { 
   Camera, 
   QrCode, 
@@ -38,6 +39,23 @@ import {
   RefreshCw,
   AlertCircle
 } from "lucide-react";
+
+function purgeLegacyPlaintextExamCaches() {
+  const storages = [];
+  try { storages.push(globalThis.localStorage); } catch (_) {}
+  try { storages.push(globalThis.sessionStorage); } catch (_) {}
+  for (const storage of storages) {
+    try {
+      if (!storage) continue;
+      const keys = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key && (key.startsWith('exam_responses_') || key.startsWith('exam_status_'))) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+    } catch (_) {}
+  }
+}
 
 const parseOption = (opt) => {
   if (opt === null || opt === undefined) return { text: '', image_url: '', image_public_id: '' };
@@ -204,8 +222,11 @@ export default function ExamInterface() {
   const [zoomLastDist, setZoomLastDist] = useState(null);
   const [attemptNumber, setAttemptNumber] = useState(1);
   const lastAdminPubkeyRef = React.useRef(null);
+  const livekitReconnectAttemptsRef = React.useRef(0);
   const livePreviewVideoRef = React.useRef(null);
   const deadlineMsRef = React.useRef(null);
+  const clockOffsetMsRef = React.useRef(0);
+  const clockOffsetKnownRef = React.useRef(false);
   const aiLoopIntervalRef = React.useRef(null);
   const [localStream, setLocalStream] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(true);
@@ -628,6 +649,7 @@ export default function ExamInterface() {
 
       // Mark as submitted to prevent UNEXPECTED_TAB_CLOSE logging
       isSubmittedRef.current = true;
+      await clearQueuedOfflineDraft(examId, targetDraftId);
 
       // Complete active personal assignment if it exists
       try {
@@ -647,6 +669,8 @@ export default function ExamInterface() {
       localStorage.removeItem(timerKey);
       localStorage.removeItem(`exam_responses_${examId}_${userId}`);
       localStorage.removeItem(`exam_status_${examId}_${userId}`);
+      sessionStorage.removeItem(`exam_responses_${examId}_${userId}`);
+      sessionStorage.removeItem(`exam_status_${examId}_${userId}`);
       sessionStorage.removeItem('capturedFaceUrl');
       try {
         localStorage.removeItem('capturedFaceUrl');
@@ -778,6 +802,7 @@ export default function ExamInterface() {
       let fetchedData = null;
 
       try {
+        purgeLegacyPlaintextExamCaches();
         userId = sessionStorage.getItem("userId");
         role = sessionStorage.getItem("role");
 
@@ -810,7 +835,7 @@ export default function ExamInterface() {
         await updateCsrfToken(token);
 
         // Helper: make an authenticated fetch with backoff for transient errors and fail-fast on terminal 4xx responses
-        const resilientFetch = async (url, options = {}, retries = 3) => {
+        const resilientFetch = async (url, options = {}, retries = 4) => {
           let attempt = 1;
           for (; attempt <= retries; attempt++) {
             try {
@@ -825,7 +850,13 @@ export default function ExamInterface() {
               };
               if (options.body) headers['Content-Type'] = headers['Content-Type'] || 'application/json';
 
+              const requestStartedAt = Date.now();
               const res = await fetch(url, { ...options, headers });
+              const serverTimeMs = Number(res.headers.get('X-Server-Time-Ms'));
+              if (Number.isFinite(serverTimeMs) && serverTimeMs > 0) {
+                clockOffsetMsRef.current = serverTimeMs - ((requestStartedAt + Date.now()) / 2);
+                clockOffsetKnownRef.current = true;
+              }
               if (res.ok) return res.json();
 
               // On 401, attempt one Supabase token refresh before failing if still rejected
@@ -857,26 +888,43 @@ export default function ExamInterface() {
             } catch (err) {
               if (err.nonRetryable || attempt === retries) throw err;
               console.warn('[HRTA] Fetch attempt failed:', attempt, String(url), err.message);
-              await new Promise(r => setTimeout(r, 800 * attempt));
+              const exponentialDelay = Math.min(8000, 1000 * (2 ** Math.max(0, attempt - 1)));
+              await new Promise(r => setTimeout(r, exponentialDelay + Math.random() * 5000));
             }
           }
         };
 
         // Initialize/resume server-authoritative draft attempt FIRST so exam access & attemptNumber are verified before fetching questions
-        fetchedData = await Promise.all([
+        const preflightData = await Promise.all([
           resilientFetch(`${API_BASE_URL}/api/student/profile?studentId=${userId}`),
-          resilientFetch(`${API_BASE_URL}/api/student/exams/${examId}`),
-          resilientFetch(`${API_BASE_URL}/api/student/exams/${examId}/draft`, {
-            method: 'POST',
-            body: JSON.stringify({
-              startTime: sessionStorage.getItem(`exam_start_time_${examId}`) || Date.now().toString()
-            })
-          })
+          resilientFetch(`${API_BASE_URL}/api/student/exams/${examId}`)
         ]);
 
-        studentRes = fetchedData[0]?.student || fetchedData[0]?.profile || fetchedData[0] || {};
-        examRes = fetchedData[1]?.exam || fetchedData[1] || {};
-        const draftData = fetchedData[2] || {};
+        studentRes = preflightData[0]?.student || preflightData[0]?.profile || preflightData[0] || {};
+        examRes = preflightData[1]?.exam || preflightData[1] || {};
+        const examProctorFlags = resolveExamProctoringFlags(examRes);
+        const proctoringSettings = examRes?.proctoring_settings && typeof examRes.proctoring_settings === 'object'
+          ? examRes.proctoring_settings
+          : {};
+        const webcamExempt = Boolean(proctoringSettings.webcamExempt || studentRes?.webcam_exempt || studentRes?.webcamExempt);
+        const systemCheck = await runSystemCheckGate({
+          apiBaseUrl: API_BASE_URL,
+          requireCamera: examProctorFlags.proctoringEnabled && proctoringSettings.camera !== false && !webcamExempt,
+          requireMicrophone: examProctorFlags.proctoringEnabled && proctoringSettings.microphone !== false
+        });
+        if (!systemCheck.ready) {
+          throw new Error(`System check required before exam start: ${systemCheck.failures.join(' ')}`);
+        }
+        clockOffsetMsRef.current = systemCheck.clockOffsetMs;
+        clockOffsetKnownRef.current = true;
+
+        const draftData = await resilientFetch(`${API_BASE_URL}/api/student/exams/${examId}/draft`, {
+          method: 'POST',
+          body: JSON.stringify({
+            startTime: sessionStorage.getItem(`exam_start_time_${examId}`) || Date.now().toString()
+          })
+        });
+        fetchedData = [...preflightData, draftData];
         const currentDraft = draftData.draft || null;
         if (!currentDraft?.id) {
           throw new Error(draftData.error || 'Unable to start or resume server exam draft.');
@@ -923,10 +971,16 @@ export default function ExamInterface() {
           ? serverDeadlineMs
           : (Date.now() + durationMins * 60 * 1000);
 
+        const serverNowMs = draftData.serverNow ? Date.parse(draftData.serverNow) : NaN;
+        if (!clockOffsetKnownRef.current && Number.isFinite(serverNowMs)) {
+          clockOffsetMsRef.current = serverNowMs - Date.now();
+          clockOffsetKnownRef.current = true;
+        }
+
         localStorage.setItem(deadlineKey, deadlineMs.toString());
         sessionStorage.setItem(deadlineKey, deadlineMs.toString());
         deadlineMsRef.current = deadlineMs;
-        const initialRemaining = Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000));
+        const initialRemaining = Math.max(0, Math.floor((deadlineMs - (Date.now() + clockOffsetMsRef.current)) / 1000));
         setTimeLeft(initialRemaining);
 
         // Log audit event: Start Exam
@@ -950,23 +1004,13 @@ export default function ExamInterface() {
           console.error("Failed to write audit log for start exam:", auditErr);
         }
 
-        // Initialize responses and status tracker from local cache or draft
-        const cacheKeyResponses = `exam_responses_${examId}_${userId}`;
-        const cacheKeyStatus = `exam_status_${examId}_${userId}`;
-
-        let localResp = {};
-        const localResponsesStr = localStorage.getItem(cacheKeyResponses);
-        if (localResponsesStr) {
-          try { localResp = JSON.parse(localResponsesStr) || {}; } catch (e) {}
-        }
-        let sessionResp = {};
-        const sessionResponsesStr = sessionStorage.getItem(cacheKeyResponses);
-        if (sessionResponsesStr) {
-          try { sessionResp = JSON.parse(sessionResponsesStr) || {}; } catch (e) {}
-        }
-        let dbResp = currentDraft?.answers || {};
-
-        let loadedResponses = { ...dbResp, ...sessionResp, ...localResp };
+        // Only use the server draft plus the authenticated AES-GCM offline queue.
+        // Legacy localStorage/sessionStorage answer caches are ignored and purged.
+        const queuedOfflineDraft = currentDraft?.id ? await getQueuedOfflineDraft(examId, currentDraft.id) : null;
+        let loadedResponses = {
+          ...(currentDraft?.answers || {}),
+          ...(queuedOfflineDraft?.answers || {})
+        };
         if (!loadedResponses || typeof loadedResponses !== 'object') {
           loadedResponses = {};
         }
@@ -977,29 +1021,13 @@ export default function ExamInterface() {
 
         setResponses(loadedResponses);
         setCommittedResponses(loadedResponses);
-        localStorage.setItem(cacheKeyResponses, JSON.stringify(loadedResponses));
-        sessionStorage.setItem(cacheKeyResponses, JSON.stringify(loadedResponses));
-
-        const localStatusStr = localStorage.getItem(cacheKeyStatus);
-        let loadedStatus = {};
-        if (localStatusStr) {
-          try {
-            loadedStatus = JSON.parse(localStatusStr) || {};
-          } catch (e) {
-            loadedStatus = {};
-          }
-        } else {
-          const initialStatus = {};
-          questionsRes.forEach((q) => {
-            const hasAns = loadedResponses[q.id] !== undefined && loadedResponses[q.id] !== null && loadedResponses[q.id] !== "";
-            initialStatus[q.id] = hasAns ? "answered" : "notVisited";
-          });
-          if (questionsRes.length > 0 && initialStatus[questionsRes[0].id] === "notVisited") {
-            initialStatus[questionsRes[0].id] = "notAnswered";
-          }
-          loadedStatus = initialStatus;
-          localStorage.setItem(cacheKeyStatus, JSON.stringify(initialStatus));
-          sessionStorage.setItem(cacheKeyStatus, JSON.stringify(initialStatus));
+        const loadedStatus = {};
+        questionsRes.forEach((q) => {
+          const hasAns = loadedResponses[q.id] !== undefined && loadedResponses[q.id] !== null && loadedResponses[q.id] !== "";
+          loadedStatus[q.id] = hasAns ? "answered" : "notVisited";
+        });
+        if (questionsRes.length > 0 && loadedStatus[questionsRes[0].id] === "notVisited") {
+          loadedStatus[questionsRes[0].id] = "notAnswered";
         }
 
         // Ensure loadedStatus is a valid object
@@ -1044,14 +1072,6 @@ export default function ExamInterface() {
             };
             const nextResp = { ...prev, [questionId]: updatedSubj };
             setCommittedResponses(nextResp);
-            const studentIdVal = studentRef.current?.id || sessionStorage.getItem("userId");
-            if (studentIdVal && examId) {
-              const cacheKeyResponses = `exam_responses_${examId}_${studentIdVal}`;
-              try {
-                localStorage.setItem(cacheKeyResponses, JSON.stringify(nextResp));
-                sessionStorage.setItem(cacheKeyResponses, JSON.stringify(nextResp));
-              } catch (_) {}
-            }
             return nextResp;
           });
           toast.success(`📄 Page ${image.page_number} uploaded successfully via Mobile QR!`);
@@ -1163,6 +1183,11 @@ export default function ExamInterface() {
         return false;
       }
       livekitReconnectInFlightRef.current = true;
+      const scheduleLivekitRetry = () => {
+        livekitReconnectAttemptsRef.current += 1;
+        const exponentialDelay = Math.min(8000, 1000 * (2 ** Math.min(3, livekitReconnectAttemptsRef.current - 1)));
+        livekitNextRetryAtRef.current = Date.now() + exponentialDelay + Math.random() * 5000;
+      };
       try {
         const token = (
           sessionTokenRef.current ||
@@ -1184,12 +1209,12 @@ export default function ExamInterface() {
         if (!resp.ok) {
           const errData = await resp.json().catch(() => ({}));
           console.warn("[HRTA LiveKit] Token request returned status:", resp.status, errData);
-          livekitNextRetryAtRef.current = Date.now() + 15000;
+          scheduleLivekitRetry();
           return false;
         }
         const data = await resp.json();
         if (!data.token || !data.url) {
-          livekitNextRetryAtRef.current = Date.now() + 15000;
+          scheduleLivekitRetry();
           return false;
         }
 
@@ -1205,6 +1230,7 @@ export default function ExamInterface() {
         await room.connect(data.url, data.token);
         livekitRoomRef.current = room;
         livekitNextRetryAtRef.current = 0;
+        livekitReconnectAttemptsRef.current = 0;
         console.log("[HRTA LiveKit] Connected to LiveKit room:", data.room);
 
         // If a P2P fallback connection was active while SFU was recovering, tear it down to avoid double encoding
@@ -1266,13 +1292,13 @@ export default function ExamInterface() {
           if (livekitRoomRef.current === room) {
             livekitRoomRef.current = null;
           }
-          livekitNextRetryAtRef.current = Date.now() + 3000;
+          scheduleLivekitRetry();
         });
 
         return true;
       } catch (err) {
         console.warn("[HRTA LiveKit] Setup failed, will use P2P fallback:", err.message);
-        livekitNextRetryAtRef.current = Date.now() + 15000;
+        scheduleLivekitRetry();
         return false;
       } finally {
         livekitReconnectInFlightRef.current = false;
@@ -1730,7 +1756,7 @@ export default function ExamInterface() {
             prevFramesSent = null;
             consecutiveFrozenChecks = 0;
           }
-        }, 2000);
+        }, 2000 + Math.floor(Math.random() * 1000));
 
         // Lazily initialize ECDH signaling keys ONLY when LiveKit SFU is unavailable and P2P fallback is needed
         async function ensureP2PSignalingReady() {
@@ -2261,7 +2287,7 @@ export default function ExamInterface() {
 
     const updateTimer = () => {
       const deadline = deadlineMsRef.current;
-      const remaining = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+      const remaining = Math.max(0, Math.floor((deadline - (Date.now() + clockOffsetMsRef.current)) / 1000));
       setTimeLeft(remaining);
 
       // Only auto-submit if the candidate has actively been taking the exam, remaining time is 0, and draftId exists
@@ -2294,24 +2320,6 @@ export default function ExamInterface() {
     };
   }, []);
 
-  // Save changes to local caches (localStorage & sessionStorage) immediately on any response mutation
-  useEffect(() => {
-    if (examId && student?.id) {
-      const merged = { ...committedResponses, ...responses };
-      const cacheKeyResponses = `exam_responses_${examId}_${student.id}`;
-      localStorage.setItem(cacheKeyResponses, JSON.stringify(merged));
-      sessionStorage.setItem(cacheKeyResponses, JSON.stringify(merged));
-    }
-  }, [responses, committedResponses, examId, student]);
-
-  useEffect(() => {
-    if (examId && student?.id) {
-      const cacheKeyStatus = `exam_status_${examId}_${student.id}`;
-      localStorage.setItem(cacheKeyStatus, JSON.stringify(status));
-      sessionStorage.setItem(cacheKeyStatus, JSON.stringify(status));
-    }
-  }, [status, examId, student]);
-
   // Emergency beforeunload sync listener: Guarantees responses & timeSpent are saved to DB on refresh/exit
   useEffect(() => {
     const handleBeforeUnload = () => {
@@ -2336,7 +2344,10 @@ export default function ExamInterface() {
             headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${token}`,
-              'X-HRTA-CSRF': '1'
+              'X-HRTA-CSRF': '1',
+              ...(sessionStorage.getItem('examSessionToken')
+                ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+                : {})
             },
             body: payload,
             keepalive: true
@@ -2367,9 +2378,10 @@ export default function ExamInterface() {
       };
 
       if (!isOnline) {
-        await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
-        setOfflineQueuedCount((c) => c + 1);
-        setSyncError(false);
+        const queued = await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
+        setOfflineQueuedCount((c) => c + (queued ? 1 : 0));
+        setSyncError(!queued);
+        if (!queued) toast.error('Secure offline storage is unavailable. Keep this exam tab open and contact the invigilator before closing it.');
         return;
       }
 
@@ -2382,14 +2394,21 @@ export default function ExamInterface() {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`,
-            'X-HRTA-CSRF': '1'
+            'X-HRTA-CSRF': '1',
+            ...(sessionStorage.getItem('examSessionToken')
+              ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+              : {})
           },
           body: JSON.stringify(draftPayload)
         });
 
         if (res.status === 409) {
-          await clearQueuedOfflineDraft(examId, draftId);
+          const queued = await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
+          const receiptCode = queued ? await preserveQueuedOfflineDraftAsReceipt(examId, draftId) : null;
           setOfflineQueuedCount(0);
+          toast.error(receiptCode
+            ? `Exam window closed. An encrypted copy is retained in this browser. Keep it open and share reference ${receiptCode} with the invigilator.`
+            : 'Exam window closed. The encrypted local copy could not be saved; contact the invigilator now.');
           return;
         }
         if (!res.ok) throw new Error("Draft save response not OK");
@@ -2398,9 +2417,10 @@ export default function ExamInterface() {
         setSyncError(false);
       } catch (err) {
         console.warn("Background draft sync failed (queued locally):", err.message);
-        await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
-        setOfflineQueuedCount((c) => c + 1);
+        const queued = await enqueueOfflineDraft({ examId, draftId, ...draftPayload });
+        setOfflineQueuedCount((c) => c + (queued ? 1 : 0));
         setSyncError(true);
+        if (!queued) toast.error('Secure offline storage is unavailable. Keep this exam tab open and contact the invigilator before closing it.');
       } finally {
         setSyncing(false);
       }
@@ -2418,7 +2438,7 @@ export default function ExamInterface() {
     if (!draftId || !isOnline) return;
     let cancelled = false;
     const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
-    flushOfflineDraft({
+    const reconnectTimer = setTimeout(() => flushOfflineDraft({
       examId,
       draftId,
       sendFn: async (queuedPayload) => {
@@ -2428,10 +2448,18 @@ export default function ExamInterface() {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`,
-            'X-HRTA-CSRF': '1'
+            'X-HRTA-CSRF': '1',
+            ...(sessionStorage.getItem('examSessionToken')
+              ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+              : {})
           },
           body: JSON.stringify(queuedPayload)
         });
+        const serverTimeMs = Number(res.headers.get('X-Server-Time-Ms'));
+        if (Number.isFinite(serverTimeMs) && serverTimeMs > 0) {
+          clockOffsetMsRef.current = serverTimeMs - Date.now();
+          clockOffsetKnownRef.current = true;
+        }
         return { ok: res.ok, status: res.status };
       }
     }).then((result) => {
@@ -2440,8 +2468,15 @@ export default function ExamInterface() {
         setSyncError(false);
         toast.success('Offline answers synced cleanly to exam server.');
       }
-    }).catch(() => {});
-    return () => { cancelled = true; };
+      if (!cancelled && result?.expiredOrClosed) {
+        setOfflineQueuedCount(0);
+        setSyncError(true);
+        toast.error(result.receiptCode
+          ? `Exam window closed. An encrypted copy is retained in this browser. Keep it open and share reference ${result.receiptCode} with the invigilator.`
+          : 'Exam window closed. The encrypted local copy could not be saved; contact the invigilator now.');
+      }
+    }).catch(() => {}), 1000 + Math.random() * 5000);
+    return () => { cancelled = true; clearTimeout(reconnectTimer); };
   }, [isOnline, draftId, examId]);
 
   // Poll live invigilator exam-hall broadcasts (sanitized plain text, jittered for 100k concurrency)
@@ -2500,7 +2535,10 @@ export default function ExamInterface() {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`,
-            'X-HRTA-CSRF': '1'
+            'X-HRTA-CSRF': '1',
+            ...(sessionStorage.getItem('examSessionToken')
+              ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+              : {})
           },
           body: JSON.stringify({
             draftId: draftId,
@@ -2821,17 +2859,6 @@ export default function ExamInterface() {
       
       setStatus((prev) => {
         const updatedStatus = { ...(prev || {}), [qId]: newStatus };
-        const studentIdVal = studentRef.current?.id || sessionStorage.getItem("userId");
-        if (studentIdVal && examId) {
-          const cacheKeyResponses = `exam_responses_${examId}_${studentIdVal}`;
-          const cacheKeyStatus = `exam_status_${examId}_${studentIdVal}`;
-          try {
-            localStorage.setItem(cacheKeyResponses, JSON.stringify(newResponses));
-            sessionStorage.setItem(cacheKeyResponses, JSON.stringify(newResponses));
-            localStorage.setItem(cacheKeyStatus, JSON.stringify(updatedStatus));
-            sessionStorage.setItem(cacheKeyStatus, JSON.stringify(updatedStatus));
-          } catch (e) {}
-        }
         return updatedStatus;
       });
     } catch (err) {

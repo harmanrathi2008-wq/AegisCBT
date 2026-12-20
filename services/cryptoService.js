@@ -206,9 +206,17 @@ export function computeAuditEntryHash(logContent, previousHash = '') {
     user_id: logContent?.user_id ?? null,
     ip_address: logContent?.ip_address ?? '',
     user_agent: logContent?.user_agent ?? '',
+    ...(logContent && Object.prototype.hasOwnProperty.call(logContent, 'created_at')
+      ? { created_at: normalizeAuditTimestamp(logContent.created_at) }
+      : {}),
     prev_hash: previousHash || ''
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+function normalizeAuditTimestamp(value) {
+  const timestamp = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : '';
 }
 
 export function signLogEntry(logContent, previousSignature = '', customSecret = null) {
@@ -248,16 +256,41 @@ export function verifyLogChainDetailed(logs, options = {}) {
     return String(a.id || '').localeCompare(String(b.id || ''));
   });
 
-  const activeSecret = options.secret || getAuditSecret();
-  const previousSecret = options.previousSecret || process.env.PREVIOUS_AUDIT_SECRET || process.env.PREVIOUS_SUPER_ADMIN_SECRET || null;
+  const verifyHmac = options.verifyHmac !== false;
+  const activeSecret = verifyHmac ? (options.secret || getAuditSecret()) : null;
+  const previousSecret = verifyHmac
+    ? (options.previousSecret || process.env.PREVIOUS_AUDIT_SECRET || process.env.PREVIOUS_SUPER_ADMIN_SECRET || null)
+    : null;
 
-  let expectedPrevSignature = sortedLogs[0].previous_signature || '';
-  let expectedPrevHash = sortedLogs[0].prev_hash || '';
+  let expectedPrevSignature = options.expectedAnchorSignature ?? sortedLogs[0].previous_signature ?? '';
+  let expectedPrevHash = options.expectedAnchorHash ?? sortedLogs[0].prev_hash ?? '';
   let refMismatches = 0;
   let sigMismatches = 0;
   let hashMismatches = 0;
   let firstFailedIndex = -1;
   const failureDetails = [];
+
+  // A valid suffix is not proof of a complete chain. Require a genesis link by
+  // default, or let an auditor supply a trusted external checkpoint as anchor.
+  const firstLog = sortedLogs[0];
+  if (options.requireGenesis !== false) {
+    const signatureGenesisMismatch = options.expectedAnchorSignature !== undefined
+      ? (firstLog.previous_signature || '') !== options.expectedAnchorSignature
+      : (firstLog.previous_signature || '') !== '';
+    const hashGenesisMismatch = Boolean(firstLog.entry_hash) && (
+      options.expectedAnchorHash !== undefined
+        ? (firstLog.prev_hash || '') !== options.expectedAnchorHash
+        : (firstLog.prev_hash || '') !== ''
+    );
+    if (signatureGenesisMismatch) {
+      refMismatches++;
+      firstFailedIndex = 0;
+    }
+    if (hashGenesisMismatch) {
+      hashMismatches++;
+      if (firstFailedIndex === -1) firstFailedIndex = 0;
+    }
+  }
 
   for (let i = 0; i < sortedLogs.length; i++) {
     const log = sortedLogs[i];
@@ -268,6 +301,10 @@ export function verifyLogChainDetailed(logs, options = {}) {
       ip_address: log.ip_address,
       user_agent: log.user_agent
     };
+    const hashVersion = Number(log.hash_version) || 1;
+    if (hashVersion >= 2) {
+      logContent.created_at = normalizeAuditTimestamp(log.created_at);
+    }
 
     let logRefOk = true;
     let logSigOk = true;
@@ -296,8 +333,8 @@ export function verifyLogChainDetailed(logs, options = {}) {
     }
 
     // 3. Verify HMAC signature matches computed signature using active secret
-    const computedSignature = signLogEntry(logContent, log.previous_signature || '', activeSecret);
-    if (log.signature !== computedSignature) {
+    const computedSignature = verifyHmac ? signLogEntry(logContent, log.previous_signature || '', activeSecret) : null;
+    if (verifyHmac && log.signature !== computedSignature) {
       let matchesHistorical = false;
       if (previousSecret) {
         const histSignature = signLogEntry(logContent, log.previous_signature || '', previousSecret);
@@ -341,6 +378,7 @@ export function verifyLogChainDetailed(logs, options = {}) {
 
   return {
     isValid,
+    hmacChecked: verifyHmac,
     totalRecords: sortedLogs.length,
     refMismatches,
     sigMismatches,

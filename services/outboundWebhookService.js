@@ -268,6 +268,30 @@ function sendPinnedHttpsRequest(url, requestOptions, dnsRecords) {
   });
 }
 
+/** Sends one bounded JSON webhook request after resolving and pinning all DNS answers. */
+export async function sendPinnedWebhookJson(rawUrl, payload, headers = {}, { timeoutMs = 4000 } = {}) {
+  const check = validateWebhookUrl(rawUrl);
+  if (!check.valid) throw new Error(check.reason);
+  const dnsRecords = await resolveSafePublicDnsRecords(check.hostname);
+  if (!dnsRecords) throw new Error('Webhook hostname resolved to a private or reserved address.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new Error('Webhook request timed out.')), timeoutMs);
+  if (typeof timeout.unref === 'function') timeout.unref();
+  try {
+    const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    const result = await sendPinnedHttpsRequest(check.normalizedUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body,
+      signal: controller.signal
+    }, dnsRecords);
+    if (!result.ok) throw new Error(`Webhook returned HTTP ${result.status}.`);
+    return result;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /**
  * Computes `X-Aegis-Signature: t=<timestampSec>,v1=<hmacHex>` for a JSON payload body.
  */
@@ -572,6 +596,7 @@ export default {
   createPinnedDnsLookup,
   verifyWebhookDnsSafety,
   signWebhookPayload,
+  sendPinnedWebhookJson,
   verifyWebhookSignature,
   OutboundWebhookManager,
   outboundWebhookManager
