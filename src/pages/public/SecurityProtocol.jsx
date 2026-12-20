@@ -54,35 +54,52 @@ export default function SecurityProtocol() {
         <div className="absolute inset-0 pointer-events-none opacity-35">
           <AegisHairlineGrid className="w-full h-full" />
         </div>
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4 relative z-10">
-          <div className="inline-flex items-center space-x-2 px-4 py-1.5 rounded-full bg-white/[0.05] border border-cyan-400/25 text-cyan-200 text-xs font-mono font-semibold uppercase tracking-[0.2em] backdrop-blur-md">
-            <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Trust &amp; Assessment Integrity</span>
+        <div className="aegis-editorial max-w-6xl mx-auto grid gap-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_15rem] lg:items-center lg:gap-14 relative z-10">
+          <div className="space-y-4 text-left">
+            <div className="aegis-kicker">
+              <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Trust &amp; Assessment Integrity</span>
+            </div>
+
+            <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+              Platform Trust &amp; Fairness
+            </h1>
+
+            <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl font-normal leading-relaxed">
+              Built to uphold equitable assessment delivery, protect candidate privacy, and guarantee verifiable official results.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-3">
+              <Link to="/verify-scorecard" className="apple-pill-btn text-xs">
+                <ShieldCheck className="w-4 h-4" />
+                <span>Verify Scorecard</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+              <Link to="/system-status" className="apple-pill-btn-outline text-xs">
+                <Activity className="w-4 h-4 text-emerald-400" />
+                <span>Live System Status</span>
+              </Link>
+            </div>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
-            Platform Trust &amp; Fairness
-          </h1>
-
-          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl mx-auto font-normal leading-relaxed">
-            Built to uphold equitable assessment delivery, protect candidate privacy, and guarantee verifiable official results.
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-3">
-            <Link to="/verify-scorecard" className="apple-pill-btn text-xs">
-              <ShieldCheck className="w-4 h-4" />
-              <span>Verify Scorecard</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-            <Link to="/system-status" className="apple-pill-btn-outline text-xs">
-              <Activity className="w-4 h-4 text-emerald-400" />
-              <span>Live System Status</span>
-            </Link>
-          </div>
+          <svg aria-hidden="true" viewBox="0 0 180 190" className="hidden w-full max-w-[11rem] justify-self-center lg:block">
+            <defs>
+              <linearGradient id="security-shield-spectrum" x1="0" y1="0" x2="1" y2="1">
+                <stop stopColor="#247bff" />
+                <stop offset=".52" stopColor="#00cfff" />
+                <stop offset="1" stopColor="#00d6a0" />
+              </linearGradient>
+            </defs>
+            <path d="M90 9 151 31v51c0 39-26 72-61 91C55 154 29 121 29 82V31L90 9Z" fill="rgba(9,18,29,.62)" stroke="url(#security-shield-spectrum)" strokeWidth="1.5" />
+            <path d="M90 26 137 43v38c0 29-18 54-47 72-29-18-47-43-47-72V43l47-17Z" fill="none" stroke="#a6c7dc" strokeOpacity=".32" />
+            <path d="M63 91h54M70 76h40M76 106h28" stroke="url(#security-shield-spectrum)" strokeLinecap="square" strokeWidth="2" />
+            <path d="m90 64 12 19-12 19-12-19 12-19Z" fill="#08131d" stroke="#8bfff0" strokeWidth="1.3" />
+            <circle cx="90" cy="83" r="3" fill="#8bfff0" />
+          </svg>
         </div>
       </div>
 
-      <main className="flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
         <div className="space-y-6">
           {sections.map((sec) => (
             <div key={sec.id} className="aurora-border-card group p-7 sm:p-8 space-y-4">

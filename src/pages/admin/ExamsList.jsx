@@ -117,13 +117,14 @@ const ExamsList = () => {
   return (
     <div className="min-h-screen bg-black text-white font-sans pb-14 relative overflow-x-hidden">
       <div className="aegis-ambient-glow" />
-      <div className="relative z-10 border-b border-white/[0.08] bg-black/85 backdrop-blur-xl px-4 sm:px-8 py-6 mb-8">
+      <div className="relative z-10 border-b border-white/[0.08] bg-black/40 px-4 sm:px-8 py-6 mb-8">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <Link to="/admin/dashboard" className="text-slate-400 hover:text-white text-xs font-semibold mb-2 inline-flex items-center gap-1 transition-colors">
               &larr; Back to Dashboard
             </Link>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Examination Roster</h1>
+            <span className="aegis-kicker mb-2">Institutional operations / assessment</span>
+            <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Examination Roster</h1>
             <p className="text-sm text-slate-400 mt-1">Manage assessments, configure schedules, and control candidate availability.</p>
           </div>
           <Link to="/admin/exams/create">
@@ -135,23 +136,37 @@ const ExamsList = () => {
       </div>
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-[#090D16] p-4 rounded-2xl border border-white/[0.08] mb-6 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-          <input
-            type="text"
-            placeholder="Search by Title or Subject..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full sm:max-w-md min-h-[44px] px-4 py-2 bg-black border border-white/[0.12] rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400/60"
-          />
-          <div className="text-xs font-mono text-slate-400">
-            Total Exams: <span className="text-white font-bold">{filteredExams.length}</span>
+        <section className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.1] pb-4">
+          <div>
+            <span className="aegis-kicker">Assessment / exam registry</span>
+            <h2 className="text-lg font-semibold text-white mt-1">Scheduled and draft examinations</h2>
+            <p className="text-xs text-slate-400 mt-1">Open a record to author questions, edit controls, or manage publication.</p>
           </div>
+          <span className="text-xs font-mono text-slate-400 tabular-nums">{filteredExams.length} <span className="text-slate-500">visible exams</span></span>
+        </section>
+        <div className="mb-6 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end border-b border-white/[0.08] pb-5">
+          <label className="block w-full md:max-w-xl">
+            <span className="block text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 mb-1.5">Find examination</span>
+            <input
+              type="search"
+              placeholder="Title or subject"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full min-h-[46px] px-4 py-2 bg-[#0a1019] border border-white/[0.14] rounded-md text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-300/70"
+            />
+          </label>
+          <p className="text-xs text-slate-500 pb-1">Publication and deletion controls are recorded per exam.</p>
         </div>
 
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl overflow-hidden">
+        <section aria-label="Examination registry" className="border-y border-white/[0.14] bg-[#080d15]/40 overflow-hidden">
+          <div className="px-4 sm:px-5 py-3 flex items-center justify-between border-b border-white/[0.1]">
+            <h3 className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-300">Exam registry</h3>
+            <span className="text-[10px] text-slate-500">{filteredExams.length} visible</span>
+          </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead className="bg-black border-b border-white/[0.08]">
+            <table className="w-full min-w-[1040px] text-left">
+              <caption className="sr-only">Exam schedules, scoring rules, publication status, and available operations</caption>
+              <thead className="sticky top-0 z-10 bg-[#080d15] border-b border-white/[0.12]">
                 <tr>
                   <th className="px-6 py-3.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Exam Details</th>
                   <th className="px-6 py-3.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Schedule Bounds</th>
@@ -243,7 +258,7 @@ const ExamsList = () => {
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );

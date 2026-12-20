@@ -336,12 +336,38 @@ export default function ExecutiveAccess() {
       </header>
 
       {/* Main Executive Auth Container */}
-      <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-[440px] aurora-border-card-active">
+      <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-10">
+        <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(25rem,0.9fr)] bg-[#080d15]/65 border-y border-white/[0.14]">
+          <aside aria-label="Executive console access" className="hidden lg:flex min-h-[36rem] flex-col justify-between p-10 xl:p-14 border-r border-white/[0.12] bg-gradient-to-br from-blue-950/20 via-transparent to-cyan-950/10">
+            <div>
+              <div className="flex items-center gap-3 mb-12">
+                <div className="w-11 h-11 overflow-hidden border border-white/[0.16] bg-black shrink-0">
+                  <img src="/assets/brand/aegis-emblem.png" alt="HRTA Aegis" className="w-full h-full object-cover" />
+                </div>
+                <div>
+                  <span className="aegis-kicker">Institutional operations</span>
+                  <p className="text-xs text-slate-500 mt-1">Restricted access point</p>
+                </div>
+              </div>
+              <span className="aegis-kicker">Identity / executive</span>
+              <h2 className="text-5xl xl:text-6xl font-bold tracking-[-0.06em] leading-[0.95] text-white mt-5 max-w-[9ch]">
+                Executive <span className="aegis-display-spectrum">Console</span>
+              </h2>
+              <p className="text-sm leading-7 text-slate-400 mt-6 max-w-md">
+                Authorized administrative access for institutional operations. Complete the checks presented here to continue to the console.
+              </p>
+            </div>
+            <div className="border-t border-white/[0.12] pt-5">
+              <span className="text-[10px] font-mono uppercase tracking-[0.18em] text-slate-500">Access boundary</span>
+              <p className="text-xs text-slate-400 mt-2 max-w-sm">Sign-in is subject to configured authentication, verification, and access restrictions.</p>
+            </div>
+          </aside>
+
+          <section aria-labelledby="executive-access-title" className="relative min-w-0 w-full max-w-[36rem] mx-auto lg:max-w-none">
           <div className="aegis-prism-hairline" />
 
           {/* Card Header (Zero Auth-Flow Disclosure) */}
-          <div className="px-6 pt-6 pb-5 border-b border-white/[0.08] bg-white/[0.015]">
+          <div className="px-5 sm:px-7 pt-6 pb-5 border-b border-white/[0.12] bg-white/[0.015]">
             <div className="flex items-center gap-3.5">
               <div className="w-11 h-11 rounded-xl bg-black border border-cyan-400/25 overflow-hidden flex items-center justify-center shadow-[0_0_20px_rgba(6,182,212,0.18)] shrink-0">
                 <img
@@ -351,20 +377,21 @@ export default function ExecutiveAccess() {
                 />
               </div>
               <div className="min-w-0">
-                <h1 className="text-lg font-bold tracking-tight text-white">
+                <span className="aegis-kicker">Access / operator sign-in</span>
+                <h1 id="executive-access-title" className="text-2xl sm:text-3xl font-semibold tracking-tight text-white mt-1">
                   Executive Console
                 </h1>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Authorized Administrative Access
+                <p className="text-xs text-slate-400 mt-1">
+                  Authorized administrative access
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="p-6 sm:p-7">
+          <div className="p-5 sm:p-7 lg:p-8">
             {/* Sovereign Geo-Fence Airlock Banner */}
             {geoInfo?.blocked && (
-              <div className="mb-5 bg-rose-500/10 border border-rose-500/30 p-4 rounded-xl text-rose-200 text-xs">
+              <div role="status" className="mb-5 bg-rose-500/[0.06] border-l-2 border-rose-400/70 p-4 text-rose-200 text-xs">
                 <div className="flex items-center gap-2 text-rose-300 font-semibold mb-1.5">
                   <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                   <span>Access Restricted</span>
@@ -377,7 +404,7 @@ export default function ExecutiveAccess() {
 
             {/* Live Aegis Quarantine Banner */}
             {lockoutRemaining > 0 && (
-              <div className="mb-5 bg-rose-500/10 border border-rose-500/30 p-4 rounded-xl text-rose-200 text-xs">
+              <div className="mb-5 bg-rose-500/[0.06] border-l-2 border-rose-400/70 p-4 text-rose-200 text-xs">
                 <div className="flex items-center justify-between font-semibold mb-1.5">
                   <span className="flex items-center gap-2 text-rose-300">
                     <span className="inline-block w-2 h-2 bg-rose-400 rounded-full" />
@@ -395,7 +422,7 @@ export default function ExecutiveAccess() {
 
             {/* Error Message */}
             {error && (
-              <div className="mb-5 bg-rose-500/10 border border-rose-500/25 p-3.5 text-rose-300 text-xs font-medium rounded-xl flex items-start gap-2.5">
+              <div role="alert" className="mb-5 bg-rose-500/[0.06] border-l-2 border-rose-400/70 p-3.5 text-rose-300 text-xs font-medium flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
                 <span className="leading-relaxed">{error}</span>
               </div>
@@ -405,10 +432,11 @@ export default function ExecutiveAccess() {
             {step === 'login' && (
               <form onSubmit={handleLoginSubmit} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label htmlFor="executive-email" className="block text-xs font-medium text-slate-300 mb-1.5">
                     Executive Email <span className="text-rose-400">*</span>
                   </label>
                   <input
+                    id="executive-email"
                     type="email"
                     required
                     value={email}
@@ -420,18 +448,20 @@ export default function ExecutiveAccess() {
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label htmlFor="executive-access-key" className="block text-xs font-medium text-slate-300">
                       Access Key <span className="text-rose-400">*</span>
                     </label>
                     <button
                       type="button"
                       onClick={() => setShowSecretKey(!showSecretKey)}
+                      aria-pressed={showSecretKey}
                       className="text-xs font-medium text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
                     >
                       {showSecretKey ? 'Hide Key' : 'Reveal Key'}
                     </button>
                   </div>
                   <input
+                    id="executive-access-key"
                     type={showSecretKey ? 'text' : 'password'}
                     required
                     value={secretKey}
@@ -443,7 +473,7 @@ export default function ExecutiveAccess() {
 
                 {/* Verification Code Challenge */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label htmlFor="executive-captcha" className="block text-xs font-medium text-slate-300 mb-1.5">
                     Verification Code <span className="text-rose-400">*</span>
                   </label>
                   <div className="flex gap-2 mb-2">
@@ -475,6 +505,7 @@ export default function ExecutiveAccess() {
                     </button>
                   </div>
                   <input
+                    id="executive-captcha"
                     type="text"
                     required
                     value={captchaInput}
@@ -512,27 +543,31 @@ export default function ExecutiveAccess() {
                     Enter the verification code sent to <strong className="text-slate-200">{maskedEmail || 'your authorized email'}</strong>.
                   </p>
                 </div>
+                <label htmlFor="executive-email-otp" className="sr-only">Email verification code</label>
                 <input
+                  id="executive-email-otp"
                   type="text"
                   required
                   maxLength="6"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
                   className="w-full bg-[#090B10] border border-white/[0.14] focus:border-blue-500/60 py-3.5 text-center text-3xl font-mono font-bold tracking-[0.55em] rounded-xl text-white tabular-nums transition focus:outline-none"
                   placeholder="••••••"
                 />
-                <div className="flex gap-2.5">
+                <div className="flex flex-col-reverse sm:flex-row gap-2.5">
                   <button
                     type="button"
                     onClick={() => { setStep('login'); setOtp(''); generateCaptcha(); }}
-                    className="aegis-btn-secondary w-1/3 !min-h-[44px]"
+                    className="aegis-btn-secondary w-full sm:w-1/3 !min-h-[44px]"
                   >
                     Back
                   </button>
                   <button
                     type="submit"
                     disabled={loading || otp.length !== 6 || lockoutRemaining > 0}
-                    className="aegis-btn-primary w-2/3 !min-h-[44px]"
+                    className="aegis-btn-primary w-full sm:w-2/3 !min-h-[44px]"
                   >
                     {loading ? 'Verifying...' : (lockoutRemaining > 0 ? `Locked (${formatLockoutTimer(lockoutRemaining)})` : 'Verify')}
                   </button>
@@ -555,27 +590,31 @@ export default function ExecutiveAccess() {
                   </p>
                 </div>
 
+                <label htmlFor="executive-authenticator-code" className="sr-only">Authenticator verification code</label>
                 <input
+                  id="executive-authenticator-code"
                   type="text"
                   required
                   maxLength="6"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ''))}
                   className="w-full bg-[#090B10] border border-white/[0.14] focus:border-emerald-500/60 py-3.5 text-center text-3xl font-mono font-bold tracking-[0.55em] rounded-xl text-white tabular-nums transition focus:outline-none"
                   placeholder="••••••"
                 />
-                <div className="flex gap-2.5">
+                <div className="flex flex-col-reverse sm:flex-row gap-2.5">
                   <button
                     type="button"
                     onClick={() => { setStep('login'); setMfaCode(''); }}
-                    className="aegis-btn-secondary w-1/3 !min-h-[44px]"
+                    className="aegis-btn-secondary w-full sm:w-1/3 !min-h-[44px]"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={loading || mfaCode.length !== 6 || lockoutRemaining > 0}
-                    className="aegis-btn-primary w-2/3 !min-h-[44px]"
+                    className="aegis-btn-primary w-full sm:w-2/3 !min-h-[44px]"
                   >
                     {loading ? 'Authorizing...' : (lockoutRemaining > 0 ? `Locked (${formatLockoutTimer(lockoutRemaining)})` : 'Authorize Console')}
                   </button>
@@ -583,6 +622,7 @@ export default function ExecutiveAccess() {
               </form>
             )}
           </div>
+          </section>
         </div>
       </main>
 

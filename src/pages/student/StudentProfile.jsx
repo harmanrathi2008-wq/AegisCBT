@@ -103,14 +103,14 @@ export default function StudentProfile() {
   }
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
+    <div className="aegis-student-profile min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
       <div className="aegis-ambient-glow" />
 
       <header className="relative z-10 border-b border-white/[0.08] bg-[#080A0F]/85 backdrop-blur-xl">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <p className="text-xs font-mono uppercase tracking-[0.14em] text-cyan-300">Student Workspace · Account</p>
-            <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">Candidate Profile</h1>
+            <p className="aegis-kicker">Student Workspace · Account</p>
+            <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Candidate Profile</h1>
           </div>
           <div className="flex items-center gap-2.5">
             <Link to="/student/dashboard" className="aegis-btn-secondary">
@@ -129,9 +129,9 @@ export default function StudentProfile() {
         </div>
       </header>
 
-      <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 pt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <main className="aegis-editorial max-w-5xl relative z-10 pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Identity & Editable Fields */}
-        <section className="lg:col-span-7 aurora-border-card-active overflow-hidden">
+        <section aria-labelledby="profile-identity-heading" className="lg:col-span-7 aurora-border-card-active overflow-hidden">
           <div className="aegis-prism-hairline" />
           <div className="p-6 space-y-6">
           <div className="flex items-center gap-4 pb-5 border-b border-white/[0.08]">
@@ -139,24 +139,29 @@ export default function StudentProfile() {
               <User className="w-6 h-6 text-cyan-300" />
             </div>
             <div className="min-w-0">
+              <p id="profile-identity-heading" className="aegis-kicker mb-2">Candidate identity</p>
               <h2 className="text-lg font-semibold text-white truncate">{profile.full_name || 'Candidate'}</h2>
               <p className="text-xs font-mono text-cyan-300 mt-0.5">{student?.application_id || '—'}</p>
               <p className="text-xs text-slate-400 mt-0.5 truncate">{student?.email || '—'}</p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="p-3.5 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.12] border-y border-white/[0.12]">
+            <div className="py-3.5 sm:pr-4">
               <p className="text-[11px] font-medium text-slate-400">Date of Birth</p>
               <p className="font-mono text-sm font-medium text-white mt-1 tabular-nums">{profile.date_of_birth || '—'}</p>
             </div>
-            <div className="p-3.5 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+            <div className="py-3.5 sm:pl-4">
               <p className="text-[11px] font-medium text-slate-400">Registered Category</p>
               <p className="text-sm font-medium text-white capitalize mt-1">{profile.category || '—'}</p>
             </div>
           </div>
 
           <div className="space-y-4">
+            <div className="border-b border-white/[0.1] pb-3">
+              <p className="aegis-kicker">Contact details</p>
+              <p className="text-xs text-slate-400 mt-2">Update the phone number associated with this candidate account.</p>
+            </div>
             <div>
               <label className="text-xs font-medium text-slate-300 mb-1.5 block">Phone Number</label>
               <input
@@ -200,32 +205,32 @@ export default function StudentProfile() {
 
         {/* Right: Performance Summary & Parent Access PIN */}
         <div className="lg:col-span-5 space-y-6">
-          <section className="aegis-card p-6 space-y-4">
+          <section aria-labelledby="profile-performance-heading" className="lg:col-span-5 aegis-card p-6 space-y-4">
             <div className="flex items-center gap-2">
               <Award className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-white">Performance Summary</h3>
+              <h3 id="profile-performance-heading" className="text-sm font-semibold text-white">Performance Summary</h3>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+            <div className="grid grid-cols-2 divide-x divide-y divide-white/[0.12] border-y border-white/[0.12]">
+              <div className="py-3.5 pr-3">
                 <p className="text-[11px] text-slate-400">Total Exams</p>
                 <p className="text-2xl font-bold text-white mt-1 tabular-nums">{stats.totalExams}</p>
               </div>
-              <div className="p-3.5 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+              <div className="py-3.5 pl-3">
                 <p className="text-[11px] text-slate-400">Average Score</p>
                 <p className="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">{stats.averageScore}%</p>
               </div>
-              <div className="p-3.5 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+              <div className="py-3.5 pr-3">
                 <p className="text-[11px] text-slate-400">Best Score</p>
                 <p className="text-2xl font-bold text-cyan-300 mt-1 tabular-nums">{stats.bestScore}%</p>
               </div>
-              <div className="p-3.5 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+              <div className="py-3.5 pl-3">
                 <p className="text-[11px] text-slate-400">Answered</p>
                 <p className="text-2xl font-bold text-white mt-1 tabular-nums">{stats.totalCorrect + stats.totalWrong}</p>
               </div>
             </div>
           </section>
         </div>
-      </div>
+      </main>
     </div>
   )
 }

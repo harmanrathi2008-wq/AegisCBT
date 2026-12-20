@@ -3751,6 +3751,7 @@ HRTA AEGIS`);
                       <button
                         key={item.id}
                         type="button"
+                        aria-current={isActive ? 'page' : undefined}
                         onClick={() => {
                           handleTabChange(item.id);
                           if (item.onSelect) item.onSelect();
@@ -3821,12 +3822,13 @@ HRTA AEGIS`);
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
+              <span className="aegis-kicker">Executive console / workspace</span>
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
                 <span className="truncate">{activeMeta.section}</span>
                 <span className="text-slate-600">/</span>
                 <span className="text-cyan-300 truncate">{activeMeta.title}</span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight truncate mt-0.5">
+              <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight truncate mt-1">
                 {activeMeta.title}
               </h1>
             </div>
@@ -3882,6 +3884,14 @@ HRTA AEGIS`);
         {/* Tab content panels */}
         {activeTab === 'overview' && (
           <div className="space-y-6 animate-fade-in">
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.12] pb-4">
+              <div>
+                <span className="aegis-kicker">Operations / institutional overview</span>
+                <h2 className="text-xl font-semibold text-white mt-1">Platform at a glance</h2>
+                <p className="text-xs text-slate-400 mt-1">Current account, assessment, review, and submission totals.</p>
+              </div>
+              <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">Current values from connected services</span>
+            </div>
             {/* Stat Cards Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <StatCard
@@ -4294,10 +4304,11 @@ HRTA AEGIS`);
 
         {activeTab === 'students' && (
           <div className="space-y-6 animate-fade-in font-sans">
-            <div className="bg-[#10131A] border border-white/[0.08] rounded-2xl overflow-hidden">
-              <div className="border-b border-white/[0.08] px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="bg-[#080d15]/40 border-y border-white/[0.14] overflow-hidden">
+              <div className="border-b border-white/[0.12] px-4 sm:px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
                 <div>
-                  <h2 className="font-semibold text-sm text-white">Candidates Roster</h2>
+                  <span className="aegis-kicker">Academics / candidate accounts</span>
+                  <h2 className="font-semibold text-lg text-white mt-1">Candidates roster</h2>
                   <p className="text-xs text-slate-400 mt-0.5">Browse registered students, edit records, toggle access permissions, or manage exam enrollments.</p>
                 </div>
                 <div className="w-full sm:w-64">
@@ -4317,8 +4328,9 @@ HRTA AEGIS`);
                 ) : students.length === 0 ? (
                   <div className="py-12 text-center text-slate-400 text-xs">No candidates registered yet.</div>
                 ) : (
-                  <table className="w-full text-left text-xs text-slate-300">
-                    <thead className="bg-[#0C0F15] border-b border-white/[0.08] text-slate-400 uppercase font-semibold tracking-wider text-[11px]">
+                  <table className="w-full min-w-[920px] text-left text-xs text-slate-300">
+                    <caption className="sr-only">Candidate accounts with eligibility, access status, and available operations</caption>
+                    <thead className="sticky top-0 z-10 bg-[#080d15] border-b border-white/[0.12] text-slate-400 uppercase font-semibold tracking-wider text-[11px]">
                       <tr>
                         <th className="px-5 py-3">Photo</th>
                         <th className="px-5 py-3">Candidate / App ID</th>
@@ -4432,10 +4444,11 @@ HRTA AEGIS`);
 
         {activeTab === 'exams' && (
           <div className="space-y-6 animate-fade-in font-sans">
-            <div className="bg-[#10131A] border border-white/[0.08] rounded-2xl overflow-hidden">
-              <div className="border-b border-white/[0.08] px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="bg-[#080d15]/40 border-y border-white/[0.14] overflow-hidden">
+              <div className="border-b border-white/[0.12] px-4 sm:px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
                 <div>
-                  <h2 className="font-semibold text-sm text-white">Syllabus Exams Registry</h2>
+                  <span className="aegis-kicker">Academics / assessment lifecycle</span>
+                  <h2 className="font-semibold text-lg text-white mt-1">Syllabus exams registry</h2>
                   <p className="text-xs text-slate-400 mt-0.5">Configure durations, lock or unlock attempts, publish exam visibility, or duplicate templates.</p>
                 </div>
                 <div className="w-full sm:w-64">
@@ -4455,8 +4468,9 @@ HRTA AEGIS`);
                 ) : exams.length === 0 ? (
                   <div className="py-12 text-center text-slate-400 text-xs">No exams configured yet.</div>
                 ) : (
-                  <table className="w-full text-left text-xs text-slate-300">
-                    <thead className="bg-[#0C0F15] border-b border-white/[0.08] text-slate-400 uppercase font-semibold tracking-wider text-[11px]">
+                  <table className="w-full min-w-[1080px] text-left text-xs text-slate-300">
+                    <caption className="sr-only">Configured examinations with schedules, controls, status, and available operations</caption>
+                    <thead className="sticky top-0 z-10 bg-[#080d15] border-b border-white/[0.12] text-slate-400 uppercase font-semibold tracking-wider text-[11px]">
                       <tr>
                         <th className="px-5 py-3">Exam / Subject</th>
                         <th className="px-5 py-3">Duration & Marks</th>
@@ -6062,6 +6076,11 @@ HRTA AEGIS`);
 
         {activeTab === 'results' && (
           <div className="space-y-8 animate-fade-in font-sans">
+            <div className="border-b border-white/[0.12] pb-4">
+              <span className="aegis-kicker">Outcomes / release desk</span>
+              <h2 className="text-xl font-semibold text-white mt-1">Results publishing queue</h2>
+              <p className="text-xs text-slate-400 mt-1">Verify pending evaluations and manage what becomes visible to candidates.</p>
+            </div>
             {/* Stat Cards Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
               <StatCard 
@@ -6096,11 +6115,12 @@ HRTA AEGIS`);
 
             {/* Results Releases Queue */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-              <div className="lg:col-span-2 bg-[#090D16]/40 border border-white/5 rounded-2xl shadow-2xl overflow-hidden relative">
+              <div className="lg:col-span-2 bg-[#090D16]/30 border-y border-white/[0.14] overflow-hidden relative">
                 <div className="absolute top-0 left-0 w-full h-0.5 bg-gradient-to-r from-cyan-500 to-blue-600" />
-                <div className="bg-transparent border-b border-white/5 px-6 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div className="bg-transparent border-b border-white/[0.12] px-4 sm:px-6 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
                   <div>
-                    <h2 className="font-bold uppercase tracking-wider text-xs text-white">📢 Awaiting Results Release</h2>
+                    <span className="aegis-kicker">Queue / publication</span>
+                    <h2 className="font-semibold text-lg text-white mt-1">Awaiting results release</h2>
                     <p className="text-[10px] text-slate-500 mt-1">Review evaluations, assign marks, and instantly publish scores to candidate dashboards & email portals.</p>
                   </div>
                   <span className="bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider">

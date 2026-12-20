@@ -524,12 +524,13 @@ const ExamQuestions = () => {
       <div className="aegis-ambient-glow" />
       
       {/* Header */}
-      <div className="relative z-10 max-w-7xl mx-auto mb-6 flex flex-col md:flex-row justify-between items-start md:items-center bg-[#090D16] p-5 rounded-3xl border border-white/[0.08] gap-4">
+      <div className="relative z-10 max-w-7xl mx-auto mb-6 flex flex-col md:flex-row justify-between items-start md:items-center bg-[#090D16]/45 p-5 rounded-none border-y border-white/[0.12] gap-4">
         <div>
           <Link to="/admin/dashboard" className="text-slate-400 hover:text-white text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1 min-h-[36px]">
             &larr; Back to Command Center
           </Link>
-          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight mt-0.5">Manage Questions: {exam?.title}</h1>
+          <span className="aegis-kicker">Assessment / question authoring</span>
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-1">Manage Questions: {exam?.title}</h1>
         </div>
         <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end flex-wrap">
           <Link
@@ -557,12 +558,15 @@ const ExamQuestions = () => {
         </div>
       </div>
 
-      <div className="relative z-10 max-w-7xl mx-auto flex flex-col lg:flex-row gap-6">
+      <div className="relative z-10 max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(19rem,0.75fr)] gap-7 xl:gap-10">
         
         {/* Left Col: Add Question Form */}
-        <div className="w-full lg:w-7/12 bg-[#090D16] rounded-3xl border border-white/[0.08] overflow-hidden h-fit">
-          <div className="bg-white/[0.04] border-b border-white/[0.08] text-white px-6 py-4 font-bold flex justify-between items-center">
-            <span className="text-sm uppercase tracking-wider">{editingQuestion ? `Edit Question (Q.${questions.indexOf(editingQuestion) + 1})` : 'Add New Question'}</span>
+        <section className="w-full bg-[#080d15]/65 border-y border-white/[0.14] overflow-hidden h-fit">
+          <div className="bg-[#0d1420] border-b border-white/[0.12] text-white px-5 sm:px-6 py-4 flex justify-between items-center gap-4">
+            <div>
+              <span className="aegis-kicker">Authoring / question record</span>
+              <h2 className="text-base font-semibold mt-1">{editingQuestion ? `Edit Question (Q.${questions.indexOf(editingQuestion) + 1})` : 'Add New Question'}</h2>
+            </div>
             {editingQuestion && (
               <button type="button" onClick={resetForm} className="bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer">
                 Cancel Edit
@@ -570,9 +574,13 @@ const ExamQuestions = () => {
             )}
           </div>
           
-          <form onSubmit={handleSaveQuestion} className="p-5 sm:p-6 space-y-6">
+          <form onSubmit={handleSaveQuestion} className="p-5 sm:p-7 space-y-6">
             
             {/* Type & Topic row */}
+            <div className="border-b border-white/[0.1] pb-3">
+              <span className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-500">01 / Question identity</span>
+              <p className="text-xs text-slate-400 mt-1">Choose the response format and the chapter for this question.</p>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">Question Type</label>
@@ -602,6 +610,10 @@ const ExamQuestions = () => {
             </div>
 
             {/* Question Text */}
+            <div className="border-b border-white/[0.1] pb-3">
+              <span className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-500">02 / Prompt and source material</span>
+              <p className="text-xs text-slate-400 mt-1">Write the prompt and optionally attach its supporting image.</p>
+            </div>
             <div>
               <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">Question Text</label>
               <textarea 
@@ -664,8 +676,8 @@ const ExamQuestions = () => {
             </div>
 
             {/* Dynamic Inputs based on Type */}
-            <div className="bg-black p-4 sm:p-5 rounded-2xl border border-white/[0.08]">
-              <h3 className="text-xs font-bold text-emerald-400 mb-3 uppercase tracking-wider">
+            <div className="bg-black/25 p-4 sm:p-5 border-y border-white/[0.12]">
+              <h3 className="text-xs font-bold text-emerald-300 mb-3 uppercase tracking-wider">
                 {questionType === 'subjective' ? 'Subjective Question Configuration' : 'Options & Answer Key'}
               </h3>
 
@@ -838,17 +850,25 @@ const ExamQuestions = () => {
               {saving ? 'Saving & Uploading...' : editingQuestion ? 'Update Question' : 'Add Question to Exam'}
             </button>
           </form>
-        </div>
+        </section>
 
         {/* Right Col: Question List */}
-        <div className="w-full lg:w-5/12 space-y-4 lg:h-[calc(100vh-140px)] lg:overflow-y-auto pr-1 custom-scrollbar">
+        <aside aria-label="Saved exam questions" className="w-full border-t lg:border-t-0 lg:border-l border-white/[0.12] lg:pl-6 pt-4 lg:pt-0 lg:h-[calc(100vh-140px)] lg:overflow-y-auto pr-1 custom-scrollbar">
+          <div className="flex items-end justify-between gap-3 mb-2 pb-4 border-b border-white/[0.12]">
+            <div>
+              <span className="aegis-kicker">Assessment / question index</span>
+              <h2 className="text-lg font-semibold text-white mt-1">Saved questions</h2>
+            </div>
+            <span className="text-2xl font-semibold text-white tabular-nums">{questions.length}</span>
+          </div>
+          <div className="space-y-0">
           {questions.length === 0 ? (
-            <div className="bg-[#090D16] p-8 text-center text-slate-400 border border-white/[0.08] rounded-3xl text-sm">
+            <div className="py-10 text-slate-400 border-b border-dashed border-white/[0.14] text-sm">
               No questions added yet. Start by using the form.
             </div>
           ) : (
             questions.map((q, index) => (
-              <div key={q.id} className={`bg-[#090D16] p-4 rounded-2xl border relative group transition-all ${editingQuestion?.id === q.id ? 'border-emerald-400/60 bg-emerald-500/5' : 'border-white/[0.08] hover:border-white/20'}`}>
+              <article key={q.id} className={`py-4 border-b relative group transition-colors ${editingQuestion?.id === q.id ? 'border-emerald-400/50 bg-emerald-500/[0.04]' : 'border-white/[0.1] hover:bg-white/[0.025]'}`}>
                 
                 <div className="flex justify-between items-start mb-2.5">
                   <span className="bg-white/[0.08] text-white text-xs font-bold px-2.5 py-1 rounded-full border border-white/10">Q.{index + 1}</span>
@@ -871,14 +891,15 @@ const ExamQuestions = () => {
                   </div>
                 )}
                 
-                <div className="bg-black p-2.5 rounded-xl text-xs border border-white/[0.08] flex justify-between items-center gap-2">
+                <div className="bg-black/50 p-2.5 text-xs border-y border-white/[0.1] flex flex-wrap justify-between items-center gap-2">
                   <span className="font-semibold text-slate-400 truncate">Key: <span className="text-emerald-400">{formatCorrectAnswerString(q.correct_answer, q.question_type)}</span></span>
                   <span className="font-mono font-bold text-slate-300 shrink-0">[+{q.positive_marks} / -{q.negative_marks}]</span>
                 </div>
-              </div>
+              </article>
             ))
           )}
-        </div>
+          </div>
+        </aside>
 
       </div>
 

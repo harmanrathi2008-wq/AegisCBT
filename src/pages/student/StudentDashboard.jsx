@@ -304,7 +304,7 @@ export default function StudentDashboard() {
     : 'HR';
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-white overflow-x-clip relative">
+    <div className="aegis-student-dashboard min-h-screen bg-[#080A0F] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-white overflow-x-clip relative">
       <div className="aegis-ambient-glow" />
 
       {/* =========================================================================
@@ -649,15 +649,15 @@ export default function StudentDashboard() {
           {enrolledBatches.length === 0 ? (
             <div className="max-w-5xl mx-auto space-y-8">
               {/* Passcode Activation Card */}
-              <section className="aurora-border-card-active overflow-hidden">
+              <section aria-labelledby="batch-activation-heading" className="aurora-border-card-active overflow-hidden">
                 <div className="aegis-prism-hairline" />
                 <div className="p-6 sm:p-8">
                 <div className="max-w-2xl">
-                  <p className="text-xs font-medium text-amber-400 flex items-center gap-1.5">
+                  <p className="aegis-kicker text-amber-400">
                     <Lock className="w-3.5 h-3.5" />
                     <span>Batch Activation Required</span>
                   </p>
-                  <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-2 leading-tight">
+                  <h1 id="batch-activation-heading" className="aegis-display text-3xl sm:text-4xl text-white mt-3">
                     Unlock your academic preparation workspace.
                   </h1>
                   <p className="mt-2.5 text-sm text-slate-400 leading-relaxed">
@@ -785,13 +785,13 @@ export default function StudentDashboard() {
             ================================================================= */
             <div className="space-y-6 max-w-6xl mx-auto">
               {/* 1. ACTIVE BATCH SUMMARY BANNER */}
-              <section className="aurora-border-card-active overflow-hidden">
+              <section aria-labelledby="active-batch-heading" className="aurora-border-card-active overflow-hidden">
                 <div className="aegis-prism-hairline" />
                 <div className="p-6">
                 <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
                   {/* Left: Batch Identity */}
                   <div className="min-w-0">
-                    <p className="text-xs font-mono uppercase tracking-[0.14em] text-cyan-300 font-medium">
+                    <p className="aegis-kicker">
                       Active Batch
                       {(workspace?.batch?.targetExam || activeBatchObj?.class_name) && (
                         <>
@@ -802,7 +802,7 @@ export default function StudentDashboard() {
                         </>
                       )}
                     </p>
-                    <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-1.5 truncate">
+                    <h1 id="active-batch-heading" className="aegis-display text-3xl sm:text-4xl text-white mt-2 truncate">
                       {workspace?.batch?.title || activeBatchObj?.title || 'Active Batch'}
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-400 mt-1">
@@ -882,12 +882,12 @@ export default function StudentDashboard() {
               {/* 2. PRIMARY ROW: STUDY MODULES · PROGRESS · TODAY'S MISSION */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 {/* 2A. STUDY MODULES (4 COLS) */}
-                <section className="lg:col-span-4 aegis-card p-5 flex flex-col justify-between">
+                <section aria-labelledby="student-modules-heading" className="lg:col-span-4 aegis-card p-5 flex flex-col justify-between">
                   <div>
-                    <h2 className="text-sm font-semibold text-white">Study Modules</h2>
+                    <h2 id="student-modules-heading" className="text-sm font-semibold text-white">Study Modules</h2>
                     <p className="text-xs text-slate-400 mt-0.5 mb-4">Quick access to your active batch resources</p>
 
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5">
                       {[
                         { key: 'classes', title: 'Classes', desc: 'Live & recorded', Icon: Play, tone: 'text-cyan-300 bg-cyan-500/12' },
                         { key: 'assignments', title: 'Assignments', desc: 'Practice & submit', Icon: FileText, tone: 'text-slate-200 bg-white/[0.06]' },
@@ -902,16 +902,16 @@ export default function StudentDashboard() {
                             key={mod.key}
                             type="button"
                             onClick={() => handleNavigateModule(mod.key)}
-                            className="rounded-xl bg-[#0B0E14] hover:bg-[#141824] border border-white/[0.07] hover:border-white/[0.16] p-3.5 text-left transition-colors group cursor-pointer"
+                            className="min-w-0 flex items-center gap-3 border-b border-white/[0.1] py-3 text-left transition-colors group cursor-pointer hover:bg-white/[0.025]"
                           >
-                            <div className="flex items-center justify-between">
-                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${mod.tone}`}>
-                                <ModIcon className="w-4 h-4" />
-                              </div>
-                              <ArrowRight className="w-3.5 h-3.5 text-slate-600 group-hover:text-slate-300 transition-colors" />
+                            <div className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 ${mod.tone}`}>
+                              <ModIcon className="w-4 h-4" />
                             </div>
-                            <p className="text-xs font-semibold text-white mt-3">{mod.title}</p>
-                            <p className="text-[11px] text-slate-400 mt-0.5 truncate">{mod.desc}</p>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-white">{mod.title}</p>
+                              <p className="text-[11px] text-slate-400 mt-0.5 truncate">{mod.desc}</p>
+                            </div>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-600 group-hover:text-cyan-300 transition-colors shrink-0" />
                           </button>
                         );
                       })}
@@ -920,11 +920,11 @@ export default function StudentDashboard() {
                 </section>
 
                 {/* 2B. YOUR PROGRESS (5 COLS) */}
-                <section className="lg:col-span-5 aegis-card p-5 flex flex-col justify-between">
+                <section aria-labelledby="student-performance-heading" className="lg:col-span-5 aegis-card p-5 flex flex-col justify-between">
                   <div>
                     <div className="flex items-center justify-between mb-4">
                       <div>
-                        <h2 className="text-sm font-semibold text-white">Performance Overview</h2>
+                        <h2 id="student-performance-heading" className="text-sm font-semibold text-white">Performance Overview</h2>
                         <p className="text-xs text-slate-400 mt-0.5">Accuracy and weekly score trajectory</p>
                       </div>
                       <Link to="/student/results" className="text-xs font-medium text-cyan-300 hover:text-white transition-colors">
@@ -1003,12 +1003,12 @@ export default function StudentDashboard() {
                 </section>
 
                 {/* 2C. TODAY'S MISSION (3 COLS) */}
-                <section className="lg:col-span-3 aegis-card p-5 flex flex-col justify-between">
+                <section aria-labelledby="student-focus-heading" className="lg:col-span-3 aegis-card p-5 flex flex-col justify-between">
                   <div>
-                    <h2 className="text-sm font-semibold text-white">Today&apos;s Focus</h2>
+                    <h2 id="student-focus-heading" className="text-sm font-semibold text-white">Today&apos;s Focus</h2>
                     <p className="text-xs text-slate-400 mt-0.5 mb-4">Scheduled target for this session</p>
 
-                    <div className="p-3.5 rounded-xl bg-[#0B0E14] border border-white/[0.07] mb-3.5">
+                    <div className="border-l-2 border-blue-400/50 pl-3.5 py-1 mb-3.5">
                       <p className="text-xs font-semibold text-white">{workspace?.todaysMission?.subject || 'No Active Target'}</p>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">{workspace?.todaysMission?.topic || 'No assigned module yet'}</p>
                       <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mt-2.5 tabular-nums">
@@ -1027,7 +1027,7 @@ export default function StudentDashboard() {
                     <div className="space-y-2 mb-4">
                       {workspace?.todaysMission?.tasks && workspace.todaysMission.tasks.length > 0 ? (
                         workspace.todaysMission.tasks.map(t => (
-                          <div key={t.id} className="flex items-center gap-2.5 text-xs text-slate-300 px-2.5 py-2 rounded-lg bg-[#0B0E14] border border-white/[0.06]">
+                          <div key={t.id} className="flex items-center gap-2.5 text-xs text-slate-300 px-0 py-2 border-b border-white/[0.08]">
                             <div className={`w-3.5 h-3.5 rounded-full border shrink-0 ${t.isDone ? 'bg-blue-500 border-blue-400' : 'border-slate-600'}`} />
                             <div className="truncate flex-1">
                               <p className="font-medium text-slate-200 truncate">{t.title}</p>
@@ -1036,7 +1036,7 @@ export default function StudentDashboard() {
                           </div>
                         ))
                       ) : (
-                        <div className="p-3 text-center text-xs text-slate-500 bg-[#0B0E14] rounded-xl border border-white/[0.06]">
+                        <div className="p-3 text-xs text-slate-500 border-l border-white/[0.16]">
                           All current targets completed.
                         </div>
                       )}

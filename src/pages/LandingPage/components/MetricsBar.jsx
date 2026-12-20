@@ -36,8 +36,8 @@ const MetricsBar = () => {
 
   return (
     <div className="py-8 relative z-10">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="aurora-border-card rounded-3xl p-6 sm:p-8 shadow-[0_20px_50px_rgba(0,0,0,0.65)] relative overflow-hidden">
+      <div className="aegis-editorial">
+        <div className="aurora-border-card p-6 sm:p-8 relative overflow-hidden">
           <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/[0.08]">
             <div className="flex items-center gap-2">
               <span className="h-1.5 w-6 rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" />
@@ -55,7 +55,7 @@ const MetricsBar = () => {
             {pillars.map((item) => (
               <div
                 key={item.id}
-                className="group relative flex flex-col justify-between space-y-2.5 p-4 rounded-2xl bg-gradient-to-b from-[#0f1522]/90 to-[#060910]/95 border border-white/[0.1] hover:border-cyan-400/45 shadow-[0_8px_20px_-10px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.12)] hover:-translate-y-1 transition-all duration-200"
+                className="group relative flex flex-col justify-between space-y-2.5 border-l border-white/10 pl-4 py-3 hover:border-cyan-400/45 transition-colors duration-200"
               >
                 <div className="flex items-center justify-between">
                   <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-400/25 text-[10px] font-mono font-bold tracking-widest text-cyan-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]">

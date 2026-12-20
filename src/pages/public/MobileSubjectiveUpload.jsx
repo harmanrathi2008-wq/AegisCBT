@@ -369,7 +369,7 @@ export default function MobileSubjectiveUpload() {
     <div className="min-h-screen bg-[#0C0D10] text-white flex flex-col selection:bg-blue-500 selection:text-white relative">
       <div className="aegis-ambient-glow" />
       {/* Header */}
-      <header className="bg-[#0C0D10]/90 backdrop-blur-xl border-b border-white/10 px-4 py-3 sticky top-0 z-20 flex items-center justify-between shadow-md">
+      <header className="bg-[#080d15]/88 backdrop-blur-lg border-b border-white/10 px-4 py-3 sticky top-0 z-20 flex items-center justify-between">
         <div className="flex items-center space-x-2.5">
           <img 
             src="/assets/brand/aegis-emblem.png" 
@@ -382,6 +382,7 @@ export default function MobileSubjectiveUpload() {
           </div>
         </div>
         <button 
+          type="button"
           onClick={fetchSessionData}
           className="p-1.5 text-zinc-400 hover:text-white bg-white/[0.05] border border-white/10 rounded-lg transition"
           title="Refresh session"
@@ -391,7 +392,7 @@ export default function MobileSubjectiveUpload() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 p-4 max-w-lg mx-auto w-full space-y-4">
+      <main className="aegis-editorial flex-1 p-4 max-w-lg mx-auto w-full space-y-4">
         {/* Candidate & Question Context Card */}
         <div className="aurora-border-card p-5 shadow-sm">
           <div className="flex items-center justify-between text-xs text-zinc-400 mb-1">
@@ -463,15 +464,17 @@ export default function MobileSubjectiveUpload() {
 
                 <div className="grid grid-cols-1 gap-2.5 pt-2">
                   <button
+                    type="button"
                     onClick={() => fileInputCameraRef.current?.click()}
-                    className="apple-pill-btn w-full !py-3.5 text-xs flex items-center justify-center space-x-2 cursor-pointer"
+                    className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 border border-cyan-200/55 bg-gradient-to-r from-cyan-200 to-emerald-200 px-4 py-3 text-xs font-bold tracking-wide text-slate-950 transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 cursor-pointer"
                   >
                     <Camera className="w-4 h-4 text-black" />
                     <span>Take Photo with Camera</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => fileInputGalleryRef.current?.click()}
-                    className="apple-pill-btn-outline w-full !py-3 text-xs flex items-center justify-center space-x-2 cursor-pointer"
+                    className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 border border-white/15 px-4 py-3 text-xs font-semibold text-slate-300 transition hover:border-cyan-300/40 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 cursor-pointer"
                   >
                     <ImageIcon className="w-4 h-4 text-cyan-400" />
                     <span>Select {remainingSlots > 1 ? `up to ${remainingSlots} Photos` : 'Photo'} from Gallery</span>
@@ -515,7 +518,7 @@ export default function MobileSubjectiveUpload() {
 
             {/* Status & Progress Bar */}
             {(optimizing || uploading) && (
-              <div className="space-y-2 bg-black p-3 rounded-xl border border-white/[0.08]">
+              <div role="status" aria-live="polite" className="space-y-2 border-y border-white/[0.08] bg-black/35 p-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-cyan-400 font-semibold">{statusMessage}</span>
                   {uploading && <span className="font-mono text-white">{uploadProgress}%</span>}
@@ -532,6 +535,7 @@ export default function MobileSubjectiveUpload() {
             {/* Action Buttons */}
             <div className="flex items-center space-x-3 pt-1">
               <button
+                type="button"
                 onClick={cancelSelection}
                 disabled={optimizing || uploading}
                 className="flex-1 min-h-[44px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 disabled:opacity-50 text-white font-semibold py-2.5 rounded-full text-xs transition"
@@ -539,6 +543,7 @@ export default function MobileSubjectiveUpload() {
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleOptimizeAndUpload}
                 disabled={optimizing || uploading}
                 className="flex-[2] min-h-[44px] bg-white hover:bg-neutral-200 disabled:opacity-50 text-black font-bold py-2.5 rounded-full text-xs flex items-center justify-center space-x-2 transition active:scale-[0.98]"

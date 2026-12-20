@@ -18,17 +18,7 @@ import {
 
 // Soft centered radial canvas backdrop
 const PrismMidnightCanvas = React.memo(() => (
-  <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-[#080A0F]">
-    {/* Centered Crystal Emblem Prism Radial Bloom behind hero & composer */}
-    <div
-      className="absolute top-[46%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[980px] h-[660px] rounded-full pointer-events-none"
-      style={{
-        background:
-          'radial-gradient(ellipse 62% 56% at 44% 50%, rgba(37, 99, 235, 0.30) 0%, rgba(6, 182, 212, 0.22) 42%, rgba(16, 185, 129, 0.14) 68%, transparent 86%)',
-        filter: 'blur(46px)'
-      }}
-    />
-  </div>
+  <div className="aegis-ai-chat-atmosphere fixed inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true" />
 ));
 
 function StarterIcon({ name }) {
@@ -471,7 +461,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
   const renderComposerOrGuard = () => {
     if (isAccessDenied) {
       return (
-        <div className="w-full max-w-[680px] mx-auto bg-[#1B1D22]/95 border border-rose-500/25 rounded-[24px] p-5">
+        <div className="aegis-ai-chat-guard w-full max-w-[680px] mx-auto bg-[#1B1D22]/95 border border-rose-500/25 p-5">
           <div className="flex items-start gap-3.5">
             <div className="p-2.5 rounded-2xl bg-rose-500/10 text-rose-400 shrink-0">
               <ShieldAlert className="w-5 h-5" />
@@ -492,7 +482,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
 
     if (aiLockout) {
       return (
-        <div className="w-full max-w-[680px] mx-auto bg-[#1B1D22]/95 border border-amber-500/25 rounded-[24px] p-5">
+        <div className="aegis-ai-chat-guard w-full max-w-[680px] mx-auto bg-[#1B1D22]/95 border border-amber-500/25 p-5">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
               <div className="p-2.5 rounded-2xl bg-amber-500/10 text-amber-400 shrink-0">
@@ -525,7 +515,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
           <div
             role="status"
             aria-live="polite"
-            className="w-full max-w-[680px] mx-auto bg-[#1B1D22]/95 border border-amber-500/30 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3"
+            className="aegis-ai-chat-guard w-full max-w-[680px] mx-auto bg-[#1B1D22]/95 border border-amber-500/30 px-4 py-2.5 flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2.5 text-xs text-amber-200 min-w-0">
               <Clock className="w-4 h-4 text-amber-400 shrink-0" />
@@ -555,7 +545,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
   };
 
   return (
-    <div className="relative h-full min-h-screen w-full text-[#ECEEF2] flex flex-col font-sans selection:bg-[#7CA8FF]/30 selection:text-white overflow-hidden bg-[#0C0D10]">
+    <div className="aegis-ai-chat relative h-full min-h-screen w-full text-[#ECEEF2] flex flex-col font-sans selection:bg-[#7CA8FF]/30 selection:text-white overflow-hidden bg-[#0C0D10]">
       <PrismMidnightCanvas />
 
       {/* Sleek Left Sidebar */}
@@ -597,9 +587,9 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
 
         {!hasMessages ? (
           /* Centered Empty-State Hero Layout */
-          <main className="flex-1 w-full overflow-y-auto flex flex-col items-center justify-center px-4 sm:px-6 pb-14 pt-4">
-            <div className="w-full max-w-[680px] mx-auto flex flex-col items-center">
-              <h1 className="text-[28px] sm:text-[34px] font-normal tracking-tight text-[#ECEEF2] text-center mb-7 text-balance">
+          <main className="aegis-ai-chat-empty flex-1 w-full overflow-y-auto flex flex-col items-center justify-center px-4 sm:px-6 pb-14 pt-4">
+            <div className="aegis-ai-chat-intro w-full max-w-[680px] mx-auto flex flex-col items-center">
+              <h1 className="aegis-ai-chat-title text-[28px] sm:text-[34px] font-normal tracking-tight text-[#ECEEF2] text-center mb-7 text-balance">
                 Where should we start{firstName && firstName !== 'Student' ? `, ${firstName}` : ''}?
               </h1>
 
@@ -608,7 +598,7 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
 
               {/* Starter Prompt Suggestions */}
               {!isAccessDenied && !aiLockout && (
-                <div className="w-full max-w-[540px] mt-8 space-y-1">
+                <div className="aegis-ai-chat-starters w-full max-w-[540px] mt-8 space-y-1">
                   {STARTER_PROMPTS.map((starter) => (
                     <button
                       key={starter.id}

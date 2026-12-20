@@ -27,7 +27,6 @@ import {
 import '../../styles/landing.css';
 import InstitutionalFooter from '../LandingPage/components/InstitutionalFooter';
 import { formatMinorCurrency } from '../../lib/printableDocument';
-import { AegisSegmented3D } from '../../components/ui/Tactile3D';
 
 
 
@@ -215,44 +214,54 @@ const VerifyScorecardSearch = () => {
               'radial-gradient(ellipse 65% 60% at 45% 0%, rgba(37,99,235,0.24) 0%, rgba(6,182,212,0.18) 45%, rgba(16,185,129,0.12) 72%, transparent 100%)',
           }}
         />
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-white text-xs font-semibold mb-4 backdrop-blur-xl">
+        <div className="aegis-editorial max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-left relative z-10">
+          <div className="aegis-kicker mb-4">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             <span className="tracking-wide">Institutional Cryptographic Verification Gate</span>
           </div>
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight">
+          <h1 className="aegis-display text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight">
             {verifyMode === 'receipt' ? 'Fee Receipt Authenticity Verification' : 'Scorecard Authenticity Verification'}
           </h1>
-          <p className="mt-3 text-zinc-400 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
+          <p className="mt-3 text-zinc-400 text-sm sm:text-base max-w-2xl leading-relaxed">
             {verifyMode === 'receipt'
               ? 'Verify official institutional batch fee receipts, applied fee waivers, and live settlement status directly against the server ledger.'
               : 'Verify official examination scorecards, performance metrics, and digital authenticity seals issued by the HRTA AEGIS.'}
           </p>
 
-          {/* Machined 3D Mode Switcher */}
-          <div className="mt-6 flex justify-center">
-            <AegisSegmented3D
-              value={verifyMode}
-              onChange={(m) => {
-                setVerifyMode(m);
-                setErrorMsg('');
-              }}
-              options={[
-                { value: 'scorecard', label: 'Verify Scorecard', icon: Award },
-                { value: 'receipt', label: 'Verify Fee Receipt', icon: Receipt },
-              ]}
-            />
+          {/* Verification mode tabs */}
+          <div className="mt-6 flex justify-start">
+            <div role="group" aria-label="Choose what to verify" className="flex flex-wrap gap-x-6 border-b border-white/10">
+              <button
+                type="button"
+                aria-pressed={verifyMode === 'scorecard'}
+                onClick={() => { setVerifyMode('scorecard'); setErrorMsg(''); }}
+                className={`min-h-11 inline-flex items-center gap-2 border-b-2 px-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 ${verifyMode === 'scorecard' ? 'border-cyan-300 text-white' : 'border-transparent text-slate-500 hover:text-white'}`}
+              >
+                <Award className="h-3.5 w-3.5" />
+                Verify Scorecard
+              </button>
+              <button
+                type="button"
+                aria-pressed={verifyMode === 'receipt'}
+                onClick={() => { setVerifyMode('receipt'); setErrorMsg(''); }}
+                className={`min-h-11 inline-flex items-center gap-2 border-b-2 px-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 ${verifyMode === 'receipt' ? 'border-cyan-300 text-white' : 'border-transparent text-slate-500 hover:text-white'}`}
+              >
+                <Receipt className="h-3.5 w-3.5" />
+                Verify Fee Receipt
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
       {/* Main Verification Container */}
-      <main className="flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10">
+      <main className="aegis-editorial flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10">
         
         {/* Verification Form Card */}
         {verifyMode === 'receipt' ? (
           <div className="aurora-border-card p-6 sm:p-10 mb-10 shadow-2xl">
             <form
+              id="receipt-verification-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 executeReceiptVerification(receiptNumber);
@@ -270,11 +279,12 @@ const VerifyScorecardSearch = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
+                <label htmlFor="receipt-number" className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
                   <Hash className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Receipt Number *</span>
                 </label>
                 <input
+                  id="receipt-number"
                   type="text"
                   required
                   placeholder="e.g. AEGIS-REC-20260401-A1B2C3D4"
@@ -296,7 +306,7 @@ const VerifyScorecardSearch = () => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="apple-pill-btn !py-3 !px-8 text-sm flex items-center space-x-2 cursor-pointer disabled:opacity-50"
+                  className="min-h-[48px] inline-flex items-center justify-center gap-3 border border-emerald-200/55 bg-gradient-to-r from-cyan-200 via-cyan-300 to-emerald-200 px-6 py-3 text-sm font-bold tracking-wide text-slate-950 shadow-[0_0_26px_rgba(0,207,255,0.16)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {loading ? (
                     <span className="flex items-center space-x-2">
@@ -315,7 +325,7 @@ const VerifyScorecardSearch = () => {
           </div>
         ) : (
         <div className="aurora-border-card p-6 sm:p-10 mb-10 shadow-2xl">
-          <form onSubmit={handleVerifySubmit} className="space-y-6">
+          <form id="scorecard-verification-form" onSubmit={handleVerifySubmit} className="space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
               <span className="text-xs font-bold tracking-widest text-zinc-300 uppercase flex items-center space-x-2">
                 <Search className="w-4 h-4 text-cyan-400" />
@@ -329,11 +339,12 @@ const VerifyScorecardSearch = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               {/* Candidate Name */}
               <div>
-                <label className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
+                <label htmlFor="scorecard-candidate-name" className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
                   <User className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Candidate Full Name</span>
                 </label>
                 <input
+                  id="scorecard-candidate-name"
                   type="text"
                   placeholder="e.g. Candidate Name"
                   value={candidateName}
@@ -345,11 +356,12 @@ const VerifyScorecardSearch = () => {
 
               {/* Application ID / Roll Number */}
               <div>
-                <label className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
+                <label htmlFor="scorecard-roll-number" className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
                   <Hash className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Application ID / Roll Number</span>
                 </label>
                 <input
+                  id="scorecard-roll-number"
                   type="text"
                   placeholder="e.g. HRTA202600124"
                   value={rollNumber}
@@ -361,11 +373,12 @@ const VerifyScorecardSearch = () => {
 
               {/* Date of Birth */}
               <div>
-                <label className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
+                <label htmlFor="scorecard-dob" className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
                   <Calendar className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Date of Birth *</span>
                 </label>
                 <input
+                  id="scorecard-dob"
                   type="date"
                   required
                   value={dob}
@@ -377,11 +390,12 @@ const VerifyScorecardSearch = () => {
 
               {/* Target Examination Selection */}
               <div>
-                <label className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
+                <label htmlFor="scorecard-exam" className="block text-xs font-bold text-zinc-300 uppercase mb-2 flex items-center space-x-1.5">
                   <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Target Examination</span>
                 </label>
                 <select
+                  id="scorecard-exam"
                   value={selectedExamId}
                   onChange={(e) => setSelectedExamId(e.target.value)}
                   className="w-full bg-[#0c0d12] border border-white/20 focus:border-cyan-400 focus:bg-white/[0.08] rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none transition-all"
@@ -408,7 +422,7 @@ const VerifyScorecardSearch = () => {
               <button
                 type="submit"
                 disabled={loading}
-                className="apple-pill-btn !py-3 !px-8 text-sm flex items-center space-x-2 cursor-pointer disabled:opacity-50"
+                className="min-h-[48px] inline-flex items-center justify-center gap-3 border border-emerald-200/55 bg-gradient-to-r from-cyan-200 via-cyan-300 to-emerald-200 px-6 py-3 text-sm font-bold tracking-wide text-slate-950 shadow-[0_0_26px_rgba(0,207,255,0.16)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading ? (
                   <span className="flex items-center space-x-2">

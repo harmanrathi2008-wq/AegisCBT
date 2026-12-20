@@ -348,8 +348,8 @@ export default function StudentApply() {
               'radial-gradient(ellipse 65% 60% at 45% 0%, rgba(37,99,235,0.24) 0%, rgba(6,182,212,0.18) 45%, rgba(16,185,129,0.12) 72%, transparent 100%)',
           }}
         />
-        <div className="max-w-3xl mx-auto px-4 text-center space-y-4 relative z-10">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-white text-xs font-semibold backdrop-blur-xl">
+        <div className="aegis-editorial max-w-3xl mx-auto px-4 text-left space-y-4 relative z-10">
+          <div className="aegis-kicker">
             <Sparkles className="w-4 h-4 text-cyan-400" />
             <span className="tracking-wide">Official Candidate Enrollment</span>
           </div>
@@ -358,32 +358,32 @@ export default function StudentApply() {
             Student Registration Portal
           </h1>
 
-          <p className="text-xs sm:text-sm text-zinc-400 max-w-xl mx-auto leading-relaxed">
+          <p className="text-xs sm:text-sm text-zinc-400 max-w-xl leading-relaxed">
             Submit your verified academic details to register with the HRTA AEGIS. Permanent credentials are dispatched upon administrative review.
           </p>
 
           {/* Progress Indicators */}
-          <div className="flex items-center justify-center gap-3 pt-2">
-            <div className={`flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold transition-all ${step === 'form' ? 'bg-white text-black font-bold' : 'bg-white/[0.04] border border-white/10 text-zinc-400'}`}>
+          <ol aria-label="Candidate enrollment progress" className="flex flex-wrap items-center justify-start gap-x-3 gap-y-1 pt-4 border-t border-white/10 max-w-3xl mx-auto px-4">
+            <li aria-current={step === 'form' ? 'step' : undefined} className={`flex items-center gap-2 px-1 py-2 border-b-2 text-xs font-semibold transition-all ${step === 'form' ? 'border-cyan-300 text-white font-bold' : 'border-transparent text-zinc-500'}`}>
               <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${step === 'form' ? 'bg-black text-white' : 'bg-zinc-800 text-zinc-400'}`}>1</span>
               <span>Details</span>
-            </div>
-            <span className="text-zinc-600">→</span>
-            <div className={`flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold transition-all ${step === 'otp' ? 'bg-white text-black font-bold' : 'bg-white/[0.04] border border-white/10 text-zinc-400'}`}>
+            </li>
+            <li aria-hidden="true" className="text-zinc-600">→</li>
+            <li aria-current={step === 'otp' ? 'step' : undefined} className={`flex items-center gap-2 px-1 py-2 border-b-2 text-xs font-semibold transition-all ${step === 'otp' ? 'border-cyan-300 text-white font-bold' : 'border-transparent text-zinc-500'}`}>
               <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${step === 'otp' ? 'bg-black text-white' : 'bg-zinc-800 text-zinc-400'}`}>2</span>
               <span>Verify Email</span>
-            </div>
-            <span className="text-zinc-600">→</span>
-            <div className={`flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold transition-all ${step === 'success' ? 'bg-emerald-400 text-black font-bold' : 'bg-white/[0.04] border border-white/10 text-zinc-400'}`}>
+            </li>
+            <li aria-hidden="true" className="text-zinc-600">→</li>
+            <li aria-current={step === 'success' ? 'step' : undefined} className={`flex items-center gap-2 px-1 py-2 border-b-2 text-xs font-semibold transition-all ${step === 'success' ? 'border-emerald-300 text-emerald-100 font-bold' : 'border-transparent text-zinc-500'}`}>
               <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${step === 'success' ? 'bg-black text-emerald-400' : 'bg-zinc-800 text-zinc-400'}`}>3</span>
               <span>Reference ID</span>
-            </div>
-          </div>
+            </li>
+          </ol>
         </div>
       </div>
 
       {/* Main Form Container */}
-      <main className="flex-grow max-w-2xl mx-auto w-full px-4 sm:px-6 py-12 z-10">
+      <main className="aegis-editorial flex-grow max-w-2xl mx-auto w-full px-4 sm:px-6 py-12 z-10">
         
         {/* Error Notification Alert */}
         {error && (
@@ -583,7 +583,7 @@ export default function StudentApply() {
               <button
                 type="submit"
                 disabled={loading}
-                className="apple-pill-btn w-full !py-3.5 text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="min-h-[50px] w-full inline-flex items-center justify-center gap-3 border border-cyan-200/55 bg-gradient-to-r from-cyan-200 via-cyan-300 to-emerald-200 px-5 py-3 text-sm font-bold tracking-wide text-slate-950 shadow-[0_0_28px_rgba(0,207,255,0.16)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading ? (
                   <>
@@ -617,11 +617,15 @@ export default function StudentApply() {
 
             <form onSubmit={handleOtpVerify} className="space-y-6 max-w-sm mx-auto">
               <div>
+                <label htmlFor="enrollment-email-otp" className="sr-only">Six-digit email verification code</label>
                 <input
+                  id="enrollment-email-otp"
                   type="text"
                   maxLength={6}
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   placeholder="• • • • • •"
                   autoFocus
                   required
@@ -658,7 +662,7 @@ export default function StudentApply() {
               <button
                 type="submit"
                 disabled={loading || otp.length !== 6}
-                className="apple-pill-btn w-full !py-3.5 text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="min-h-[50px] w-full inline-flex items-center justify-center gap-3 border border-cyan-200/55 bg-gradient-to-r from-cyan-200 via-cyan-300 to-emerald-200 px-5 py-3 text-sm font-bold tracking-wide text-slate-950 shadow-[0_0_28px_rgba(0,207,255,0.16)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading ? (
                   <>

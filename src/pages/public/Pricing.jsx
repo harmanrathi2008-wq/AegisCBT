@@ -128,32 +128,37 @@ export default function Pricing() {
 
       {/* Page Header */}
       <div className="relative pt-16 pb-12 border-b border-white/5 z-10">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4">
-          <div className="inline-flex items-center space-x-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-neutral-300 text-xs font-mono font-medium tracking-[0.2em] uppercase backdrop-blur-md">
+        <div className="aegis-editorial max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-left space-y-4">
+          <div className="aegis-kicker">
             <Award className="w-3.5 h-3.5 text-blue-400" />
             <span>EXAMINATION ENROLLMENT TIERS</span>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+          <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
             Transparent Pricing &amp; Institutional Grants
           </h1>
 
-          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl mx-auto font-normal leading-relaxed">
+          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl font-normal leading-relaxed">
             Accessible, state-of-the-art institutional assessments for candidates and academic organizations nationwide. Transparent annual pricing with full academic fee waiver grants.
           </p>
         </div>
       </div>
 
-      <main className="flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-12">
-        
+      <main className="aegis-editorial flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-12">
+        <nav aria-label="Pricing page sections" className="flex flex-wrap gap-x-6 gap-y-2 border-y border-white/10 py-3">
+          <a href="#capacity-estimator" className="min-h-9 inline-flex items-center text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200">01 / Capacity estimator</a>
+          <a href="#institutional-tiers" className="min-h-9 inline-flex items-center text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200">02 / Institutional tiers</a>
+          <a href="#pricing-faq" className="min-h-9 inline-flex items-center text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200">03 / Questions</a>
+        </nav>
+
         {/* 100% FREE SUPERADMIN GRANT BANNER */}
-        <div className="aurora-border-card p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+        <section aria-labelledby="institutional-grant-title" className="aurora-border-card p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-start gap-4">
             <div className="space-y-1">
               <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-mono font-bold uppercase tracking-wider">
                 <span>★ 100% Free Full-Access Provision</span>
               </div>
-              <h2 className="text-lg sm:text-xl font-bold text-white tracking-wide uppercase">
+              <h2 id="institutional-grant-title" className="text-lg sm:text-xl font-bold text-white tracking-wide uppercase">
                 Special Institutional Grant &amp; SuperAdmin Fee Waiver
               </h2>
               <p className="text-xs text-neutral-300 leading-relaxed font-normal max-w-3xl">
@@ -169,17 +174,17 @@ export default function Pricing() {
             <span>Apply for Free Grant</span>
             <ArrowRight className="w-4 h-4 ml-1" />
           </button>
-        </div>
+        </section>
 
         {/* INTERACTIVE INSTITUTIONAL CAPACITY ESTIMATOR */}
-        <section aria-label="Institutional Capacity Estimator" className="aurora-border-card p-6 sm:p-8 space-y-6">
+        <section id="capacity-estimator" aria-labelledby="capacity-estimator-title" className="aurora-border-card p-6 sm:p-8 space-y-6">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-5">
             <div className="space-y-1">
               <div className="inline-flex items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-[0.18em] text-cyan-300">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Interactive Batch Capacity Estimator</span>
               </div>
-              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+              <h2 id="capacity-estimator-title" className="text-lg sm:text-xl font-bold text-white tracking-tight">
                 Right-Size Your Examination Cohort
               </h2>
             </div>
@@ -190,9 +195,10 @@ export default function Pricing() {
                   key={preset}
                   type="button"
                   onClick={() => setCandidateCapacity(preset)}
-                  className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-mono font-semibold transition-all cursor-pointer tabular-nums ${
+                  aria-pressed={candidateCapacity === preset}
+                  className={`min-h-[40px] px-3.5 py-1.5 rounded-sm text-xs font-mono font-semibold transition-colors cursor-pointer tabular-nums ${
                     candidateCapacity === preset
-                      ? 'bg-white text-[#0C0D10]'
+                      ? 'bg-cyan-200 text-[#071018] border border-cyan-100'
                       : 'bg-white/[0.05] text-neutral-300 border border-white/10 hover:bg-white/[0.1] hover:text-white'
                   }`}
                 >
@@ -208,9 +214,9 @@ export default function Pricing() {
                 <label htmlFor="capacity-slider" className="text-xs font-mono uppercase tracking-wider text-neutral-300">
                   Annual Enrolled Candidates
                 </label>
-                <span className="text-2xl sm:text-3xl font-extrabold text-white font-mono tabular-nums">
+                <output htmlFor="capacity-slider" className="text-2xl sm:text-3xl font-extrabold text-white font-mono tabular-nums">
                   {estimate.candidates.toLocaleString('en-IN')}
-                </span>
+                </output>
               </div>
               <input
                 id="capacity-slider"
@@ -232,19 +238,19 @@ export default function Pricing() {
             </div>
 
             <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="rounded-2xl bg-[#0B0E14]/90 border border-white/[0.08] p-4 space-y-1">
+              <div className="border-l border-white/10 py-2 pl-4 space-y-1 first:border-0 first:pl-0">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-300">Recommended Tier</div>
                 <div className="text-sm font-bold text-white">{estimate.recommendedTierName}</div>
                 <div className="text-[11px] text-neutral-400">{estimate.shiftRecommendation}</div>
               </div>
-              <div className="rounded-2xl bg-[#0B0E14]/90 border border-white/[0.08] p-4 space-y-1">
+              <div className="border-l border-white/10 py-2 pl-4 space-y-1">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-300">Concurrent Capacity</div>
                 <div className="text-lg font-extrabold text-white font-mono tabular-nums">
                   {estimate.concurrentStreams.toLocaleString('en-IN')}
                 </div>
                 <div className="text-[11px] text-neutral-400">Simultaneous seats</div>
               </div>
-              <div className="rounded-2xl bg-[#0B0E14]/90 border border-white/[0.08] p-4 space-y-1">
+              <div className="border-l border-white/10 py-2 pl-4 space-y-1">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-blue-300">Estimated Annual</div>
                 <div className="text-sm sm:text-base font-extrabold text-white font-mono tabular-nums">
                   {estimate.formattedAnnualCost}
@@ -256,20 +262,24 @@ export default function Pricing() {
         </section>
 
         {/* THREE PRIMARY PRICING TIERS */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 items-stretch">
+        <section id="institutional-tiers" aria-labelledby="pricing-tiers-title" className="grid grid-cols-1 md:grid-cols-3 gap-x-8 gap-y-3 items-stretch">
+          <header className="md:col-span-3 border-b border-white/10 pb-5">
+            <div className="aegis-kicker mb-2">Institutional plans</div>
+            <h2 id="pricing-tiers-title" className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Compare assessment tiers</h2>
+          </header>
           {pricingTiers.map((tier) => {
             const isMatched = tier.id === estimate.recommendedTierId;
             return (
               <div
                 key={tier.id}
-                className={`p-8 rounded-3xl flex flex-col justify-between relative ${
+                className={`p-6 sm:p-8 flex flex-col justify-between ${
                   isMatched ? 'aurora-border-card-active' : 'aurora-border-card'
                 }`}
               >
                 {isMatched && (
-                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-white text-black font-bold text-[10px] tracking-widest uppercase shadow-[0_0_15px_rgba(255,255,255,0.4)] whitespace-nowrap">
-                    Recommended For {estimate.candidates.toLocaleString('en-IN')} Candidates
-                  </div>
+                  <p className="mb-4 inline-flex items-center gap-2 border-l-2 border-emerald-300 pl-3 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+                    Recommended for {estimate.candidates.toLocaleString('en-IN')} candidates
+                  </p>
                 )}
 
               <div className="space-y-6">
@@ -277,7 +287,7 @@ export default function Pricing() {
                 {/* Header */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-full border border-white/10 bg-white/5 text-neutral-300">
+                    <span className="border-l border-cyan-300/60 pl-2 text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-300">
                       {tier.badge}
                     </span>
                   </div>
@@ -331,10 +341,10 @@ export default function Pricing() {
                 <button
                   type="button"
                   onClick={tier.ctaAction}
-                  className={`w-full py-3.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center space-x-2 cursor-pointer ${
+                  className={`min-h-[46px] w-full border px-4 py-3 text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 ${
                     isMatched
-                      ? 'apple-pill-btn'
-                      : 'apple-pill-btn-outline hover:bg-white hover:text-black'
+                      ? 'border-cyan-200/55 bg-gradient-to-r from-cyan-200 to-emerald-200 text-slate-950 hover:brightness-110'
+                      : 'border-white/15 text-slate-300 hover:border-cyan-300/40 hover:text-white'
                   }`}
                 >
                   <span>{tier.ctaText}</span>
@@ -345,7 +355,7 @@ export default function Pricing() {
             </div>
             );
           })}
-        </div>
+        </section>
 
         {/* INSTITUTIONAL GUARANTEES */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-6">
@@ -375,11 +385,11 @@ export default function Pricing() {
         </div>
 
         {/* FAQ SECTION */}
-        <div className="pt-10 border-t border-white/5 space-y-8">
+        <section id="pricing-faq" aria-labelledby="pricing-faq-title" className="pt-10 border-t border-white/5 space-y-8">
           <div className="text-center space-y-2">
-            <h3 className="text-2xl sm:text-3xl font-bold text-white uppercase tracking-tight">
+            <h2 id="pricing-faq-title" className="text-2xl sm:text-3xl font-bold text-white uppercase tracking-tight">
               Frequently Asked Questions
-            </h3>
+            </h2>
             <p className="text-xs text-neutral-400 font-normal">
               Transparent answers regarding enrollment fees, grants, and examination policies.
             </p>
@@ -387,9 +397,9 @@ export default function Pricing() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl mx-auto">
             {faqs.map((faq, idx) => (
-              <div 
+              <article
                 key={idx}
-                className="p-6 rounded-2xl bg-neutral-950/80 border border-white/5 space-y-2 hover:border-white/15 transition-colors"
+                className="border-t border-white/10 py-5 space-y-2 hover:border-cyan-300/30 transition-colors"
               >
                 <div className="flex items-start space-x-2.5">
                   <HelpCircle className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
@@ -400,10 +410,10 @@ export default function Pricing() {
                 <p className="text-xs text-neutral-400 leading-relaxed pl-6.5 font-normal">
                   {faq.a}
                 </p>
-              </div>
+              </article>
             ))}
           </div>
-        </div>
+        </section>
 
       </main>
 

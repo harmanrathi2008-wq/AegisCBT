@@ -95,13 +95,10 @@ const Navbar = () => {
   };
 
   return (
-    <header className="sticky top-3 sm:top-5 z-50 w-full px-3 sm:px-6 flex justify-center pointer-events-none">
+    <header className="sticky top-0 z-50 w-full border-b border-white/[0.08] bg-[#05070B]/82 backdrop-blur-md">
       <nav 
         aria-label="Primary Navigation"
-        className={`aegis-nav pointer-events-auto w-full max-w-6xl ${mobileMenuOpen ? 'rounded-3xl' : 'rounded-full'} bg-[#141518]/95 backdrop-blur-2xl border border-white/[0.1] shadow-[0_20px_50px_rgba(0,0,0,0.75)] px-3 sm:px-5 py-2.5 transition-all duration-300`}
-        style={{
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06)'
-        }}
+        className={`w-full max-w-7xl mx-auto px-4 sm:px-8 py-3 transition-colors duration-200 ${mobileMenuOpen ? 'bg-[#080d15]/96' : ''}`}
       >
         <div className="flex items-center justify-between gap-2 sm:gap-4">
           

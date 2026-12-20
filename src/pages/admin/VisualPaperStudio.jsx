@@ -4,7 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   FileText, Upload, Check, ChevronLeft, ChevronRight, Crop, Layers,
-  Sparkles, Save, Eye, ArrowLeft, RefreshCw, Plus, CheckCircle,
+  Save, Eye, ArrowLeft, RefreshCw, Plus, CheckCircle,
   HelpCircle, Trash2, Sliders, AlertCircle, FileUp, Hash, Split,
   FolderMinus, FolderPlus, X
 } from 'lucide-react';
@@ -628,8 +628,8 @@ export default function VisualPaperStudio() {
       )}
 
       {/* Top Studio Bar */}
-      <header className="h-14 border-b border-white/[0.08] bg-[#090D16]/90 backdrop-blur px-4 flex items-center justify-between z-20">
-        <div className="flex items-center gap-3">
+      <header className="min-h-16 border-b border-white/[0.12] bg-[#080d15]/95 px-4 flex flex-wrap items-center justify-between z-20 gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Link
             to={`/admin/exams/${examId}/questions`}
             className="flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-white bg-slate-800 px-3 py-1.5 rounded transition-colors"
@@ -637,55 +637,19 @@ export default function VisualPaperStudio() {
             <ArrowLeft className="w-4 h-4" /> Exit Studio
           </Link>
           <div className="h-5 w-px bg-slate-700 mx-1" />
-          <h1 className="text-sm font-black text-indigo-300 tracking-tight flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            Visual Paper Studio: <span className="text-white">{exam?.title || 'Exam'}</span>
+          <h1 className="text-sm font-semibold text-slate-100 tracking-tight flex flex-wrap items-center gap-2">
+            <span className="aegis-kicker">Paper editor</span>
+            <span>Visual Paper Studio: <span className="text-white">{exam?.title || 'Exam'}</span></span>
           </h1>
           <span className="text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-full font-bold">
             {savedQuestions.length} Questions Saved
           </span>
         </div>
+      </header>
 
-        {/* Center: Page Navigation & Zoom */}
-        {pdfDoc && (
-          <div className="flex items-center gap-3 bg-slate-800/80 px-3 py-1 rounded-lg border border-white/[0.12]">
-            <button
-              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-              disabled={currentPage <= 1}
-              className="p-1 hover:bg-slate-700 rounded disabled:opacity-40 transition-colors"
-              title="Previous Page (Left Arrow)"
-            >
-              <ChevronLeft className="w-4 h-4 text-slate-300" />
-            </button>
-            <span className="text-xs font-bold text-slate-200">
-              Page <span className="text-indigo-400">{currentPage}</span> of {totalPages}
-            </span>
-            <button
-              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-              disabled={currentPage >= totalPages}
-              className="p-1 hover:bg-slate-700 rounded disabled:opacity-40 transition-colors"
-              title="Next Page (Right Arrow)"
-            >
-              <ChevronRight className="w-4 h-4 text-slate-300" />
-            </button>
-            <div className="h-4 w-px bg-slate-700" />
-            <div className="flex items-center gap-1.5 text-xs text-slate-400">
-              <span>Zoom:</span>
-              <button
-                onClick={() => setPageScale(s => Math.max(1.0, s - 0.2))}
-                className="px-1.5 py-0.5 bg-slate-700 rounded font-bold hover:bg-slate-600"
-              >-</button>
-              <span className="font-mono text-slate-200">{Math.round(pageScale * 100)}%</span>
-              <button
-                onClick={() => setPageScale(s => Math.min(3.0, s + 0.2))}
-                className="px-1.5 py-0.5 bg-slate-700 rounded font-bold hover:bg-slate-600"
-              >+</button>
-            </div>
-          </div>
-        )}
-
-        {/* Right Tools */}
-        <div className="flex items-center gap-2">
+      {/* Main Workspace Body */}
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
+        <aside aria-label="Paper canvas tools" className="order-1 lg:order-none shrink-0 w-full lg:w-[4.5rem] border-b lg:border-b-0 lg:border-r border-white/[0.12] bg-[#080d15] p-2 flex flex-row lg:flex-col items-center gap-2 lg:gap-3">
           <input
             type="file"
             ref={fileInputRef}
@@ -694,27 +658,75 @@ export default function VisualPaperStudio() {
             className="hidden"
           />
           <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3 py-1.5 rounded shadow-sm transition-all"
+            className="min-w-11 min-h-11 w-11 h-11 flex items-center justify-center border border-cyan-300/30 bg-cyan-400/[0.08] text-cyan-200 hover:bg-cyan-400/[0.14] transition-colors"
+            title={pdfDoc ? 'Change source PDF' : 'Upload source PDF'}
+            aria-label={pdfDoc ? 'Change source PDF' : 'Upload source PDF'}
           >
-            <Upload className="w-3.5 h-3.5" />
-            {pdfDoc ? 'Change PDF' : 'Upload PDF'}
+            <Upload className="w-4 h-4" />
           </button>
-        </div>
-      </header>
+          <span className="hidden lg:block h-px w-7 bg-white/[0.14]" />
+          {pdfDoc && (
+            <>
+              <div className="flex lg:flex-col items-center gap-1.5 lg:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  className="min-w-10 min-h-10 w-10 h-10 flex items-center justify-center text-slate-300 hover:bg-white/[0.06] disabled:opacity-40 transition-colors"
+                  title="Previous page (Left Arrow)"
+                  aria-label="Previous PDF page"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[10px] leading-4 text-center font-mono text-slate-400 tabular-nums lg:max-w-[3rem]">
+                  <span className="text-white">{currentPage}</span><span className="text-slate-600"> / </span>{totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  disabled={currentPage >= totalPages}
+                  className="min-w-10 min-h-10 w-10 h-10 flex items-center justify-center text-slate-300 hover:bg-white/[0.06] disabled:opacity-40 transition-colors"
+                  title="Next page (Right Arrow)"
+                  aria-label="Next PDF page"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <span className="hidden lg:block h-px w-7 bg-white/[0.14]" />
+              <div className="flex lg:flex-col items-center gap-1.5 lg:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPageScale(s => Math.max(1.0, s - 0.2))}
+                  className="min-w-9 min-h-9 w-9 h-9 flex items-center justify-center text-sm text-slate-300 hover:bg-white/[0.06]"
+                  title="Zoom out"
+                  aria-label="Zoom out"
+                >−</button>
+                <span className="text-[10px] font-mono text-slate-300 tabular-nums min-w-10 text-center">{Math.round(pageScale * 100)}%</span>
+                <button
+                  type="button"
+                  onClick={() => setPageScale(s => Math.min(3.0, s + 0.2))}
+                  className="min-w-9 min-h-9 w-9 h-9 flex items-center justify-center text-sm text-slate-300 hover:bg-white/[0.06]"
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                >+</button>
+              </div>
+            </>
+          )}
+        </aside>
 
-      {/* Main Workspace Body */}
-      <div className="flex-1 flex overflow-hidden">
-        
         {/* Left Side: Interactive Canvas Workspace */}
         <div 
+          role="region"
+          aria-label="PDF question paper canvas"
           ref={containerRef}
-          className="flex-1 bg-[#090D16] overflow-auto flex items-start justify-center p-8 relative"
+          className="flex-1 min-h-[50vh] bg-[#0a1019] overflow-auto flex items-start justify-center p-4 sm:p-8 relative"
         >
           {!pdfDoc ? (
             <div 
               onClick={() => fileInputRef.current?.click()}
-              className="m-auto border-2 border-dashed border-white/[0.12] hover:border-indigo-500 bg-[#090D16]/50 hover:bg-slate-800/40 transition-all p-12 rounded-2xl flex flex-col items-center justify-center max-w-lg text-center cursor-pointer shadow-xl"
+              className="m-auto border border-dashed border-white/[0.2] hover:border-cyan-400/60 bg-[#090D16]/35 hover:bg-slate-800/40 transition-colors p-8 sm:p-12 rounded-none flex flex-col items-center justify-center max-w-lg text-center cursor-pointer"
             >
               <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4">
                 <FileText className="w-8 h-8 text-indigo-400" />
@@ -787,8 +799,8 @@ export default function VisualPaperStudio() {
         </div>
 
         {/* Right Side: Question Assembly Line Drawer */}
-        <div className="w-96 border-l border-white/[0.08] bg-[#090D16] flex flex-col z-10 overflow-y-auto">
-          <div className="p-4 border-b border-white/[0.08] flex items-center justify-between bg-slate-850">
+        <aside aria-label="Question assembly controls" className="w-full lg:w-[24rem] shrink-0 max-h-[54vh] lg:max-h-none border-t lg:border-t-0 lg:border-l border-white/[0.12] bg-[#080d15] flex flex-col z-10 overflow-y-auto">
+          <div className="p-4 border-b border-white/[0.12] flex items-center justify-between bg-[#0d1420]">
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs uppercase font-mono tracking-widest text-indigo-400 font-bold">Assembly Line</span>
@@ -809,7 +821,7 @@ export default function VisualPaperStudio() {
           <div className="p-4 space-y-5 flex-1">
             
             {/* Section Mode Toggle ("No Sections" vs "Custom Sections") */}
-            <div className="bg-black p-3 rounded-xl border border-white/[0.08]">
+            <div className="bg-black/35 p-3 border-y border-white/[0.12]">
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                   <Split className="w-3.5 h-3.5 text-indigo-400" /> Paper Sections
@@ -1218,7 +1230,7 @@ export default function VisualPaperStudio() {
             </div>
 
           </div>
-        </div>
+        </aside>
       </div>
     </div>
   );

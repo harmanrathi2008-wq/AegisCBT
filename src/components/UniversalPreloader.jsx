@@ -2,85 +2,99 @@ import React from 'react';
 import { useDynamicTabFavicon } from '../lib/faviconManager';
 
 /**
- * UniversalPreloader
- * Official HRTA Ultra-High-Performance Loading Sequence
- * - Pure Jet-Black Background (#000000)
- * - Official HRTA Circular Logo (Centered, stationary, crisp)
- * - 360° Hardware-Accelerated Aurora Halo Ring (Electric Blue -> Emerald Green -> Pure White)
- * - Apple-Grade Minimalist Typography
- * - Real-Time Dynamic Tab Favicon Animation
+ * Lightweight route and startup loading state. It deliberately communicates a
+ * loading phase without inventing a percentage or implying infrastructure health.
  */
-const UniversalPreloader = ({ label = 'INITIALIZING SECURE INFRASTRUCTURE' }) => {
+const UniversalPreloader = ({ label = 'Preparing your secure workspace' }) => {
   useDynamicTabFavicon(true);
+
   return (
-    <div 
+    <main
       id="hrta-universal-preloader"
-      className="fixed inset-0 z-[99999] bg-[#080A0F] flex flex-col items-center justify-center select-none overflow-hidden"
-      style={{ backgroundColor: '#080A0F' }}
+      className="aegis-preloader"
+      role="status"
+      aria-live="polite"
+      aria-label={label}
     >
-      {/* Central Halo & Stationary Logo Stage */}
-      <div className="relative flex items-center justify-center w-36 h-36">
-        
-        {/* Soft Ambient Aurora Back-Glow */}
-        <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-blue-600/25 via-cyan-400/25 to-emerald-400/20 blur-2xl animate-pulse pointer-events-none" />
+      <div className="aegis-preloader__topline" aria-hidden="true">
+        <span>HRTA / AEGIS</span>
+        <span>SECURE ASSESSMENT PLATFORM</span>
+      </div>
 
-        {/* 360-Degree Continuous Spinning Prism Halo Ring */}
-        <div 
-          className="absolute inset-0 rounded-full p-[2.5px] pointer-events-none"
-          style={{
-            background: 'conic-gradient(from 0deg, #2563eb 0%, #06b6d4 35%, #10b981 68%, #ffffff 85%, #2563eb 100%)',
-            mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #fff calc(100% - 2.5px))',
-            WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #fff calc(100% - 2.5px))',
-            animation: 'spinHaloRing 1.15s linear infinite',
-            filter: 'drop-shadow(0 0 14px rgba(6, 182, 212, 0.7)) drop-shadow(0 0 18px rgba(16, 185, 129, 0.5))'
-          }}
-        />
-
-        {/* Outer Counter-Spinning Fine Dashed Telemetry Ring */}
-        <div
-          className="absolute -inset-2 rounded-full border border-dashed border-cyan-400/25 pointer-events-none"
-          style={{ animation: 'spinHaloRing 7s linear infinite reverse' }}
-        />
-
-        {/* Inner Dark Cavity Container with 3D Specular Rim */}
-        <div className="relative w-28 h-28 rounded-full bg-black border border-cyan-400/35 flex items-center justify-center shadow-[0_12px_36px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-md overflow-hidden">
-          <img
-            src="/assets/brand/aegis-emblem.png"
-            alt="HRTA Aegis"
-            className="w-full h-full object-cover select-none pointer-events-none"
-          />
+      <div className="aegis-preloader__stage">
+        <div className="aegis-preloader__emblem" aria-hidden="true">
+          <span className="aegis-preloader__orbit aegis-preloader__orbit--one" />
+          <span className="aegis-preloader__orbit aegis-preloader__orbit--two" />
+          <img src="/assets/brand/aegis-emblem.png" alt="" />
+        </div>
+        <div className="aegis-preloader__copy">
+          <p className="aegis-preloader__eyebrow">SIGNAL / 01</p>
+          <h1>Preparing<br /><span>your workspace.</span></h1>
+          <p className="aegis-preloader__label">{label}</p>
+          <div className="aegis-preloader__track" aria-hidden="true"><span /></div>
         </div>
       </div>
 
-      {/* Apple-Grade Minimalist Status Typography */}
-      <div className="mt-8 flex flex-col items-center space-y-3">
-        <span className="text-[11px] sm:text-xs font-semibold tracking-[0.25em] text-neutral-400 uppercase">
-          {label}
-        </span>
-        
-        {/* Sleek Hairline Pulse Bar */}
-        <div className="w-32 h-[1.5px] bg-neutral-900 rounded-full overflow-hidden relative">
-          <div 
-            className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400 rounded-full"
-            style={{
-              animation: 'hairlinePulse 1.8s ease-in-out infinite alternate'
-            }}
-          />
-        </div>
-      </div>
+      <p className="aegis-preloader__foot" aria-hidden="true">
+        <span>Identity protected</span>
+        <span>Content loading securely</span>
+      </p>
 
-      {/* Scoped CSS Keyframes for Guaranteed Smooth Spin without layout shifts */}
       <style>{`
-        @keyframes spinHaloRing {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
+        .aegis-preloader {
+          --preload-ink: #f4f8ff;
+          position: fixed; inset: 0; z-index: 99999; display: grid;
+          grid-template-rows: auto 1fr auto; gap: 2rem; overflow: hidden;
+          padding: clamp(1.25rem, 4vw, 3.5rem);
+          color: var(--preload-ink); background: #05070b;
+          font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
         }
-        @keyframes hairlinePulse {
-          0% { transform: translateX(-100%); }
-          100% { transform: translateX(200%); }
+        .aegis-preloader::before {
+          content: ""; position: absolute; inset: 0; pointer-events: none;
+          background: radial-gradient(ellipse at 74% 50%, rgba(0,207,255,.11), transparent 35%),
+            radial-gradient(ellipse at 80% 52%, rgba(0,214,160,.06), transparent 56%);
+        }
+        .aegis-preloader__topline, .aegis-preloader__foot {
+          position: relative; display: flex; justify-content: space-between; gap: 1rem;
+          margin: 0; color: #93a3b8; font: 600 .65rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+          letter-spacing: .14em; text-transform: uppercase;
+        }
+        .aegis-preloader__stage {
+          position: relative; width: min(100%, 76rem); margin: auto; display: grid;
+          grid-template-columns: minmax(12rem, .85fr) minmax(18rem, 1.15fr); align-items: center;
+          gap: clamp(2rem, 8vw, 9rem);
+        }
+        .aegis-preloader__emblem {
+          position: relative; display: grid; place-items: center; width: min(100%, 28rem);
+          aspect-ratio: 1; justify-self: center;
+        }
+        .aegis-preloader__emblem::before {
+          content: ""; position: absolute; inset: 13%; border: 1px solid rgba(0,207,255,.18);
+          clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+        }
+        .aegis-preloader__emblem img { width: 43%; height: 43%; object-fit: contain; position: relative; z-index: 1; filter: drop-shadow(0 0 25px rgba(0,207,255,.28)); }
+        .aegis-preloader__orbit { position: absolute; width: 82%; height: 26%; border: 1px solid rgba(0,207,255,.44); border-radius: 50%; transform: rotate(-25deg); }
+        .aegis-preloader__orbit--two { width: 95%; height: 31%; transform: rotate(24deg); border-color: rgba(0,214,160,.35); }
+        .aegis-preloader__copy { max-width: 36rem; }
+        .aegis-preloader__eyebrow { margin: 0 0 1.15rem; color: #00cfff; font: 700 .72rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .2em; }
+        .aegis-preloader__copy h1 { margin: 0; font-size: clamp(2.5rem, 7vw, 6rem); font-weight: 680; line-height: .94; letter-spacing: -.075em; }
+        .aegis-preloader__copy h1 span { color: #a9b7ca; }
+        .aegis-preloader__label { margin: 1.6rem 0 1rem; color: #93a3b8; font-size: .84rem; }
+        .aegis-preloader__track { height: 1px; width: min(100%, 24rem); overflow: hidden; background: #1b2737; }
+        .aegis-preloader__track span { display: block; width: 36%; height: 100%; background: linear-gradient(90deg, #174bff, #00cfff, #00d6a0); transform: translateX(-110%); animation: aegis-preloader-scan 1.7s cubic-bezier(.2,.8,.2,1) infinite; }
+        .aegis-preloader__foot { color: #68778b; }
+        @keyframes aegis-preloader-scan { to { transform: translateX(310%); } }
+        @media (max-width: 650px) {
+          .aegis-preloader__stage { grid-template-columns: 1fr; gap: .5rem; }
+          .aegis-preloader__emblem { width: min(58vw, 15rem); }
+          .aegis-preloader__copy { justify-self: center; width: min(100%, 30rem); }
+          .aegis-preloader__copy h1 { font-size: clamp(2.4rem, 12vw, 4.2rem); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .aegis-preloader__track span { animation: none; width: 100%; transform: none; opacity: .55; }
         }
       `}</style>
-    </div>
+    </main>
   );
 };
 

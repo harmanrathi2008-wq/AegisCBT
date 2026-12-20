@@ -80,7 +80,7 @@ export default function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center pt-[12vh] px-4 bg-black/70 backdrop-blur-sm"
+      className="aegis-command-backdrop fixed inset-0 z-[100] flex items-start justify-center pt-[12vh] px-4 bg-black/70 backdrop-blur-sm"
       onClick={() => onOpenChange(false)}
       role="presentation"
     >
@@ -89,7 +89,7 @@ export default function CommandPalette({
         aria-modal="true"
         aria-label="Quick navigation command palette"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-2xl bg-gradient-to-b from-[#131926] to-[#0B0E16] border border-cyan-400/25 shadow-[0_32px_80px_-16px_rgba(0,0,0,0.95),0_0_40px_-12px_rgba(34,211,238,0.22),inset_0_1px_0_rgba(255,255,255,0.18)] overflow-hidden"
+        className="aegis-command-panel w-full max-w-xl bg-gradient-to-b from-[#131926] to-[#0B0E16] border border-cyan-400/25 shadow-[0_32px_80px_-16px_rgba(0,0,0,0.95),0_0_40px_-12px_rgba(34,211,238,0.22),inset_0_1px_0_rgba(255,255,255,0.18)] overflow-hidden"
       >
         {/* Search Input Row */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">
@@ -134,9 +134,10 @@ export default function CommandPalette({
                 <button
                   key={item.id}
                   type="button"
+                  data-active={isSelected ? 'true' : undefined}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => handleSelect(item)}
-                  className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-all cursor-pointer ${
+                  className={`aegis-command-item w-full min-h-[42px] px-3 py-2 flex items-center justify-between gap-3 text-left transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-gradient-to-r from-cyan-500/20 via-blue-500/15 to-emerald-500/10 text-white border border-cyan-400/35 shadow-[0_2px_0_rgba(8,51,68,0.7),inset_0_1px_0_rgba(255,255,255,0.16)]'
                       : 'text-slate-300 border border-transparent hover:bg-white/[0.04] hover:text-white'

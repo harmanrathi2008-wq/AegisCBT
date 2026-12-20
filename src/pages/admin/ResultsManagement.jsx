@@ -290,18 +290,22 @@ export default function ResultsManagement() {
     <div className="space-y-8 max-w-7xl mx-auto text-slate-100 font-sans pb-12">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-black text-cyan-400 tracking-tight uppercase">Results & Attempt Management</h1>
+        <span className="aegis-kicker mb-2">Institutional operations / outcomes</span>
+        <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Results &amp; Attempt Management</h1>
         <p className="text-xs font-bold text-slate-400 mt-1 uppercase tracking-wide">Review exam submissions, control candidate access, and manage personalized attempt permissions.</p>
       </div>
 
       {/* Grid Layout: Main Table on Left, Search/Filters & Quick Controls on Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(17rem,1fr)] gap-8 items-start">
         
         {/* Results List (3 Cols) */}
-        <div className="lg:col-span-3 space-y-6">
-          <div className="bg-transparent border border-white/5 rounded-2xl shadow-2xl overflow-hidden">
-            <div className="bg-transparent border-b border-white/5 px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <h2 className="font-bold uppercase tracking-wider text-xs text-white">All Exam Submissions</h2>
+        <section aria-label="Exam submission review queue" className="min-w-0 border-y border-white/[0.14] bg-[#080d15]/30 overflow-hidden">
+            <div className="bg-transparent border-b border-white/[0.1] px-4 sm:px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+              <div>
+                <span className="aegis-kicker">Outcomes / review queue</span>
+                <h2 className="font-semibold text-lg text-white mt-1">All exam submissions</h2>
+                <p className="text-xs text-slate-500 mt-1">Filter by candidate or publication state, then open the review record.</p>
+              </div>
               
               {/* Filters */}
               <div className="flex flex-wrap gap-3 w-full sm:w-auto">
@@ -309,6 +313,7 @@ export default function ResultsManagement() {
                   <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="text"
+                    aria-label="Search submissions by candidate"
                     placeholder="Search candidate..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
@@ -316,6 +321,7 @@ export default function ResultsManagement() {
                   />
                 </div>
                 <select
+                  aria-label="Filter submissions by status"
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                   className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs focus:border-cyan-500/50 focus:outline-none font-semibold text-slate-300"
@@ -330,8 +336,9 @@ export default function ResultsManagement() {
             </div>
 
             <div className="p-0 overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="border-b border-white/5">
+              <table className="w-full min-w-[920px] text-left border-collapse text-xs">
+                <caption className="sr-only">Candidate exam submissions with scores, review state, and administrative actions</caption>
+                <thead className="sticky top-0 bg-[#080d15] border-b border-white/[0.1]">
                   <tr className="text-slate-400 uppercase tracking-wider font-bold">
                     <th className="px-6 py-4">Student</th>
                     <th className="px-6 py-4">Exam Details</th>
@@ -435,16 +442,15 @@ export default function ResultsManagement() {
                 </tbody>
               </table>
             </div>
-          </div>
-        </div>
+        </section>
 
         {/* Quick Assign Widget (1 Col) */}
-        <div className="space-y-6">
-          <div className="bg-transparent border border-white/5 rounded-2xl shadow-2xl p-6 space-y-5">
+        <aside aria-label="Personal exam assignment" className="min-w-0 border-y border-white/[0.14] bg-[#080d15]/45 p-5 sm:p-6 space-y-5 lg:sticky lg:top-5">
             <div>
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <span className="aegis-kicker">Candidate access / exception</span>
+              <h3 className="text-lg font-semibold text-white mt-1 flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-cyan-400" />
-                Assign Exam Personally
+                Assign exam personally
               </h3>
               <p className="text-[10px] text-slate-500 mt-1">Assign an exam directly to an individual candidate. This bypasses global date restrictions and allows retakes.</p>
             </div>
@@ -492,15 +498,15 @@ export default function ResultsManagement() {
                 {assigning ? 'Assigning...' : 'Assign Live Access'}
               </button>
             </form>
-          </div>
-        </div>
+        </aside>
       </div>
 
       {/* Personal Assignments Log (Full Width) */}
-      <div className="bg-transparent border border-white/5 rounded-2xl shadow-2xl overflow-hidden mt-8">
-        <div className="bg-transparent border-b border-white/5 px-6 py-4 flex justify-between items-center">
+      <section aria-label="Personal assignment log" className="bg-[#080d15]/25 border-y border-white/[0.14] overflow-hidden mt-8">
+        <div className="bg-transparent border-b border-white/[0.1] px-4 sm:px-6 py-4 flex flex-wrap justify-between items-end gap-3">
           <div>
-            <h2 className="font-bold uppercase tracking-wider text-xs text-white flex items-center gap-2">
+            <span className="aegis-kicker">Access / personal assignments</span>
+            <h2 className="font-semibold text-lg text-white mt-1 flex items-center gap-2">
               <Play className="w-4 h-4 text-cyan-400" />
               Personalized Attempts & Early Access assignments
             </h2>
@@ -522,7 +528,8 @@ export default function ResultsManagement() {
               No personalized early access or retake attempts assigned yet.
             </div>
           ) : (
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[760px] text-left border-collapse text-xs">
+              <caption className="sr-only">Personal exam assignments with candidate, exam, status, and access controls</caption>
               <thead className="border-b border-white/5">
                 <tr className="text-slate-400 uppercase tracking-wider font-bold">
                   <th className="px-6 py-4">Candidate</th>
@@ -600,7 +607,7 @@ export default function ResultsManagement() {
             </table>
           )}
         </div>
-      </div>
+      </section>
     </div>
   )
 }

@@ -134,7 +134,7 @@ export default function ScorecardVerificationView() {
                 </span>
                 <span className="text-xs text-zinc-400 font-mono">ID: {student.application_no}</span>
               </div>
-              <h1 className="text-xl font-black text-white tracking-tight mt-1">Authenticated Candidate Scorecard</h1>
+              <h1 className="text-xl font-black text-white tracking-tight mt-1 print:text-2xl">Authenticated Candidate Scorecard</h1>
             </div>
           </div>
           

@@ -303,7 +303,7 @@ export default function ExamReviewInterface() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-[#0C0D10] text-white font-sans select-none overflow-hidden">
+    <div className="aegis-exam-review h-screen flex flex-col bg-[#0C0D10] text-white font-sans select-none overflow-hidden">
 
       {/* 1. TOP NAV BAR (Obsidian Distraction-Free Header) */}
       <div className="bg-[#141518] text-white py-2 px-3 md:px-6 flex justify-between items-center gap-2 border-b border-white/[0.08] shrink-0">
@@ -416,13 +416,13 @@ export default function ExamReviewInterface() {
       <div className="flex flex-1 overflow-hidden p-2 md:p-3 gap-3 relative bg-black">
 
         {/* Left Column: Question Area & Solutions (ZERO ambient glow behind questions) */}
-        <div className={`bg-[#090D16] border border-white/[0.08] flex flex-col rounded-2xl overflow-hidden transition-all duration-300 w-full ${
+          <div className={`bg-[#090D16] border-y border-white/[0.12] flex flex-col overflow-hidden transition-[width] duration-200 w-full ${
           isSidebarOpen ? "md:w-2/3 lg:w-3/4" : ""
         }`}>
 
           {/* Section Selector Pill Tabs */}
           {sections.length > 1 && (
-            <div className="flex items-center gap-1.5 bg-black border-b border-white/[0.08] px-3 py-2 shrink-0 overflow-x-auto">
+            <nav aria-label="Question sections" className="flex items-center gap-1.5 bg-black border-b border-white/[0.08] px-3 py-2 shrink-0 overflow-x-auto">
               {sections.map((sec) => (
                 <button
                   key={sec}
@@ -433,16 +433,17 @@ export default function ExamReviewInterface() {
                     );
                     if (firstIdx !== -1) setCurrentIdx(firstIdx);
                   }}
-                  className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors uppercase tracking-wide cursor-pointer whitespace-nowrap ${
+                  aria-current={activeSection === sec ? "page" : undefined}
+                  className={`min-h-[38px] px-4 py-1.5 border-b-2 text-xs font-semibold transition-colors uppercase tracking-wide cursor-pointer whitespace-nowrap ${
                     activeSection === sec
-                      ? "bg-white text-black"
-                      : "bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 border border-white/10"
+                      ? "text-white border-cyan-300"
+                      : "bg-transparent hover:bg-white/[0.04] text-slate-400 border-transparent"
                   }`}
                 >
                   {sec}
                 </button>
               ))}
-            </div>
+            </nav>
           )}
 
           {/* Question Status Header Bar */}

@@ -64,44 +64,40 @@ export default function HowItWorks() {
 
       {/* Header */}
       <div className="relative pt-16 pb-12 border-b border-white/5 z-10">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4">
-          <div className="inline-flex items-center space-x-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-neutral-300 text-xs font-mono font-medium tracking-[0.2em] uppercase backdrop-blur-md">
+        <div className="aegis-editorial max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-left space-y-4">
+          <div className="aegis-kicker">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
             <span>OPERATIONAL OVERVIEW &bull; HRTA AEGIS</span>
           </div>
           
-          <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+          <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
             How The Examination Workflow Operates
           </h1>
 
-          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl mx-auto font-normal leading-relaxed">
+          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl font-normal leading-relaxed">
             A structured overview of the institutional assessment lifecycle—from enrollment readiness to verified scorecard publication.
           </p>
         </div>
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
         
-        {/* Step-by-Step Flow List with Aurora Cards */}
-        <div className="space-y-6">
+        {/* Numbered lifecycle: ordered markup keeps the sequence understandable without the diagram. */}
+        <ol aria-label="Examination lifecycle" className="relative space-y-0 border-l border-cyan-300/20 pl-5 sm:pl-8">
           {steps.map((st, idx) => (
-            <div
+            <li
               key={idx}
-              className="aurora-border-card p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center gap-6"
+              className="relative border-b border-white/10 py-7 first:pt-0 last:border-0 sm:py-9"
             >
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="text-lg font-mono font-bold text-cyan-300 tracking-wider px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-                  {st.step}
-                </span>
-              </div>
+              <span aria-hidden="true" className="absolute -left-[2.1rem] top-8 flex h-8 w-8 items-center justify-center border border-cyan-300/45 bg-[#080d15] font-mono text-[10px] font-bold text-cyan-200 sm:-left-[2.6rem] sm:top-10">{st.step}</span>
 
-              <div className="flex-1 space-y-2">
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base sm:text-lg font-bold text-white uppercase tracking-tight">
                     {st.title}
                   </h2>
-                  <span className="text-[9px] font-mono font-bold text-neutral-300 bg-white/5 border border-white/10 px-2.5 py-1 rounded-full uppercase tracking-wider">
+                  <span className="text-[9px] font-mono font-bold text-cyan-200 uppercase tracking-wider">
                     {st.badge}
                   </span>
                 </div>
@@ -110,19 +106,19 @@ export default function HowItWorks() {
                   {st.description}
                 </p>
               </div>
-            </div>
+            </li>
           ))}
-        </div>
+        </ol>
 
         {/* CTA Bar with Aurora Active Rim */}
-        <div className="aurora-border-card-active p-8 rounded-3xl text-center space-y-4">
-          <h3 className="text-lg sm:text-xl font-bold text-white uppercase tracking-wide">
+        <section aria-labelledby="workflow-next-step" className="aurora-border-card-active p-6 sm:p-8 space-y-4">
+          <h3 id="workflow-next-step" className="text-lg sm:text-xl font-bold text-white uppercase tracking-wide">
             Ready to Begin Your Examination Preparation?
           </h3>
           <p className="text-xs text-neutral-400 max-w-xl mx-auto">
             Experience standardized institutional assessments with a responsive interface, structured question navigation, and verifiable scorecards.
           </p>
-          <div className="pt-2 flex flex-wrap justify-center gap-3">
+          <div className="pt-2 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => navigate('/apply')}
@@ -139,7 +135,7 @@ export default function HowItWorks() {
               <span>Open Study Timer</span>
             </button>
           </div>
-        </div>
+        </section>
 
       </main>
 

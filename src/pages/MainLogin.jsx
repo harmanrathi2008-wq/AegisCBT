@@ -429,11 +429,11 @@ const MainLogin = () => {
           {/* Left Column: Candidate Portal Overview */}
           <section className="lg:col-span-7 space-y-7 lg:pt-2">
             <div className="space-y-3.5">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.1] text-[11px] font-mono font-medium tracking-[0.16em] uppercase text-cyan-300">
+              <div className="aegis-kicker">
                 HRTA AEGIS &bull; Candidate Portal
               </div>
               <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight leading-[1.12]">
-                Sign in to your academic workspace.
+                Sign in to your <span className="aegis-display-spectrum">academic workspace.</span>
               </h1>
               <p className="text-sm sm:text-base text-slate-300/90 leading-relaxed max-w-xl">
                 Access scheduled assessments, batch study resources, doubt support, and verified official scorecards from one unified portal.
@@ -620,7 +620,8 @@ const MainLogin = () => {
                     <button
                       type="submit"
                       disabled={loading || lockoutRemaining > 0}
-                      className="aegis-btn-primary w-full py-3"
+                      aria-busy={loading}
+                      className="min-h-[50px] inline-flex w-full items-center justify-center gap-2 border border-cyan-200/55 bg-gradient-to-r from-cyan-200 via-cyan-300 to-emerald-200 px-5 py-3 text-sm font-bold tracking-wide text-slate-950 shadow-[0_0_28px_rgba(0,207,255,0.16)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Lock className="w-4 h-4" />
                       <span>
@@ -643,12 +644,16 @@ const MainLogin = () => {
                     </div>
 
                     <div>
+                      <label htmlFor="candidate-email-otp" className="sr-only">Six-digit email verification code</label>
                       <input
+                        id="candidate-email-otp"
                         type="text"
                         required
                         maxLength="6"
                         value={otp}
                         onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
                         className="w-full border border-white/[0.15] focus:border-cyan-400/60 px-4 py-3.5 text-center text-2xl font-mono font-bold tracking-[0.55em] rounded-xl bg-[#080A0F]/90 text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-cyan-400/20"
                         placeholder="••••••"
                       />
@@ -665,7 +670,8 @@ const MainLogin = () => {
                       <button
                         type="submit"
                         disabled={loading || otp.length !== 6 || lockoutRemaining > 0}
-                        className="w-2/3 aegis-btn-primary"
+                        aria-busy={loading}
+                        className="min-h-[48px] inline-flex w-2/3 items-center justify-center gap-2 border border-cyan-200/55 bg-gradient-to-r from-cyan-200 to-emerald-200 px-4 py-3 text-sm font-bold tracking-wide text-slate-950 transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {loading ? 'Verifying…' : (lockoutRemaining > 0 ? `Paused (${formatLockoutTimer(lockoutRemaining)})` : 'Sign In')}
                       </button>
@@ -737,11 +743,12 @@ const MainLogin = () => {
                   title: '5. Official Scorecards & Records',
                   body: 'Submitted responses are preserved securely and evaluated upon schedule completion. Official scorecards with subject breakdowns are published directly to your candidate dashboard.'
                 }
-              ].map((item) => (
-                <div key={item.title} className="p-4 rounded-xl bg-[#0A0E17]/90 border border-white/[0.08]">
+              ].map((item, index) => (
+                <article key={item.title} className="border-t border-white/[0.08] py-4">
+                  <span className="mb-2 block text-[9px] font-mono uppercase tracking-[0.18em] text-cyan-400/75">0{index + 1}</span>
                   <h3 className="font-semibold text-white text-sm mb-1">{item.title}</h3>
                   <p className="text-slate-400">{item.body}</p>
-                </div>
+                </article>
               ))}
             </div>
 

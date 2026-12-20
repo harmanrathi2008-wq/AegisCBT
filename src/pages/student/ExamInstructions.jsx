@@ -164,7 +164,7 @@ const ExamInstructions = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans select-none antialiased overflow-x-hidden relative">
+    <div className="aegis-exam-gate aegis-exam-instructions min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans select-none antialiased overflow-x-hidden relative">
       <div className="aegis-ambient-glow" />
       
       {/* 1. TOP SECURE SYSTEM BAR */}
@@ -262,13 +262,20 @@ const ExamInstructions = () => {
       </div>
 
       {/* 4. MAIN INSTRUCTIONS CONTENT AREA */}
+      <nav aria-label="Examination entry steps" className="shrink-0 border-y border-white/[0.12] px-4 sm:px-8 py-2.5">
+        <ol className="max-w-6xl mx-auto grid grid-cols-3 gap-2 text-[10px] sm:text-xs">
+          <li className="flex items-center gap-2 text-emerald-300 font-semibold"><span className="font-mono">01</span><span>Candidate access</span></li>
+          <li className="flex items-center gap-2 text-emerald-300 font-semibold"><span className="font-mono">02</span><span>Identity check</span></li>
+          <li aria-current="step" className="flex items-center gap-2 text-cyan-300 font-semibold"><span className="font-mono text-white">03</span><span>Exam briefing</span></li>
+        </ol>
+      </nav>
       <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
         
         {/* Main Instructions Panel */}
-        <div className="w-full md:w-3/4 flex flex-col overflow-y-auto p-4 sm:p-8 bg-black border-r border-white/[0.08]">
+        <div className="w-full md:w-3/4 flex flex-col overflow-y-auto p-4 sm:p-8 border-r border-white/[0.08]">
           
           <div className="border-b border-white/10 pb-3 mb-6 flex items-center justify-between">
-            <h2 className="text-base sm:text-lg font-bold text-white uppercase tracking-tight flex items-center gap-2">
+            <h2 className="text-lg sm:text-xl font-bold text-white uppercase tracking-tight flex items-center gap-2">
               <Info className="w-5 h-5 text-blue-400" />
               <span>{language === 'hindi' ? 'कृपया निम्नलिखित निर्देशों को ध्यानपूर्वक पढ़ें' : 'General Assessment Instructions'}</span>
             </h2>
@@ -448,7 +455,7 @@ const ExamInstructions = () => {
         </div>
 
         {/* Sidebar: Declaration & System Check Trigger */}
-        <aside className="hidden md:flex md:w-1/4 bg-[#090D16] border-l border-white/[0.08] p-6 flex-col justify-between">
+        <aside className="hidden md:flex md:w-1/4 bg-white/[0.015] border-l border-white/[0.08] p-6 flex-col justify-between">
           <div className="space-y-5">
             <div className="bg-black border border-white/[0.08] p-4 rounded-2xl space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-white uppercase border-b border-white/[0.08] pb-2">

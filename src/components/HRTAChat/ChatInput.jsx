@@ -190,7 +190,7 @@ export default function ChatInput({
       {/* Sleek 3D Tactile Floating Prism Pill Composer */}
       <form
         onSubmit={handleSubmit}
-        className={`relative bg-gradient-to-b from-[#1a202c]/95 to-[#10141d]/98 backdrop-blur-2xl border border-white/[0.12] focus-within:border-cyan-400/55 shadow-[0_18px_48px_rgba(0,0,0,0.72),0_0_26px_-10px_rgba(34,211,238,0.22),inset_0_1px_0_rgba(255,255,255,0.18)] transition-all ${
+        className={`aegis-ai-chat-composer relative bg-gradient-to-b from-[#1a202c]/95 to-[#10141d]/98 backdrop-blur-2xl border border-white/[0.12] focus-within:border-cyan-400/55 shadow-[0_18px_48px_rgba(0,0,0,0.72),0_0_26px_-10px_rgba(34,211,238,0.22),inset_0_1px_0_rgba(255,255,255,0.18)] transition-all ${
           expandedShape ? 'rounded-[28px] px-4 py-3' : 'rounded-full px-3 py-2'
         }`}
       >

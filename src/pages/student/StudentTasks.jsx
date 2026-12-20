@@ -461,13 +461,13 @@ export default function StudentTasks() {
 
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 pb-10">
+    <div className="aegis-editorial max-w-6xl mx-auto space-y-6 pb-10">
       
       {/* Header controls */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-400">Daily Preparation Log</p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-0.5">Daily Tasks &amp; Subject Progress</h1>
+          <p className="aegis-kicker">Daily preparation log</p>
+          <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Daily Tasks &amp; Subject Progress</h1>
           <p className="text-sm text-[#94A3B8] mt-0.5">Log, manage, and share your subject-wise tasks daily</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
@@ -487,9 +487,9 @@ export default function StudentTasks() {
       </div>
 
       {/* Top dashboard metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <section aria-label="Preparation metrics" className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-white/[0.12] border-y border-white/[0.12]">
         {/* Streak details */}
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-5 flex items-center justify-between text-white">
+        <div className="py-4 md:px-5 flex items-center justify-between text-white">
           <div>
             <p className="text-[11px] text-[#94A3B8] font-semibold uppercase tracking-wider">Your Streak</p>
             <p className="text-3xl font-bold mt-1 text-white">{studyStreak} Days</p>
@@ -500,7 +500,7 @@ export default function StudentTasks() {
         </div>
 
         {/* Pomodoro timer */}
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-5 flex items-center justify-between text-white">
+        <div className="py-4 md:px-5 flex items-center justify-between text-white">
           <div>
             <p className="text-[11px] text-[#94A3B8] font-semibold uppercase tracking-wider">Pomodoro Timer</p>
             <p className="text-3xl font-bold font-mono mt-1 text-white">{Math.floor(pomodoroTime / 60)}:{(pomodoroTime % 60).toString().padStart(2, '0')}</p>
@@ -523,7 +523,7 @@ export default function StudentTasks() {
         </div>
 
         {/* Day completion rate */}
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-5 flex items-center justify-between text-white">
+        <div className="py-4 md:px-5 flex items-center justify-between text-white">
           <div>
             <p className="text-[11px] text-[#94A3B8] font-semibold uppercase tracking-wider">Daily Completion</p>
             <p className={`text-3xl font-bold mt-1 ${overallColor(overallCompletion)}`}>{overallCompletion}%</p>
@@ -532,17 +532,17 @@ export default function StudentTasks() {
             <CheckCircle2 className="w-6 h-6 text-emerald-400" />
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Task sharing controls */}
-      <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-5">
+      <section aria-labelledby="task-sharing-heading" className="border-b border-white/[0.12] py-5">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-white">
             <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0">
               <Share2 className="w-5 h-5 text-emerald-400" />
             </div>
             <div>
-              <h3 className="font-semibold text-sm text-white">Share today&apos;s task progress</h3>
+              <h3 id="task-sharing-heading" className="font-semibold text-sm text-white">Share today&apos;s task progress</h3>
               <p className="text-xs text-[#94A3B8] mt-0.5">Share your logged progress with peers to stay accountable.</p>
             </div>
           </div>
@@ -589,11 +589,11 @@ export default function StudentTasks() {
             </button>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Task lists */}
-      <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-5 sm:p-6 space-y-4 text-white">
-        <h2 className="font-bold text-lg text-white border-b border-white/[0.08] pb-3 tracking-tight">
+      <section aria-labelledby="logged-tasks-heading" className="space-y-4 text-white">
+        <h2 id="logged-tasks-heading" className="font-bold text-lg text-white border-b border-white/[0.12] pb-3 tracking-tight">
           Logged Tasks ({tasks.length})
         </h2>
 
@@ -624,7 +624,7 @@ export default function StudentTasks() {
               return (
                 <div
                   key={task.id}
-                  className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-2xl border border-white/[0.08] bg-[#000000] hover:border-white/20 transition-colors"
+                  className="flex flex-col md:flex-row md:items-center justify-between gap-4 py-4 border-b border-white/[0.1] transition-colors hover:bg-white/[0.02]"
                 >
                   <div className="flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -674,7 +674,7 @@ export default function StudentTasks() {
             })}
           </div>
         )}
-      </div>
+      </section>
 
       {/* Add Task Modal */}
       {showAddModal && (

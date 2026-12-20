@@ -232,13 +232,14 @@ export default function ManageSupportTickets() {
   });
 
   return (
-    <div className="min-h-screen bg-black text-slate-100 p-6 flex flex-col font-sans">
+    <div className="min-h-screen bg-black text-slate-100 p-4 sm:p-6 flex flex-col font-sans">
       <div className="max-w-7xl mx-auto w-full flex-1 flex flex-col gap-6">
         
         {/* HEADER BAR */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-white flex items-center gap-2">
+            <span className="aegis-kicker mb-2">Institutional operations / support</span>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white flex items-center gap-2">
               <ClipboardList className="w-6 h-6 text-cyan-400" /> Support Tickets & Inquiries
             </h1>
             <p className="text-xs text-slate-400 mt-1">
@@ -247,9 +248,9 @@ export default function ManageSupportTickets() {
           </div>
         </div>
 
-        {/* METRICS / STATS CARD */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="glass border border-white/5 rounded-2xl p-5 flex items-center justify-between">
+        {/* Queue summary strip */}
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-0 border-y border-white/[0.14] bg-[#080d15]/30" aria-label="Support queue summary">
+          <div className="p-4 sm:p-5 flex items-center justify-between border-b sm:border-b-0 sm:border-r border-white/[0.1]">
             <div>
               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Total Tickets</p>
               <h3 className="text-2xl font-black text-white mt-1">{stats.total}</h3>
@@ -259,7 +260,7 @@ export default function ManageSupportTickets() {
             </div>
           </div>
 
-          <div className="glass border border-white/5 rounded-2xl p-5 flex items-center justify-between">
+          <div className="p-4 sm:p-5 flex items-center justify-between border-b sm:border-b-0 sm:border-r border-white/[0.1]">
             <div>
               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Pending Concerns</p>
               <h3 className="text-2xl font-black text-amber-400 mt-1">{stats.pending}</h3>
@@ -269,7 +270,7 @@ export default function ManageSupportTickets() {
             </div>
           </div>
 
-          <div className="glass border border-white/5 rounded-2xl p-5 flex items-center justify-between">
+          <div className="p-4 sm:p-5 flex items-center justify-between">
             <div>
               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Resolved Tickets</p>
               <h3 className="text-2xl font-black text-emerald-400 mt-1">{stats.completed}</h3>
@@ -278,20 +279,28 @@ export default function ManageSupportTickets() {
               <CheckCircle className="w-5 h-5" />
             </div>
           </div>
-        </div>
+        </section>
 
         {/* SEARCH, FILTER & DATA PANEL */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           
           {/* TICKETS LIST TABLE CARD */}
-          <div className={`glass border border-white/5 rounded-2xl p-6 ${selectedTicket ? 'lg:col-span-7' : 'lg:col-span-12'} flex flex-col gap-4 transition-all duration-300`}>
+          <section aria-label="Support ticket queue" className={`${selectedTicket ? 'lg:col-span-7' : 'lg:col-span-12'} border-y border-white/[0.14] bg-[#080d15]/35 p-4 sm:p-6 flex flex-col gap-4 transition-all duration-300`}>
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.1] pb-3">
+              <div>
+                <span className="aegis-kicker">Support / inbox</span>
+                <h2 className="text-lg font-semibold text-white mt-1">Incoming concerns</h2>
+              </div>
+              <span className="text-xs text-slate-500">{filteredTickets.length} matching tickets</span>
+            </div>
             
             {/* Filters Bar */}
             <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4">
-              <div className="flex bg-[#090D16]/80 rounded-xl p-1 border border-white/5 self-start">
+                <div className="flex bg-transparent border-y border-white/[0.12] self-start">
                 <button
                   onClick={() => setFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all ${
+                  aria-pressed={filter === 'all'}
+                    className={`px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
                     filter === 'all' ? 'bg-cyan-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -299,7 +308,8 @@ export default function ManageSupportTickets() {
                 </button>
                 <button
                   onClick={() => setFilter('pending')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all ${
+                  aria-pressed={filter === 'pending'}
+                    className={`px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
                     filter === 'pending' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -307,7 +317,8 @@ export default function ManageSupportTickets() {
                 </button>
                 <button
                   onClick={() => setFilter('completed')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all ${
+                  aria-pressed={filter === 'completed'}
+                    className={`px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-all ${
                     filter === 'completed' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -336,8 +347,9 @@ export default function ManageSupportTickets() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
+                  <table className="w-full min-w-[680px] text-left text-xs">
+                  <caption className="sr-only">Support ticket queue with sender, date, status, and resolution actions</caption>
+                  <thead className="sticky top-0 bg-[#080d15]">
                     <tr className="border-b border-white/5 text-slate-500 font-bold uppercase tracking-wider">
                       <th className="py-3 px-2">Subject / Ticket</th>
                       <th className="py-3 px-2">Sender</th>
@@ -405,11 +417,11 @@ export default function ManageSupportTickets() {
                 </table>
               </div>
             )}
-          </div>
+          </section>
 
           {/* TICKET DETAILS INSPECTOR PANEL */}
           {selectedTicket && (
-            <div className="lg:col-span-5 glass border border-white/5 rounded-2xl p-6 flex flex-col gap-5 sticky top-6 animate-fadeIn">
+            <aside aria-label="Selected ticket details" className="lg:col-span-5 border-y border-white/[0.14] bg-[#080d15]/45 p-5 sm:p-6 flex flex-col gap-5 sticky top-6 animate-fadeIn">
               
               {/* Header Details */}
               <div className="flex justify-between items-start border-b border-white/5 pb-4">
@@ -426,7 +438,7 @@ export default function ManageSupportTickets() {
               </div>
 
               {/* Sender Details Cards */}
-              <div className="bg-[#090D16]/60 border border-white/5 rounded-xl p-4 space-y-3">
+                <div className="bg-transparent border-y border-white/[0.1] py-4 space-y-3">
                 <div className="flex gap-3 items-center">
                   <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center text-cyan-400">
                     <User className="w-4 h-4" />
@@ -461,7 +473,7 @@ export default function ManageSupportTickets() {
               {/* Message Box */}
               <div>
                 <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-2 flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" /> Candidate Concern Message</span>
-                <div className="bg-[#090D16] border border-white/5 rounded-xl p-4 text-xs text-slate-300 leading-relaxed font-sans whitespace-pre-wrap max-h-40 overflow-y-auto select-text">
+                <div className="bg-black/25 border-l border-white/[0.16] pl-4 py-3 text-xs text-slate-300 leading-relaxed font-sans whitespace-pre-wrap max-h-40 overflow-y-auto select-text">
                   {selectedTicket.message}
                 </div>
               </div>
@@ -521,7 +533,7 @@ export default function ManageSupportTickets() {
                   </div>
                 </form>
               )}
-            </div>
+            </aside>
           )}
 
         </div>

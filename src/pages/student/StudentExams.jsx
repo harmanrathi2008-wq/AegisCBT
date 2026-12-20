@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Camera, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Camera, CheckCircle2, Clock, RefreshCw, Search } from 'lucide-react';
 import { getAuthToken } from '../../lib/authToken';
 import { apiClient } from '../../lib/api';
 import { toast } from 'sonner';
@@ -44,6 +44,7 @@ const StudentExams = () => {
   const [activeExams, setActiveExams] = useState([]);
   const [upcomingExams, setUpcomingExams] = useState([]);
   const [completedExams, setCompletedExams] = useState([]);
+  const [examSearch, setExamSearch] = useState('');
   
   const [checkingCamera, setCheckingCamera] = useState(false);
   const [cameraDeniedModal, setCameraDeniedModal] = useState(false);
@@ -251,16 +252,23 @@ const StudentExams = () => {
     );
   }
 
+  const normalizedExamSearch = examSearch.trim().toLocaleLowerCase();
+  const matchesExamSearch = (exam) => !normalizedExamSearch ||
+    `${exam.title || ''} ${exam.subject || ''}`.toLocaleLowerCase().includes(normalizedExamSearch);
+  const visibleActiveExams = activeExams.filter(matchesExamSearch);
+  const visibleUpcomingExams = upcomingExams.filter(matchesExamSearch);
+  const visibleCompletedExams = completedExams.filter(matchesExamSearch);
+
   return (
-    <div className="min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
+    <div className="aegis-student-exams min-h-screen bg-[#080A0F] text-slate-100 font-sans pb-16 relative overflow-x-clip">
       <div className="aegis-ambient-glow" />
 
       {/* Top Header */}
       <header className="relative z-10 border-b border-white/[0.08] bg-[#080A0F]/85 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <p className="text-xs font-mono uppercase tracking-[0.14em] text-cyan-300">Student Workspace · Assessments</p>
-            <h1 className="text-2xl font-bold tracking-tight text-white mt-0.5">Examination Center</h1>
+            <p className="aegis-kicker">Student workspace · Assessments</p>
+            <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Examination Center</h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
               Active assessment sessions, scheduled windows, and verified attempt history.
             </p>
@@ -275,32 +283,52 @@ const StudentExams = () => {
         </div>
       </header>
 
-      <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-7 space-y-6">
+      <div className="aegis-editorial max-w-6xl relative z-10 pt-7 space-y-6">
+        <section aria-labelledby="exam-search-heading" className="border-y border-white/[0.12] py-4">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(16rem,25rem)] sm:items-center">
+            <div>
+              <h2 id="exam-search-heading" className="text-sm font-semibold text-white">Find an assessment</h2>
+              <p className="text-xs text-slate-400 mt-1">Search exam titles and subjects across every status.</p>
+            </div>
+            <label className="relative block">
+              <span className="sr-only">Search exams by title or subject</span>
+              <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <input
+                type="search"
+                value={examSearch}
+                onChange={(event) => setExamSearch(event.target.value)}
+                placeholder="Exam title or subject"
+                className="min-h-11 w-full border border-white/[0.16] bg-white/[0.035] pl-10 pr-3 text-sm text-white placeholder:text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
+              />
+            </label>
+          </div>
+        </section>
+
         {/* Crisp Summary Metrics Strip */}
-        <div className="grid grid-cols-3 gap-3 sm:gap-4">
-          <div className="aegis-card-interactive px-4 py-3.5">
-            <p className="text-[11px] font-medium text-slate-400">Active Now</p>
+        <div className="grid grid-cols-3 divide-x divide-white/[0.12] border-y border-white/[0.12]">
+          <div className="px-3 sm:px-5 py-3.5">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-400">Active Now</p>
             <p className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1">{activeExams.length}</p>
           </div>
-          <div className="aegis-card-interactive px-4 py-3.5">
-            <p className="text-[11px] font-medium text-slate-400">Upcoming</p>
+          <div className="px-3 sm:px-5 py-3.5">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-400">Upcoming</p>
             <p className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1">{upcomingExams.length}</p>
           </div>
-          <div className="aegis-card-interactive px-4 py-3.5">
-            <p className="text-[11px] font-medium text-slate-400">Completed</p>
+          <div className="px-3 sm:px-5 py-3.5">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-400">Completed</p>
             <p className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1">{completedExams.length}</p>
           </div>
         </div>
 
         {/* 1. ACTIVE EXAMINATIONS */}
-        <section className="aurora-border-card-active overflow-hidden">
+        <section aria-labelledby="active-examinations-heading" className="aurora-border-card-active overflow-hidden">
           <div className="aegis-prism-hairline" />
           <div className="border-b border-white/[0.08] px-5 py-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              <h2 className="text-sm font-semibold text-white">Active Examinations</h2>
+              <h2 id="active-examinations-heading" className="text-sm font-semibold text-white">Active Examinations</h2>
             </div>
-            <span className="text-xs font-mono text-cyan-300 tabular-nums">{activeExams.length} available</span>
+            <span className="text-xs font-mono text-cyan-300 tabular-nums">{visibleActiveExams.length}{normalizedExamSearch ? ` / ${activeExams.length}` : ''} available</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -308,6 +336,8 @@ const StudentExams = () => {
               <div className="p-10 text-center text-slate-400 text-xs">
                 No active examinations currently available for your batch.
               </div>
+            ) : visibleActiveExams.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 text-xs" role="status">No active examinations match “{examSearch}”.</div>
             ) : (
               <table className="w-full min-w-[680px] text-left border-collapse">
                 <thead>
@@ -320,7 +350,7 @@ const StudentExams = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06] text-sm">
-                  {activeExams.map((exam) => {
+                  {visibleActiveExams.map((exam) => {
                     const now = new Date();
                     const endDate = exam.end_datetime ? new Date(exam.end_datetime) : null;
 
@@ -395,10 +425,10 @@ const StudentExams = () => {
         </section>
 
         {/* 2. UPCOMING EXAMINATIONS */}
-        <section className="aegis-card overflow-hidden">
+        <section aria-labelledby="upcoming-examinations-heading" className="aegis-card overflow-hidden">
           <div className="border-b border-white/[0.08] px-5 py-4 flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-white">Upcoming Examinations</h2>
-            <span className="text-xs font-mono text-slate-400 tabular-nums">{upcomingExams.length} scheduled</span>
+            <h2 id="upcoming-examinations-heading" className="text-sm font-semibold text-white">Upcoming Examinations</h2>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">{visibleUpcomingExams.length}{normalizedExamSearch ? ` / ${upcomingExams.length}` : ''} scheduled</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -406,6 +436,8 @@ const StudentExams = () => {
               <div className="p-10 text-center text-slate-400 text-xs">
                 No upcoming examinations scheduled at this time.
               </div>
+            ) : visibleUpcomingExams.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 text-xs" role="status">No upcoming examinations match “{examSearch}”.</div>
             ) : (
               <table className="w-full min-w-[680px] text-left border-collapse">
                 <thead>
@@ -418,7 +450,7 @@ const StudentExams = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06] text-sm">
-                  {upcomingExams.map((exam) => (
+                  {visibleUpcomingExams.map((exam) => (
                     <tr key={exam.id} className="hover:bg-white/[0.025] transition-colors">
                       <td className="py-3.5 px-5 font-medium text-white">{exam.title}</td>
                       <td className="py-3.5 px-5 text-xs text-slate-400">{exam.subject || '—'}</td>
@@ -439,10 +471,10 @@ const StudentExams = () => {
         </section>
 
         {/* 3. COMPLETED EXAMINATIONS */}
-        <section className="aegis-card overflow-hidden">
+        <section aria-labelledby="completed-examinations-heading" className="aegis-card overflow-hidden">
           <div className="border-b border-white/[0.08] px-5 py-4 flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-white">Completed Examinations</h2>
-            <span className="text-xs font-mono text-slate-400 tabular-nums">{completedExams.length} records</span>
+            <h2 id="completed-examinations-heading" className="text-sm font-semibold text-white">Completed Examinations</h2>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">{visibleCompletedExams.length}{normalizedExamSearch ? ` / ${completedExams.length}` : ''} records</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -450,6 +482,8 @@ const StudentExams = () => {
               <div className="p-10 text-center text-slate-400 text-xs">
                 You have not completed any examinations yet.
               </div>
+            ) : visibleCompletedExams.length === 0 ? (
+              <div className="p-8 text-center text-slate-400 text-xs" role="status">No completed examinations match “{examSearch}”.</div>
             ) : (
               <table className="w-full min-w-[720px] text-left border-collapse">
                 <thead>
@@ -462,7 +496,7 @@ const StudentExams = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06] text-sm">
-                  {completedExams.map((exam, idx) => (
+                  {visibleCompletedExams.map((exam, idx) => (
                     <tr key={`${exam.id}-${exam.result?.id || idx}`} className="hover:bg-white/[0.025] transition-colors">
                       <td className="py-3.5 px-5 font-medium text-white">{exam.title}</td>
                       <td className="py-3.5 px-5 font-mono text-xs text-slate-300 tabular-nums">

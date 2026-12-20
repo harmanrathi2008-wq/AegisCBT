@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useLayoutEffect } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'sonner'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -191,7 +191,6 @@ import MediaProtectionShield from './components/MediaProtectionShield'
 import SEOHead from './components/SEOHead'
 import ScrollToTop from './components/ScrollToTop'
 import UniversalPreloader from './components/UniversalPreloader'
-import AegisCardWaveEngine from './components/AegisCardWaveEngine'
 import PortalMotionField from './components/PortalMotionField'
 import OfflineIndicator from './components/OfflineIndicator'
 
@@ -204,6 +203,67 @@ function TelemetryObserver() {
   useEffect(() => {
     recordRouteTelemetry(location.pathname);
   }, [location.pathname, location.search]);
+
+  return null;
+}
+
+function resolveDesignFamily(pathname = '/') {
+  if (/^\/student\/exam\//.test(pathname) || /^\/student\/exams\/[^/]+\/review$/.test(pathname)) return 'exam';
+  if (['/login', '/executive-access', '/admin/login', '/superadmin/login'].includes(pathname)) return 'auth';
+  if (pathname === '/access-denied' || pathname === '/403' || pathname === '/404') return 'error';
+  if (pathname.startsWith('/admin/')) return 'admin';
+  if (pathname.startsWith('/student/')) return 'student';
+  if (['/privacy', '/terms'].includes(pathname)) return 'documents';
+  if (['/scorecard/verify', '/verify-scorecard'].includes(pathname)) return 'verification';
+  if (['/timer', '/study-timer', '/stopwatch', '/upload-paper', '/system-status', '/maintenance', '/429'].includes(pathname)) return 'utility';
+  if (['/', '/portal-home', '/about', '/features', '/info', '/how-it-works', '/security', '/pricing', '/contact', '/apply'].includes(pathname)) return 'public';
+  return 'error';
+}
+
+function DesignProfileObserver() {
+  const { pathname } = useLocation();
+
+  useLayoutEffect(() => {
+    const family = resolveDesignFamily(pathname);
+    const page = pathname === '/' || pathname === '/portal-home'
+      ? 'landing'
+      : pathname.replace(/\/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, '/:id');
+    const previous = {
+      bodyFamily: document.body.dataset.aegisFamily,
+      bodyPage: document.body.dataset.aegisPage,
+      rootFamily: document.documentElement.dataset.aegisFamily,
+    };
+    const pageRoot = document.querySelector('#root .min-h-screen, #root .h-screen');
+    const previousPageRoot = pageRoot ? {
+      hadPortalClass: pageRoot.classList.contains('aegis-portal-page'),
+      family: pageRoot.dataset.aegisFamily,
+      page: pageRoot.dataset.aegisPage,
+    } : null;
+    document.body.dataset.aegisFamily = family;
+    document.body.dataset.aegisPage = page;
+    document.documentElement.dataset.aegisFamily = family;
+    if (pageRoot) {
+      pageRoot.classList.add('aegis-portal-page');
+      pageRoot.dataset.aegisFamily = family;
+      pageRoot.dataset.aegisPage = page;
+    }
+
+    return () => {
+      if (previous.bodyFamily === undefined) delete document.body.dataset.aegisFamily;
+      else document.body.dataset.aegisFamily = previous.bodyFamily;
+      if (previous.bodyPage === undefined) delete document.body.dataset.aegisPage;
+      else document.body.dataset.aegisPage = previous.bodyPage;
+      if (previous.rootFamily === undefined) delete document.documentElement.dataset.aegisFamily;
+      else document.documentElement.dataset.aegisFamily = previous.rootFamily;
+      if (pageRoot && previousPageRoot) {
+        if (!previousPageRoot.hadPortalClass) pageRoot.classList.remove('aegis-portal-page');
+        if (previousPageRoot.family === undefined) delete pageRoot.dataset.aegisFamily;
+        else pageRoot.dataset.aegisFamily = previousPageRoot.family;
+        if (previousPageRoot.page === undefined) delete pageRoot.dataset.aegisPage;
+        else pageRoot.dataset.aegisPage = previousPageRoot.page;
+      }
+    };
+  }, [pathname]);
 
   return null;
 }
@@ -250,7 +310,7 @@ function App() {
               <ScrollToTop />
               <SEOHead />
               <TelemetryObserver />
-              <AegisCardWaveEngine />
+              <DesignProfileObserver />
               <PortalMotionField />
               <Routes>
                 {/* Public visitors see the institutional landing page. */}

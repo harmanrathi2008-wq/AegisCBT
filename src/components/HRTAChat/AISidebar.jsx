@@ -95,7 +95,7 @@ export default function AISidebar({
       {/* Collapsible Dark Navigation Sidebar */}
       <aside
         aria-label="Conversation history and navigation"
-        className={`fixed top-0 bottom-0 left-0 z-50 w-[264px] bg-[#141518] border-r border-white/[0.06] flex flex-col transition-transform duration-200 ease-out shadow-2xl lg:shadow-none ${
+        className={`aegis-ai-chat-sidebar fixed top-0 bottom-0 left-0 z-50 w-[264px] bg-[#141518] border-r border-white/[0.06] flex flex-col transition-transform duration-200 ease-out shadow-2xl lg:shadow-none ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >

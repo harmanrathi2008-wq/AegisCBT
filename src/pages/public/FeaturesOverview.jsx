@@ -78,17 +78,17 @@ export default function FeaturesOverview() {
 
       {/* Institutional Document Header */}
       <div className="relative pt-16 pb-12 border-b border-white/5 z-10">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4">
-          <div className="inline-flex items-center space-x-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-neutral-300 text-xs font-mono font-medium tracking-[0.2em] uppercase backdrop-blur-md">
+        <div className="aegis-editorial max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-left space-y-4">
+          <div className="aegis-kicker">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
             <span>PLATFORM CAPABILITIES</span>
           </div>
           
-          <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
+          <h1 className="aegis-display text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-sans">
             Platform Features &amp; Assessment Capabilities
           </h1>
 
-          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl mx-auto font-normal leading-relaxed">
+          <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl font-normal leading-relaxed">
             Overview of HRTA&apos;s institutional examination engine, standardized question palette, continuous response sync, and candidate productivity suite.
           </p>
 
@@ -101,22 +101,40 @@ export default function FeaturesOverview() {
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
         
         {/* Important Notice Box */}
-        <div className="p-6 rounded-2xl bg-neutral-900/80 border border-white/10 text-xs leading-relaxed text-neutral-300 font-normal backdrop-blur-xl flex items-start gap-3">
+        <div className="border-y border-white/10 py-5 text-xs leading-relaxed text-neutral-300 font-normal flex items-start gap-3">
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
           <p>
             <strong className="text-white">Standardized Assessment Protocol:</strong> All HRTA examination interfaces replicate the exact UI layout, color-coded question palette, and keyboard navigation standards established by national competitive examination authorities across India.
           </p>
         </div>
 
-        {/* Detailed Sections with Aurora Cards */}
+        <nav aria-label="Feature sections" className="border-y border-white/10 py-4">
+          <div className="mb-3 text-[9px] font-mono font-bold uppercase tracking-[0.2em] text-cyan-300">Capability index</div>
+          <ol className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+            {sections.map((sec, index) => (
+              <li key={sec.id}>
+                <a
+                  href={`#${sec.id}`}
+                  className="group inline-flex min-h-9 items-center gap-3 text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
+                >
+                  <span className="font-mono text-cyan-400">{String(index + 1).padStart(2, '0')}</span>
+                  <span>{sec.title.replace(/^\d+\.\s*/, '')}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+
+        {/* Detailed capability sections */}
         <div className="space-y-6">
           {sections.map((sec) => {
             return (
               <div
                 key={sec.id}
+                id={sec.id}
                 className="aurora-border-card group p-7 sm:p-8 space-y-4"
               >
                 <div className="flex items-center justify-between text-white font-bold text-base sm:text-lg border-b border-white/5 pb-3.5">

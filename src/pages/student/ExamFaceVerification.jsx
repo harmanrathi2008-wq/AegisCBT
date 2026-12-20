@@ -291,7 +291,7 @@ export default function ExamFaceVerification() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans antialiased overflow-x-hidden relative">
+    <div className="aegis-exam-gate aegis-face-verification min-h-screen bg-[#0C0D10] text-slate-100 flex flex-col font-sans antialiased overflow-x-hidden relative">
       <div className="aegis-ambient-glow" />
 
       {/* 1. TOP SECURE SYSTEM BAR */}
@@ -370,7 +370,14 @@ export default function ExamFaceVerification() {
       </div>
 
       {/* 4. MAIN VERIFICATION BODY */}
-      <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
+      <main className="aegis-editorial max-w-6xl flex-1 p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
+        <nav aria-label="Examination entry steps" className="mb-5 border-y border-white/[0.12] py-3">
+          <ol className="grid grid-cols-3 gap-2 text-[10px] sm:text-xs">
+            <li className="flex items-center gap-2 text-emerald-300 font-semibold"><span className="font-mono">01</span><span>Candidate access</span></li>
+            <li aria-current="step" className="flex items-center gap-2 text-cyan-300 font-semibold"><span className="font-mono text-white">02</span><span>Identity check</span></li>
+            <li className="flex items-center gap-2 text-slate-500"><span className="font-mono">03</span><span>Exam briefing</span></li>
+          </ol>
+        </nav>
         {policyError ? (
           <div className="max-w-lg mx-auto bg-[#090D16] border border-red-500/30 rounded-3xl p-8 text-center space-y-4">
             <AlertCircle className="w-12 h-12 text-red-400 mx-auto" />
@@ -395,7 +402,7 @@ export default function ExamFaceVerification() {
             </div>
           </div>
         ) : (
-          <div className="bg-[#090D16] rounded-3xl overflow-hidden flex flex-col lg:flex-row border border-white/[0.08] shadow-2xl">
+          <div className="border-y border-white/[0.12] overflow-hidden flex flex-col lg:flex-row">
 
             {/* Left Column: Live Optical Camera Feed */}
             <div className="w-full lg:w-7/12 p-5 sm:p-8 border-b lg:border-b-0 lg:border-r border-white/[0.08] flex flex-col items-center justify-between">

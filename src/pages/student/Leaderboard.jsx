@@ -81,27 +81,28 @@ export default function Leaderboard() {
   const top3 = leaderboard.slice(0, 3)
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-8">
+    <div className="aegis-editorial max-w-5xl mx-auto space-y-6 pb-8">
       {/* Header */}
-      <div className="text-center space-y-1.5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-400">Official Merit Standings</p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Leaderboard</h1>
-        <p className="text-sm text-[#94A3B8]">Verified top performers from published exam evaluations</p>
-      </div>
-
-      {/* Exam Selector */}
-      <div className="flex justify-center">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 border-b border-white/[0.12] pb-5">
+        <div className="space-y-1.5">
+          <p className="aegis-kicker">Official Merit Standings</p>
+          <h1 className="aegis-display text-3xl sm:text-4xl text-white">Leaderboard</h1>
+          <p className="text-sm text-[#94A3B8]">Verified top performers from published exam evaluations</p>
+        </div>
+        <label className="flex flex-col gap-1.5 w-full sm:w-auto sm:min-w-[20rem]">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Published examination</span>
         <select
           value={selectedExam || ''}
           onChange={(e) => setSelectedExam(e.target.value)}
-          className="w-full max-w-md min-h-[44px] px-4 py-2.5 rounded-full bg-[#090D16] text-white border border-white/[0.12] focus:border-emerald-400/60 focus:outline-none text-sm font-medium transition-colors"
+          className="w-full min-h-[44px] px-4 py-2.5 rounded-md bg-[#090D16] text-white border border-white/[0.12] focus:border-emerald-400/60 focus:outline-none text-sm font-medium transition-colors"
         >
           <option value="" className="bg-[#090D16] text-white">Select an exam</option>
           {exams.map(exam => (
             <option key={exam.id} value={exam.id} className="bg-[#090D16] text-white">{exam.title} ({exam.subject})</option>
           ))}
         </select>
-      </div>
+        </label>
+      </header>
 
       {!selectedExam && !loading && (
         <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-10 text-center">
@@ -114,16 +115,16 @@ export default function Leaderboard() {
         <>
           {/* Current Student Rank Card */}
           {currentStudentRank && (
-            <div className="bg-[#090D16] border border-emerald-500/25 rounded-2xl p-5 text-center">
-              <p className="text-xs font-medium uppercase tracking-wider text-[#94A3B8] mb-1">Your Verified Rank</p>
-              <p className="text-3xl font-bold text-white tracking-tight">#{currentStudentRank}</p>
-              <p className="text-xs text-[#94A3B8] mt-1">Out of {leaderboard.length} evaluated candidates</p>
+            <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 border-y border-emerald-500/30 px-4 py-4 text-left">
+              <p className="row-span-2 text-3xl sm:text-4xl font-bold text-white tracking-tight tabular-nums">#{currentStudentRank}</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">Your verified rank</p>
+              <p className="text-xs text-[#94A3B8] mt-0.5">Among {leaderboard.length} evaluated candidates</p>
             </div>
           )}
 
           {/* Podium (Top 3) */}
           {top3.length >= 3 && (
-            <div className="flex items-end justify-center gap-3 sm:gap-5 pt-2 pb-4">
+            <div aria-label="Top three candidates" className="flex items-end justify-center gap-2 sm:gap-5 pt-2 pb-4">
               {/* 2nd Place */}
               <div className="text-center flex-1 max-w-[140px]">
                 <div className="mb-2.5">
@@ -133,7 +134,7 @@ export default function Leaderboard() {
                   </p>
                   <p className="text-xs text-[#94A3B8]">{top3[1]?.percentage ?? 0}%</p>
                 </div>
-                <div className="w-full h-24 rounded-t-2xl bg-[#090D16] border border-white/[0.1] border-b-0 flex items-center justify-center">
+                <div className="w-full h-24 border-t-2 border-slate-300/35 bg-white/[0.025] flex items-center justify-center">
                   <span className="text-2xl font-bold text-slate-300">2</span>
                 </div>
               </div>
@@ -147,7 +148,7 @@ export default function Leaderboard() {
                   </p>
                   <p className="text-xs font-semibold text-emerald-400">{top3[0]?.percentage ?? 0}%</p>
                 </div>
-                <div className="w-full h-32 rounded-t-2xl bg-[#090D16] border border-amber-400/35 border-b-0 flex items-center justify-center">
+                <div className="w-full h-32 border-t-2 border-amber-400/60 bg-amber-400/[0.04] flex items-center justify-center">
                   <span className="text-3xl font-bold text-amber-400">1</span>
                 </div>
               </div>
@@ -161,7 +162,7 @@ export default function Leaderboard() {
                   </p>
                   <p className="text-xs text-[#94A3B8]">{top3[2]?.percentage ?? 0}%</p>
                 </div>
-                <div className="w-full h-20 rounded-t-2xl bg-[#090D16] border border-orange-400/25 border-b-0 flex items-center justify-center">
+                <div className="w-full h-20 border-t-2 border-orange-400/40 bg-orange-400/[0.025] flex items-center justify-center">
                   <span className="text-2xl font-bold text-orange-400">3</span>
                 </div>
               </div>
@@ -169,7 +170,7 @@ export default function Leaderboard() {
           )}
 
           {/* Full Leaderboard Table */}
-          <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl overflow-hidden">
+          <section aria-label="Published candidate standings" className="border-y border-white/[0.12] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[540px]">
                 <thead className="border-b border-white/[0.08] bg-white/[0.02]">
@@ -218,7 +219,7 @@ export default function Leaderboard() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
           {/* Note */}
           <p className="text-center text-xs text-[#64748B]">

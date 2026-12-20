@@ -43,7 +43,7 @@ export default function ChatHeader({
 
   return (
     <header
-      className={`w-full sticky top-0 z-30 px-3 sm:px-6 h-14 flex items-center justify-between gap-4 shrink-0 transition-colors ${
+      className={`aegis-ai-chat-header w-full sticky top-0 z-30 px-3 sm:px-6 h-14 flex items-center justify-between gap-4 shrink-0 transition-colors ${
         hasMessages
           ? 'bg-[#0C0D10]/80 backdrop-blur-xl border-b border-white/[0.05]'
           : 'bg-transparent border-b border-transparent'

@@ -38,13 +38,13 @@ const InstitutionalFooter = () => {
   }, []);
 
   return (
-    <footer className="bg-[#0B0C0F]/95 border-t border-white/[0.08] relative z-10 text-neutral-400">
+    <footer className="border-t border-white/[0.08] relative z-10 text-neutral-400">
       
       {/* Top Hairline Prism Glow Accent */}
       <div className="h-[1.5px] w-full bg-gradient-to-r from-blue-500/60 via-cyan-400/70 to-emerald-400/60" />
 
       {/* Main Footer Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-12">
+      <div className="aegis-editorial pt-16 pb-12">
         
         {/* Top Header Bar: Identity & System Telemetry Status */}
         <div className="pb-10 mb-10 border-b border-white/5 flex flex-col lg:flex-row lg:items-center justify-between gap-6">

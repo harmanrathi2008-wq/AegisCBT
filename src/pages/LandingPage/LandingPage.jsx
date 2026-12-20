@@ -42,7 +42,7 @@ const LandingPage = () => {
 
   useEffect(() => {
     const root = mainRef.current;
-    if (!root) return undefined;
+    if (!root || typeof window === 'undefined' || !('IntersectionObserver' in window)) return undefined;
     const targets = Array.from(root.querySelectorAll('.aegis-reveal'));
     if (targets.length === 0) return undefined;
 
@@ -58,7 +58,10 @@ const LandingPage = () => {
       { rootMargin: '0px 0px -60px 0px', threshold: 0.05 }
     );
 
-    targets.forEach((el) => io.observe(el));
+    targets.forEach((el) => {
+      el.classList.add('aegis-reveal-ready');
+      io.observe(el);
+    });
     return () => io.disconnect();
   }, []);
 
@@ -83,10 +86,10 @@ const LandingPage = () => {
         className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
       >
         <div
-          className="absolute top-[10%] left-1/2 -translate-x-1/2 w-[min(960px,92vw)] h-[clamp(240px,38vh,440px)] rounded-full blur-[90px] sm:blur-[110px] opacity-85"
+          className="absolute top-[10%] left-1/2 -translate-x-1/2 w-[min(760px,82vw)] h-[clamp(220px,30vh,360px)] rounded-full blur-[70px] opacity-55"
           style={{
             background:
-              'radial-gradient(ellipse at 35% 45%, rgba(37, 99, 235, 0.28) 0%, rgba(6, 182, 212, 0.22) 45%, rgba(16, 185, 129, 0.14) 72%, transparent 88%)',
+              'radial-gradient(ellipse at 35% 45%, rgba(37, 99, 235, 0.2) 0%, rgba(6, 182, 212, 0.15) 45%, rgba(16, 185, 129, 0.09) 72%, transparent 88%)',
           }}
         />
       </div>

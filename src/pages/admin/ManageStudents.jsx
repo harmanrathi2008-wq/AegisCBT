@@ -293,11 +293,12 @@ const ManageStudents = () => {
       <div className="aegis-ambient-glow" />
 
       {/* Header */}
-      <div className="relative z-10 border-b border-white/[0.08] bg-black/85 backdrop-blur-xl px-4 sm:px-8 py-6 mb-8">
+      <div className="relative z-10 border-b border-white/[0.08] bg-black/40 px-4 sm:px-8 py-6 mb-8">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <Link to="/admin/dashboard" className="text-slate-400 hover:text-white text-xs font-semibold mb-2 inline-block transition-colors">&larr; Back to Dashboard</Link>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Candidate Database</h1>
+            <span className="aegis-kicker mb-2">Institutional operations / people</span>
+            <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Candidate Database</h1>
             <p className="text-sm text-slate-400 mt-1">Manage registered students, profile photos, and portal access.</p>
           </div>
           <button
@@ -311,25 +312,42 @@ const ManageStudents = () => {
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
-        {/* Search & Filter Bar */}
-        <div className="bg-[#090D16] p-4 rounded-2xl border border-white/[0.08] mb-6 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-          <input
-            type="text"
-            placeholder="Search by Name, App ID, or Email..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full sm:max-w-md min-h-[44px] px-4 py-2 bg-black border border-white/[0.12] rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400/60"
-          />
-          <div className="text-xs font-mono text-slate-400">
-            Total Records: <span className="text-white font-bold">{filteredStudents.length}</span>
+        <section className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.1] pb-4">
+          <div>
+            <span className="aegis-kicker">Directory / candidate accounts</span>
+            <h2 className="text-lg font-semibold text-white mt-1">Candidate records</h2>
+            <p className="text-xs text-slate-400 mt-1">Search account identifiers and review access state from one roster.</p>
           </div>
+          <span className="text-xs font-mono text-slate-400 tabular-nums">
+            {filteredStudents.length} <span className="text-slate-500">of {students.length} records</span>
+          </span>
+        </section>
+
+        {/* Search controls */}
+        <div className="mb-6 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end border-b border-white/[0.08] pb-5">
+          <label className="block w-full md:max-w-xl">
+            <span className="block text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 mb-1.5">Find candidate</span>
+            <input
+              type="search"
+              placeholder="Name, application ID, or email"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full min-h-[46px] px-4 py-2 bg-[#0a1019] border border-white/[0.14] rounded-md text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-300/70"
+            />
+          </label>
+          <p className="text-xs text-slate-500 pb-1">Login controls and deletion are available on each record.</p>
         </div>
 
         {/* Data Table */}
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl overflow-hidden">
+        <section aria-label="Candidate records table" className="border-y border-white/[0.14] bg-[#080d15]/40 overflow-hidden">
+          <div className="px-4 sm:px-5 py-3 flex items-center justify-between border-b border-white/[0.1]">
+            <h3 className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-300">Directory</h3>
+            <span className="text-[10px] text-slate-500">{filteredStudents.length} visible</span>
+          </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead className="bg-black border-b border-white/[0.08]">
+            <table className="w-full min-w-[960px] text-left">
+              <caption className="sr-only">Registered candidates, contact information, account status, and available access actions</caption>
+            <thead className="sticky top-0 z-10 bg-[#080d15] border-b border-white/[0.12]">
                 <tr>
                   <th className="px-6 py-3.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Profile</th>
                   <th className="px-6 py-3.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">App ID &amp; Name</th>
@@ -407,23 +425,31 @@ const ManageStudents = () => {
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       </div>
 
       {/* ADD STUDENT MODAL */}
       {showAddModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#090D16] border border-white/[0.1] rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="bg-black border-b border-white/[0.08] text-white px-6 py-4 flex justify-between items-center">
-              <h2 className="font-bold text-base">Register New Candidate</h2>
+          <div className="bg-[#080d15] border-y border-white/[0.16] shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="bg-[#0d1420] border-b border-white/[0.12] text-white px-5 sm:px-7 py-5 flex justify-between items-center">
+              <div>
+                <span className="aegis-kicker">Directory / new record</span>
+                <h2 className="font-semibold text-lg mt-1">Register New Candidate</h2>
+              </div>
               <button onClick={() => { setShowAddModal(false); resetForm(); }} className="text-slate-400 hover:text-white text-xl font-bold p-1 cursor-pointer">&times;</button>
             </div>
 
-            <div className="p-6 overflow-y-auto flex-1">
+            <div className="p-5 sm:p-7 overflow-y-auto flex-1">
               <form id="add-student-form" onSubmit={handleAddStudent} className="space-y-5">
 
+                <div className="border-b border-white/[0.12] pb-3">
+                  <span className="aegis-kicker">01 / Candidate identity</span>
+                  <p className="text-xs text-slate-400 mt-1">Enter the candidate profile and contact details used by the portal.</p>
+                </div>
+
                 {/* Photo Upload Section */}
-                <div className="border border-white/[0.08] p-4 rounded-2xl bg-black flex flex-col sm:flex-row gap-4 items-center">
+                <div className="border-y border-white/[0.12] p-4 bg-black/25 flex flex-col sm:flex-row gap-4 items-center">
                   <div className="flex-1 w-full">
                     <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Candidate Photo (Optional)</label>
                     <input
@@ -441,7 +467,7 @@ const ManageStudents = () => {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">Full Name *</label>
                     <input
@@ -499,7 +525,7 @@ const ManageStudents = () => {
               </form>
             </div>
 
-            <div className="bg-black px-6 py-4 border-t border-white/[0.08] flex justify-end gap-3">
+            <div className="sticky bottom-0 bg-[#080d15]/95 backdrop-blur px-5 sm:px-7 py-4 border-t border-white/[0.12] flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
               <button
                 onClick={() => { setShowAddModal(false); resetForm(); }}
                 className="min-h-[44px] px-6 py-2 bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 text-white rounded-full font-semibold text-xs cursor-pointer transition-colors"
@@ -522,8 +548,8 @@ const ManageStudents = () => {
       {/* STEP-UP 2FA AUTHORIZATION MODAL FOR DELETION */}
       {showStepUpModal && (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[60] flex items-center justify-center p-4">
-          <div className="bg-[#090D16] border border-red-500/30 rounded-3xl max-w-md w-full overflow-hidden shadow-2xl">
-            <div className="bg-black px-6 py-4 flex justify-between items-center border-b border-white/[0.08]">
+          <div className="bg-[#080d15] border-y border-red-500/35 max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="bg-red-950/20 px-5 py-4 flex justify-between items-center border-b border-red-500/20">
               <h2 className="font-bold text-white text-sm uppercase tracking-wider flex items-center gap-2">
                 <span className="text-red-400">⚠️</span> Step-Up Authentication Required
               </h2>

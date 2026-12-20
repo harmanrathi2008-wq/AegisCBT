@@ -34,7 +34,7 @@ function CodeBlock({ lang, codeString }) {
   };
 
   return (
-    <div className="relative my-4 rounded-2xl overflow-hidden border border-white/[0.08] bg-[#181A1F]">
+    <div className="aegis-ai-chat-code relative my-4 overflow-hidden border border-white/[0.08] bg-[#181A1F]">
       <div className="flex items-center justify-between px-4 py-2 bg-[#1E1F20] border-b border-white/[0.06] text-xs text-[#9AA0A6]">
         <span className="font-mono">{lang}</span>
         <button
@@ -116,12 +116,12 @@ function MarkdownKatexRenderer({ content, isTypingActive }) {
             <strong className="font-semibold text-white">{children}</strong>
           ),
           blockquote: ({ children }) => (
-            <blockquote className="my-3.5 px-4 py-3 rounded-xl bg-[#1E1F20] border border-white/[0.08] text-[#C4C7C5] not-italic">
+          <blockquote className="aegis-ai-chat-quote my-3.5 px-4 py-3 bg-[#1E1F20] border border-white/[0.08] text-[#C4C7C5] not-italic">
               {children}
             </blockquote>
           ),
           table: ({ children }) => (
-            <div className="my-4 overflow-x-auto rounded-xl border border-white/[0.08]">
+            <div className="aegis-ai-chat-table my-4 overflow-x-auto border border-white/[0.08]">
               <table className="w-full text-sm border-collapse text-left">{children}</table>
             </div>
           ),
@@ -235,7 +235,7 @@ export default function ChatMessage({ message }) {
               ))}
             </div>
           )}
-          <div className="bg-[#282A2C] text-[#E3E3E3] px-5 py-3 rounded-[22px] rounded-tr-[6px] text-[15px] leading-relaxed break-words">
+          <div className="aegis-ai-chat-user-message bg-[#282A2C] text-[#E3E3E3] px-5 py-3 text-[15px] leading-relaxed break-words">
             {message.content}
           </div>
         </div>
@@ -244,7 +244,7 @@ export default function ChatMessage({ message }) {
   }
 
   return (
-    <div className="w-full mb-9 flex items-start gap-3.5 sm:gap-4">
+    <div className="aegis-ai-chat-response w-full mb-9 flex items-start gap-3.5 sm:gap-4">
       <div className="mt-1 shrink-0">
         <PrismStarMark className="w-6 h-6" spinning={isTyping} />
       </div>

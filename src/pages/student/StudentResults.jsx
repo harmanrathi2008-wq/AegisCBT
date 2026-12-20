@@ -697,7 +697,7 @@ const StudentResults = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans pb-14 print:bg-white print:text-black print:pb-0 print:p-0 print:m-0 print:overflow-visible print:h-auto relative overflow-x-hidden">
+    <div className="aegis-student-results min-h-screen bg-[#080A0F] text-white font-sans pb-14 print:bg-white print:text-black print:pb-0 print:p-0 print:m-0 print:overflow-visible print:h-auto relative overflow-x-hidden">
       {/* Holographic Crystal Emblem Prism Ambient Glow (Screen only) */}
       <div className="print:hidden aegis-ambient-glow" />
       <div
@@ -713,8 +713,8 @@ const StudentResults = () => {
       <div className="print:hidden relative z-10 border-b border-white/[0.08] bg-[#0C0D10]/85 backdrop-blur-xl py-4 px-4 sm:px-6 mb-8">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-400">Official Verified Record</p>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-0.5">Candidate Scorecard</h1>
+            <p className="aegis-kicker print:hidden">Official Verified Record</p>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1 print:text-black">Candidate Scorecard</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             {selectedResult && (
@@ -795,7 +795,7 @@ const StudentResults = () => {
               </div>
 
               {/* Official Verification QR Code Box */}
-              <div className="flex flex-col sm:flex-row items-center justify-between p-4 bg-[#000000] border border-white/[0.08] rounded-2xl mb-6 gap-4">
+              <div className="flex flex-col sm:flex-row items-center justify-between p-4 bg-[#000000] border-y border-white/[0.12] mb-6 gap-4 print-no-break">
                 <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
                   <div className="p-2 bg-white rounded-xl shrink-0">
                     <QRCodeGenerator
@@ -821,7 +821,7 @@ const StudentResults = () => {
               </div>
 
               {/* Candidate Details Grid */}
-              <div className="border border-white/[0.08] mb-8 rounded-2xl overflow-hidden text-sm bg-[#000000]">
+              <div className="border-y border-white/[0.12] mb-8 overflow-hidden text-sm bg-[#000000]">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[560px] text-left">
                     <tbody className="divide-y divide-white/[0.08]">
@@ -875,13 +875,36 @@ const StudentResults = () => {
                 </div>
               </div>
 
+              <section aria-label="Published result summary" className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-white/[0.12] border-y border-white/[0.12] mb-8 print-no-break">
+                <div className="p-3 sm:p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">Result percentage</p>
+                  <p className="text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums mt-1">{selectedResult.percentage ?? 0}%</p>
+                </div>
+                <div className="p-3 sm:p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">Official rank</p>
+                  <p className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1">{selectedResult.rank ? `AIR ${selectedResult.rank}` : '—'}</p>
+                </div>
+                <div className="p-3 sm:p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">Attempt</p>
+                  <p className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1">#{selectedResult.attempt_number || 1}</p>
+                </div>
+                <div className="p-3 sm:p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">Result status</p>
+                  <p className="text-sm sm:text-base font-bold text-white uppercase mt-2">{selectedResult.status || 'Recorded'}</p>
+                </div>
+              </section>
+
               {/* Subject Breakdown Details Section */}
-              <div className="mb-8 select-none">
-                <div className="bg-white/[0.04] border border-white/[0.08] border-b-0 text-white font-semibold text-xs px-4 py-3 text-center uppercase tracking-wider rounded-t-2xl">
-                  Subject-wise Performance Breakdown
+              <section aria-labelledby="subject-performance-heading" className="mb-8 select-none">
+                <div className="flex flex-wrap items-end justify-between gap-2 border-b border-white/[0.12] pb-3 mb-3">
+                  <div>
+                    <p className="aegis-kicker print:hidden">Performance matrix</p>
+                    <h2 id="subject-performance-heading" className="text-base font-semibold text-white mt-1">Subject-wise Performance Breakdown</h2>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-500">{Object.keys(subjectStats).length} subjects</span>
                 </div>
 
-                <div className="overflow-x-auto border border-white/[0.08] rounded-b-2xl mb-6 bg-[#000000]">
+                <div className="overflow-x-auto border-y border-white/[0.1] mb-6 bg-[#000000]">
                   <table className="w-full min-w-[640px] border-collapse text-xs text-center">
                     <thead>
                       <tr className="bg-white/[0.03] text-[#94A3B8] border-b border-white/[0.08] font-semibold uppercase tracking-wider">
@@ -921,7 +944,7 @@ const StudentResults = () => {
 
                 {/* Subject Score Comparison Chart (Screen only) */}
                 {Object.keys(subjectStats).length > 0 && (
-                  <div className="bg-[#000000] border border-white/[0.08] p-5 rounded-2xl mb-6 print:hidden">
+                  <div className="bg-[#000000] border-y border-white/[0.12] p-5 mb-6 print:hidden">
                     <h4 className="text-white text-xs font-semibold uppercase tracking-wider mb-4">
                       Subject Score Profile
                     </h4>
@@ -956,29 +979,29 @@ const StudentResults = () => {
                     </div>
                   </div>
                 )}
-              </div>
+              </section>
 
               {/* Accuracy Analytics */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6 text-center text-sm">
-                <div className="bg-[#000000] border border-white/[0.08] p-4 rounded-2xl">
+              <section aria-label="Answer accuracy details" className="grid grid-cols-2 md:grid-cols-4 divide-x divide-y md:divide-y-0 divide-white/[0.12] border-y border-white/[0.12] mb-6 text-left text-sm">
+                <div className="p-3 sm:p-4">
                   <p className="font-semibold text-[#94A3B8] uppercase text-[11px] mb-1">Correct Answers</p>
                   <p className="font-bold text-2xl text-emerald-400">{selectedResult.correct_count ?? 0}</p>
                 </div>
-                <div className="bg-[#000000] border border-white/[0.08] p-4 rounded-2xl">
+                <div className="p-3 sm:p-4">
                   <p className="font-semibold text-[#94A3B8] uppercase text-[11px] mb-1">Incorrect Answers</p>
                   <p className="font-bold text-2xl text-red-400">{selectedResult.wrong_count ?? 0}</p>
                 </div>
-                <div className="bg-[#000000] border border-white/[0.08] p-4 rounded-2xl">
+                <div className="p-3 sm:p-4">
                   <p className="font-semibold text-[#94A3B8] uppercase text-[11px] mb-1">Unattempted</p>
                   <p className="font-bold text-2xl text-[#94A3B8]">{selectedResult.unattempted_count ?? 0}</p>
                 </div>
-                <div className="bg-[#000000] border border-white/[0.08] p-4 rounded-2xl">
+                <div className="p-3 sm:p-4">
                   <p className="font-semibold text-[#94A3B8] uppercase text-[11px] mb-1">Accuracy / Rank</p>
                   <p className="font-bold text-2xl text-white">
                     {selectedResult.percentage ?? 0}% / {selectedResult.rank ? `AIR ${selectedResult.rank}` : '—'}
                   </p>
                 </div>
-              </div>
+              </section>
 
               {/* AI Risk Engine & Question-wise Time Analytics Section */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8 print:hidden">
@@ -1105,7 +1128,7 @@ const StudentResults = () => {
                     const timeSpentSeconds = selectedResult?.question_statuses?.[q.id];
 
                     return (
-                      <div key={q.id} className="border border-white/[0.08] bg-[#000000] rounded-2xl p-4 sm:p-5 text-xs print-no-break">
+                      <div key={q.id} className="border-b border-white/[0.12] bg-[#000000] py-4 sm:py-5 text-xs print-no-break">
                         <div className="flex flex-wrap justify-between items-start md:items-center mb-3 border-b border-white/[0.08] pb-2.5 gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-white font-bold text-sm">Question {idx + 1}</span>

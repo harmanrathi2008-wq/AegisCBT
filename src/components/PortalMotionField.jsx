@@ -155,16 +155,16 @@ export default function PortalMotionField() {
   const canvasRef = useRef(null);
   const { pathname } = useLocation();
   const focusCriticalRoute = pathname.startsWith('/student/exam/') || pathname === '/timer' || pathname === '/study-timer' || pathname === '/stopwatch';
+  const atmosphericRoute = [
+    '/', '/portal-home', '/about', '/features', '/how-it-works', '/security', '/pricing'
+  ].includes(pathname);
 
   useEffect(() => {
-    if (focusCriticalRoute) return undefined;
+    if (focusCriticalRoute || !atmosphericRoute) return undefined;
 
-    const pageRoot = document.querySelector('#root .min-h-screen') || document.querySelector('#root .h-screen');
-    pageRoot?.classList.add('aegis-portal-page');
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d', { alpha: true });
     if (!canvas || !context) {
-      pageRoot?.classList.remove('aegis-portal-page');
       return undefined;
     }
 
@@ -249,11 +249,10 @@ export default function PortalMotionField() {
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       motionPreference.removeEventListener?.('change', onMotionPreferenceChange);
-      pageRoot?.classList.remove('aegis-portal-page');
     };
-  }, [focusCriticalRoute, pathname]);
+  }, [atmosphericRoute, focusCriticalRoute, pathname]);
 
-  if (focusCriticalRoute) return null;
+  if (focusCriticalRoute || !atmosphericRoute) return null;
 
   return <canvas ref={canvasRef} className="aegis-portal-motion" aria-hidden="true" />;
 }

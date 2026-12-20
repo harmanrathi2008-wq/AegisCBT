@@ -495,8 +495,9 @@ const AdminScorecard = () => {
 
       {/* Action Bar (Hidden on print) */}
       <div className="relative z-10 max-w-4xl mx-auto mb-6 flex flex-wrap justify-between items-center gap-3 print:hidden">
-        <Link to="/admin/dashboard" className="text-slate-400 hover:text-white text-xs font-semibold transition-colors">
-          &larr; Back to Results Management
+        <Link to="/admin/dashboard" className="text-slate-400 hover:text-white text-xs font-semibold transition-colors flex flex-col items-start gap-1">
+          <span className="aegis-kicker">Results / official record</span>
+          <span>&larr; Back to Results Management</span>
         </Link>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -519,7 +520,7 @@ const AdminScorecard = () => {
       </div>
 
       {/* Printable Scorecard Layout — Obsidian on screen, crisp white paper on print */}
-      <div id="admin-scorecard-print-area" className="relative z-10 max-w-4xl mx-auto bg-[#090D16] border border-white/[0.08] rounded-3xl p-5 sm:p-8 print:bg-white print:text-black print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:max-w-none print:w-full">
+      <div id="admin-scorecard-print-area" className="relative z-10 max-w-4xl mx-auto bg-[#090D16]/75 border-y border-white/[0.12] rounded-none p-5 sm:p-8 print:bg-white print:text-black print:shadow-none print:border-none print:rounded-none print:p-0 print:m-0 print:max-w-none print:w-full">
         
         <style>{`
           @media print {
@@ -542,6 +543,9 @@ const AdminScorecard = () => {
             #admin-scorecard-print-area .bg-black {
               background-color: #ffffff !important;
             }
+            #admin-scorecard-print-area [class*="bg-black"] {
+              background-color: #ffffff !important;
+            }
             .print-no-break {
               page-break-inside: avoid !important;
               break-inside: avoid !important;
@@ -550,19 +554,21 @@ const AdminScorecard = () => {
         `}</style>
 
         {/* 1. NTA / HRTA Scorecard Header */}
-        <div className="border-b border-white/[0.1] pb-5 mb-6 text-center flex justify-center items-center">
+        <div className="border-b border-white/[0.14] pb-5 mb-6 text-left sm:text-center flex justify-center items-center">
           <div className="flex-1 px-4">
-            <h2 className="text-white text-2xl font-black uppercase tracking-tight">HRTA AEGIS</h2>
-            <p className="text-emerald-400 font-bold text-xs mt-1 uppercase tracking-widest">Excellence in Assessment</p>
-            <p className="text-white font-semibold text-sm sm:text-base mt-3 bg-white/[0.05] py-1.5 border border-white/[0.1] inline-block px-5 rounded-full">
+            <span className="aegis-kicker">Official record / candidate outcome</span>
+            <h2 className="text-white text-3xl sm:text-4xl font-bold tracking-tight mt-2">HRTA AEGIS</h2>
+            <p className="text-slate-400 font-semibold text-xs mt-1 uppercase tracking-widest">Excellence in Assessment</p>
+            <p className="text-white font-semibold text-sm sm:text-base mt-4 bg-white/[0.035] py-2 border-y border-white/[0.14] block px-4 sm:inline-block sm:px-5">
               {exam?.title} (Attempt #{attemptNumber}) - OFFICIAL SCORECARD
             </p>
           </div>
         </div>
 
         {/* 2. Comprehensive Candidate Profile & Session Details Table */}
-        <div className="border border-white/[0.08] mb-6 rounded-2xl overflow-x-auto text-xs bg-black">
+        <section aria-label="Candidate and session details" className="border-y border-white/[0.14] mb-6 overflow-x-auto text-xs bg-black/25">
           <table className="w-full min-w-[560px] text-left border-collapse">
+            <caption className="sr-only">Candidate identity and examination session information</caption>
             <tbody>
               <tr className="border-b border-white/[0.08]">
                 <td className="w-1/4 bg-white/[0.04] p-3 font-bold text-slate-400 border-r border-white/[0.08]">Application Number:</td>
@@ -616,15 +622,16 @@ const AdminScorecard = () => {
               </tr>
             </tbody>
           </table>
-        </div>
+        </section>
 
         {/* 3. Subject-wise Performance Breakdown Table */}
-        <div className="mb-6 rounded-2xl border border-white/[0.08] overflow-hidden bg-black">
-          <div className="bg-white/[0.05] border-b border-white/[0.08] text-white font-bold px-4 py-3 text-center uppercase tracking-wider text-xs">
-            Subject-wise Performance Breakdown
+        <section aria-label="Subject-wise performance" className="mb-6 border-y border-white/[0.14] overflow-hidden bg-black/25">
+          <div className="bg-white/[0.025] border-b border-white/[0.1] text-white font-semibold px-4 py-3 uppercase tracking-wider text-xs">
+            02 / Subject-wise performance breakdown
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[600px] border-collapse text-xs text-center">
+              <caption className="sr-only">Subject-level question outcomes, timing, and marks</caption>
               <thead>
                 <tr className="bg-white/[0.03] border-b border-white/[0.08] font-bold text-slate-400">
                   <th className="p-3 text-left w-1/4">Subject</th>
@@ -684,38 +691,47 @@ const AdminScorecard = () => {
               </tfoot>
             </table>
           </div>
-        </div>
+        </section>
 
         {/* 4. Accuracy Analytics & Score Badges */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6 text-center text-xs">
-          <div className="bg-emerald-500/10 border border-emerald-500/25 p-3.5 rounded-2xl">
+        <section aria-label="Outcome summary" className="mb-6">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.12] pb-3 mb-1">
+          <div>
+            <span className="aegis-kicker">03 / Score summary</span>
+            <h3 className="text-lg font-semibold text-white mt-1">Outcome at a glance</h3>
+          </div>
+          <span className="text-xs font-mono text-slate-500">Computed from recorded responses</span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-0 mb-6 text-left text-xs border-b border-white/[0.14]">
+          <div className="bg-emerald-500/[0.06] border-r border-b md:border-b-0 border-white/[0.1] p-3.5">
             <p className="font-bold text-emerald-300 uppercase text-[10px] mb-1">Total Score Obtained</p>
             <p className="font-black text-xl text-white">
               {totalScoreGained} <span className="text-xs font-semibold text-slate-400">/ {maxExamMarks}</span>
             </p>
           </div>
-          <div className="bg-black border border-white/[0.08] p-3.5 rounded-2xl">
+          <div className="bg-black/20 border-r border-b md:border-b-0 border-white/[0.1] p-3.5">
             <p className="font-bold text-slate-400 uppercase text-[10px] mb-1">Correct Answers</p>
             <p className="font-black text-xl text-emerald-400">{submission?.correct_count ?? computedCorrect}</p>
           </div>
-          <div className="bg-black border border-white/[0.08] p-3.5 rounded-2xl">
+          <div className="bg-black/20 border-r border-b md:border-b-0 border-white/[0.1] p-3.5">
             <p className="font-bold text-slate-400 uppercase text-[10px] mb-1">Incorrect Answers</p>
             <p className="font-black text-xl text-red-400">{submission?.wrong_count ?? computedWrong}</p>
           </div>
-          <div className="bg-black border border-white/[0.08] p-3.5 rounded-2xl">
+          <div className="bg-black/20 border-r border-b md:border-b-0 border-white/[0.1] p-3.5">
             <p className="font-bold text-slate-400 uppercase text-[10px] mb-1">Unattempted</p>
             <p className="font-black text-xl text-slate-300">{submission?.unattempted_count ?? computedUnattempted}</p>
           </div>
-          <div className="bg-black border border-white/[0.08] p-3.5 rounded-2xl col-span-2 md:col-span-1">
+          <div className="bg-black/20 p-3.5 col-span-2 md:col-span-1">
             <p className="font-bold text-slate-400 uppercase text-[10px] mb-1">Accuracy / Grade</p>
             <p className="font-black text-xl text-cyan-300">{submission?.percentage ?? (maxExamMarks > 0 ? Math.round((totalScoreGained / maxExamMarks) * 100) : 0)}%</p>
           </div>
         </div>
+        </section>
 
         {/* 5. Performance Visualizations & Question Time Analytics (Hidden on Print) */}
-        <div className="space-y-4 mb-8 print:hidden">
+        <section aria-label="Performance visualizations" className="space-y-4 mb-8 print:hidden">
           {Object.keys(subjectStats).length > 0 && (
-            <div className="bg-black border border-white/[0.08] p-5 rounded-2xl relative overflow-hidden">
+            <div className="bg-black/25 border-y border-white/[0.12] p-5 relative overflow-hidden">
               <div className="relative z-10">
                 <h4 className="text-white text-xs font-black uppercase tracking-wider mb-3">
                   Score Profile by Subject
@@ -754,7 +770,7 @@ const AdminScorecard = () => {
           )}
 
           {questions.length > 0 && (
-            <div className="bg-black border border-white/[0.08] text-white p-5 rounded-2xl">
+            <div className="bg-black/25 border-y border-white/[0.12] text-white p-5">
               <h4 className="text-xs font-bold uppercase text-slate-400 mb-3 flex items-center gap-2">
                 Question-wise Time Analytics (Seconds)
               </h4>
@@ -776,7 +792,7 @@ const AdminScorecard = () => {
               </div>
             </div>
           )}
-        </div>
+        </section>
 
         {/* 6. Candidate Response Sheet & Marks Audit */}
         <div className="mt-8 border-t border-white/[0.08] pt-6">

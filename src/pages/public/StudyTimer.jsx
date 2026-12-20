@@ -387,14 +387,15 @@ export default function StudyTimer() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4 mb-6">
             
             {/* Mode Switcher */}
-            <div className="inline-flex p-1 rounded-full bg-[#0E1015] border border-white/[0.08]">
+            <div className="inline-flex items-stretch gap-4 border-b border-white/10">
               <button
                 type="button"
                 onClick={() => { handleReset(); setMode('stopwatch'); }}
-                className={`min-h-[44px] flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+                aria-pressed={mode === 'stopwatch'}
+                className={`min-h-[44px] flex items-center gap-1.5 px-1 py-2 border-b-2 text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
                   mode === 'stopwatch'
-                    ? 'bg-white text-black shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-cyan-300 text-white'
+                    : 'border-transparent text-slate-400 hover:text-white'
                 }`}
               >
                 <Clock className="w-3.5 h-3.5" />
@@ -403,10 +404,11 @@ export default function StudyTimer() {
               <button
                 type="button"
                 onClick={() => { handleReset(); setMode('countdown'); }}
-                className={`min-h-[44px] flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+                aria-pressed={mode === 'countdown'}
+                className={`min-h-[44px] flex items-center gap-1.5 px-1 py-2 border-b-2 text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
                   mode === 'countdown'
-                    ? 'bg-white text-black shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-cyan-300 text-white'
+                    : 'border-transparent text-slate-400 hover:text-white'
                 }`}
               >
                 <Target className="w-3.5 h-3.5" />
@@ -433,6 +435,8 @@ export default function StudyTimer() {
                 className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border text-xs transition cursor-pointer ${
                   soundEnabled ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-white/[0.04] text-slate-400 border-white/[0.08]'
                 }`}
+                aria-label={soundEnabled ? 'Mute timer chime' : 'Enable timer chime'}
+                aria-pressed={soundEnabled}
                 title={soundEnabled ? 'Chime sound enabled' : 'Chime muted'}
               >
                 {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
@@ -442,6 +446,8 @@ export default function StudyTimer() {
                 type="button"
                 onClick={toggleFullscreen}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/[0.12] text-xs transition cursor-pointer"
+                aria-label={isFullscreen ? 'Exit fullscreen timer' : 'Enter fullscreen timer'}
+                aria-pressed={isFullscreen}
                 title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Desk Clock Mode'}
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -463,7 +469,7 @@ export default function StudyTimer() {
                   key={preset.mins}
                   type="button"
                   onClick={() => handleSetPreset(preset.mins)}
-                  className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-bold transition border cursor-pointer ${
+                  className={`min-h-[40px] px-3.5 py-1.5 rounded-sm text-xs font-bold transition border cursor-pointer ${
                     countdownDuration === preset.mins * 60 * 1000
                       ? 'bg-white text-black border-white'
                       : 'bg-white/[0.04] text-slate-300 border-white/[0.08] hover:border-white/20 hover:text-white'

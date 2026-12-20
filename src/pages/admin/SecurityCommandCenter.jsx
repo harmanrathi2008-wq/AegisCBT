@@ -938,7 +938,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       {/* Header Banner */}
-      <div className="glass-card rounded-2xl p-6 relative overflow-hidden bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/20">
+      <div className="glass-card rounded-none p-6 relative overflow-hidden bg-gradient-to-r from-slate-900/60 via-indigo-950/30 to-slate-900/15 border-y border-indigo-400/25">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-400">
@@ -946,7 +946,10 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
             </div>
             <div>
               <div className="flex items-center gap-3">
-                <h1 className="text-2xl font-bold text-white">HRTA Shield Command Center</h1>
+                <div>
+                  <span className="aegis-kicker mb-2">Security operations / command</span>
+                  <h1 className="text-3xl sm:text-4xl font-bold text-white">HRTA Shield Command Center</h1>
+                </div>
                 <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${
                   stats?.isIsolated 
                     ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' 
@@ -970,8 +973,8 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
       </div>
 
       {/* Overview Stat Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="glass-card rounded-xl p-5 border border-white/[0.08] bg-[#090D16]/50">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-0 border-y border-white/[0.14] bg-[#080d15]/25">
+        <div className="glass-card rounded-none p-4 border-r border-b xl:border-b-0 border-white/[0.1] bg-transparent">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-400">Active IP Bans</span>
             <Ban className="w-4 h-4 text-red-400" />
@@ -980,7 +983,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
           <span className="text-xs text-slate-500 mt-1 block">Sub-millisecond RAM Enforcement</span>
         </div>
 
-        <div className="glass-card rounded-xl p-5 border border-white/[0.08] bg-[#090D16]/50">
+        <div className="glass-card rounded-none p-4 border-b xl:border-b-0 xl:border-r border-white/[0.1] bg-transparent">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-400">Threat Events Logged</span>
             <ShieldAlert className="w-4 h-4 text-amber-400" />
@@ -989,7 +992,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
           <span className="text-xs text-slate-500 mt-1 block">Async Non-blocking Queue</span>
         </div>
 
-        <div className="glass-card rounded-xl p-5 border border-white/[0.08] bg-[#090D16]/50">
+        <div className="glass-card rounded-none p-4 border-r border-white/[0.1] bg-transparent">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-400">RAM Cache Latency</span>
             <Zap className="w-4 h-4 text-emerald-400" />
@@ -1000,7 +1003,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
           <span className="text-xs text-slate-500 mt-1 block">Measured Node.js RAM Engine</span>
         </div>
 
-        <div className="glass-card rounded-xl p-5 border border-white/[0.08] bg-[#090D16]/50">
+        <div className="glass-card rounded-none p-4 bg-transparent">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-400">WAF Status</span>
             <CheckCircle className="w-4 h-4 text-emerald-400" />
@@ -1120,11 +1123,12 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-3">
+      <nav aria-label="Security command panels" className="flex items-center gap-5 border-b border-white/[0.12] overflow-x-auto">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-            activeTab === 'overview' ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50'
+          aria-pressed={activeTab === 'overview'}
+          className={`px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent whitespace-nowrap transition-colors ${
+            activeTab === 'overview' ? 'text-indigo-300 border-b-indigo-400' : 'text-slate-400 hover:text-white'
           }`}
         >
           <Activity className="w-4 h-4 inline mr-2" />
@@ -1132,8 +1136,9 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
         </button>
         <button
           onClick={() => setActiveTab('integrity')}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-            activeTab === 'integrity' ? 'bg-teal-500/15 text-teal-300 border border-teal-500/40' : 'text-slate-400 hover:bg-slate-800/50'
+          aria-pressed={activeTab === 'integrity'}
+          className={`px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent whitespace-nowrap transition-colors ${
+            activeTab === 'integrity' ? 'text-teal-300 border-b-teal-400' : 'text-slate-400 hover:text-white'
           }`}
         >
           <Fingerprint className="w-4 h-4 inline mr-2" />
@@ -1141,8 +1146,9 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
         </button>
         <button
           onClick={() => setActiveTab('health')}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-            activeTab === 'health' ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30' : 'text-slate-400 hover:bg-slate-800/50'
+          aria-pressed={activeTab === 'health'}
+          className={`px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent whitespace-nowrap transition-colors ${
+            activeTab === 'health' ? 'text-cyan-300 border-b-cyan-400' : 'text-slate-400 hover:text-white'
           }`}
         >
           <Database className="w-4 h-4 inline mr-2" />
@@ -1150,8 +1156,9 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
         </button>
         <button
           onClick={() => setActiveTab('blocklist')}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-            activeTab === 'blocklist' ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50'
+          aria-pressed={activeTab === 'blocklist'}
+          className={`px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent whitespace-nowrap transition-colors ${
+            activeTab === 'blocklist' ? 'text-indigo-300 border-b-indigo-400' : 'text-slate-400 hover:text-white'
           }`}
         >
           <Ban className="w-4 h-4 inline mr-2" />
@@ -1159,8 +1166,9 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
         </button>
         <button
           onClick={() => setActiveTab('rules')}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-            activeTab === 'rules' ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50'
+          aria-pressed={activeTab === 'rules'}
+          className={`px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent whitespace-nowrap transition-colors ${
+            activeTab === 'rules' ? 'text-indigo-300 border-b-indigo-400' : 'text-slate-400 hover:text-white'
           }`}
         >
           <Lock className="w-4 h-4 inline mr-2" />
@@ -1168,14 +1176,15 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
         </button>
         <button
           onClick={() => setActiveTab('forensics')}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-            activeTab === 'forensics' ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30' : 'text-slate-400 hover:bg-slate-800/50'
+          aria-pressed={activeTab === 'forensics'}
+          className={`px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent whitespace-nowrap transition-colors ${
+            activeTab === 'forensics' ? 'text-cyan-300 border-b-cyan-400' : 'text-slate-400 hover:text-white'
           }`}
         >
           <Shield className="w-4 h-4 inline mr-2" />
           Forensic Leak Decoder & Watermarks
         </button>
-      </div>
+      </nav>
 
       {/* Dedicated Tab: Exam Integrity, Telemetry Guards, Audit Chain & Governance */}
       {activeTab === 'integrity' && (() => {
@@ -1876,10 +1885,11 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
             />
 
             {/* Live Threat Event Log */}
-            <div className="glass-card rounded-xl p-6 border border-white/[0.08]">
+            <section className="glass-card rounded-none p-5 sm:p-6 border-y border-white/[0.12]">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-lg font-semibold text-white">Live Threat Event Log (Dedicated Security Database)</h2>
+                  <span className="aegis-kicker">Security events / chronological record</span>
+                  <h2 className="text-lg font-semibold text-white mt-1">Live threat event log</h2>
                   <p className="text-xs text-slate-400">
                     {selectedVectorCategory === 'ALL'
                       ? `Displaying ${events.length} chronological security incidents`
@@ -1903,9 +1913,9 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
                     : `No security incidents match the '${selectedVectorCategory}' filter.`}
                 </p>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-0">
                   {filteredEvents.map((evt, idx) => (
-                    <div key={evt.id || idx} className="p-4 rounded-xl bg-[#090D16]/60 border border-white/[0.08] flex flex-col md:flex-row items-start md:items-center justify-between gap-3 hover:border-white/20 transition-colors">
+                    <div key={evt.id || idx} className="p-4 border-b border-white/[0.1] bg-transparent flex flex-col md:flex-row items-start md:items-center justify-between gap-3 hover:bg-white/[0.025] transition-colors">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`px-2 py-0.5 text-xs font-semibold rounded uppercase ${
@@ -1935,17 +1945,18 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
                   ))}
                 </div>
               )}
-            </div>
+            </section>
           </div>
         );
       })()}
 
       {/* Tab 2: IP Blocklist Manager */}
       {activeTab === 'blocklist' && (
-        <div className="glass-card rounded-xl p-6 border border-white/[0.08]">
-          <div className="flex items-center justify-between mb-6">
+        <section className="glass-card rounded-none p-5 sm:p-6 border-y border-white/[0.12]">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5 pb-4 border-b border-white/[0.1]">
             <div>
-              <h2 className="text-lg font-semibold text-white">Active IP Blocklist</h2>
+              <span className="aegis-kicker">Network controls / active denies</span>
+              <h2 className="text-xl font-semibold text-white mt-1">Active IP blocklist</h2>
               <p className="text-xs text-slate-400 mt-0.5">IPs in this list are blocked immediately via in-memory server cache</p>
             </div>
             <button
@@ -1960,7 +1971,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
           {blocklist.length === 0 ? (
             <p className="text-slate-500 text-center py-8">No active IP bans found in blocklist.</p>
           ) : (
-            <div className="divide-y divide-white/[0.08]">
+            <div className="divide-y divide-white/[0.1]">
               {blocklist.map((ip) => (
                 <div key={ip} className="py-3 flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -1978,7 +1989,7 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
               ))}
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* Tab 3: WAF Rules Overview */}

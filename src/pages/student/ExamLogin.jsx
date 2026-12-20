@@ -309,7 +309,7 @@ export default function ExamLogin() {
   const candidatePhoto = student?.photo_url || student?.avatar_url || student?.profile_photo_url || student?.passport_photo_url || student?.snapshot_url;
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans select-none flex flex-col justify-between relative overflow-x-hidden">
+    <div className="aegis-exam-gate aegis-exam-login min-h-screen bg-[#080A0F] text-white font-sans select-none flex flex-col justify-between relative overflow-x-hidden">
       
       {/* Holographic Crystal Emblem Prism Ambient Glow */}
       <div className="aegis-ambient-glow" />
@@ -376,15 +376,28 @@ export default function ExamLogin() {
       </div>
 
       {/* 3. MAIN DUAL-COLUMN HRTA AUTHENTICATION TERMINAL */}
-      <main className="relative z-10 flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 flex flex-col justify-center">
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-3xl shadow-2xl overflow-hidden flex flex-col md:flex-row relative">
+      <main className="aegis-editorial max-w-5xl relative z-10 flex-1 p-4 sm:p-6 flex flex-col justify-center">
+        <nav aria-label="Examination entry steps" className="mb-5 border-y border-white/[0.12] py-3">
+          <ol className="grid grid-cols-3 gap-2 text-[10px] sm:text-xs">
+            <li aria-current="step" className="flex items-center gap-2 text-cyan-300 font-semibold">
+              <span className="font-mono text-white">01</span><span>Candidate access</span>
+            </li>
+            <li className="flex items-center gap-2 text-slate-500">
+              <span className="font-mono">02</span><span>Identity check</span>
+            </li>
+            <li className="flex items-center gap-2 text-slate-500">
+              <span className="font-mono">03</span><span>Exam briefing</span>
+            </li>
+          </ol>
+        </nav>
+        <div className="border-y border-white/[0.12] overflow-hidden flex flex-col md:flex-row relative">
           
           {/* Left Column: Candidate Verification Card */}
           <div className="w-full md:w-1/2 p-6 sm:p-8 border-b md:border-b-0 md:border-r border-white/[0.08] flex flex-col justify-between space-y-6">
             <div className="space-y-5">
               <div className="border-b border-white/[0.08] pb-3">
                 <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-widest">Candidate Identification Card</span>
-                <h2 className="text-base sm:text-lg font-black text-white mt-1 uppercase tracking-tight">
+                <h2 className="text-lg sm:text-xl font-bold text-white mt-2 uppercase tracking-tight">
                   {exam?.title || "Examination Assessment"}
                 </h2>
               </div>

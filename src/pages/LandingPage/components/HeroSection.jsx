@@ -17,7 +17,7 @@ const HeroSection = () => {
 
           <h1 className="aegis-hero-title text-balance">
             A clearer way to
-            <span> prove what you know.</span>
+            <span className="aegis-display-spectrum"> prove what you know.</span>
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-slate-300 sm:text-lg sm:leading-8">
             A focused examination and learning platform for institutions, educators, and candidates—from a confident start to a verifiable result.

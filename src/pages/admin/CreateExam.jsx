@@ -85,28 +85,37 @@ const CreateExam = () => {
   return (
     <div className="min-h-screen bg-black text-white font-sans pb-14 relative overflow-x-hidden">
       <div className="aegis-ambient-glow" />
-      <div className="relative z-10 border-b border-white/[0.08] bg-black/85 backdrop-blur-xl px-4 sm:px-8 py-6 mb-8">
+      <div className="relative z-10 border-b border-white/[0.08] bg-black/40 px-4 sm:px-8 py-6 mb-8">
         <div className="max-w-4xl mx-auto">
           <Link to="/admin/exams" className="text-slate-400 hover:text-white text-xs font-semibold mb-2 inline-block transition-colors">&larr; Back to Roster</Link>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Exam Blueprint Generator</h1>
+          <span className="aegis-kicker mb-2">Assessment / new configuration</span>
+          <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Exam Blueprint Generator</h1>
           <p className="text-sm text-slate-400 mt-1">Configure global settings, scoring rules, and visibility parameters.</p>
         </div>
       </div>
 
       <div className="relative z-10 max-w-4xl mx-auto px-4">
-        <div className="bg-[#090D16] rounded-3xl border border-white/[0.08] overflow-hidden">
-          <div className="bg-black border-b border-white/[0.08] text-white px-6 py-4 font-semibold tracking-wider uppercase text-xs">
-            Primary Configuration
+        <div className="bg-[#090D16]/65 rounded-none border-y border-white/[0.12] overflow-hidden">
+          <div className="bg-[#0d1420] border-b border-white/[0.12] text-white px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="aegis-kicker">Configuration / blueprint</span>
+              <h2 className="text-sm font-semibold mt-1">Primary configuration</h2>
+            </div>
+            <span className="text-[10px] text-slate-500 uppercase tracking-wider">Fields with * are required</span>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-6 space-y-6">
+          <form onSubmit={handleSubmit} className="p-5 sm:p-8 space-y-7">
             {error && (
               <div className="bg-red-500/10 text-red-300 p-3.5 rounded-xl font-medium border border-red-500/30 text-sm">
                 {error}
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
+              <div className="md:col-span-2 border-b border-white/[0.12] pb-3">
+                <span className="aegis-kicker">01 / Identity and syllabus</span>
+                <p className="text-xs text-slate-400 mt-1">Define how candidates recognize the assessment and what it covers.</p>
+              </div>
               <div className="md:col-span-2">
                 <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">Exam Title *</label>
                 <input
@@ -128,6 +137,11 @@ const CreateExam = () => {
                   onChange={e => setFormData({ ...formData, description: e.target.value })}
                   className="w-full px-4 py-3 bg-black border border-white/[0.12] rounded-xl focus:border-emerald-400/60 outline-none text-white placeholder-slate-500 text-sm"
                 ></textarea>
+              </div>
+
+              <div className="md:col-span-2 border-b border-white/[0.12] pb-3 mt-2">
+                <span className="aegis-kicker">02 / Delivery and scoring</span>
+                <p className="text-xs text-slate-400 mt-1">Set duration, marks, and the default scoring behavior.</p>
               </div>
 
               <div>
@@ -170,7 +184,7 @@ const CreateExam = () => {
                 <span className="text-[11px] text-slate-400 block mt-1.5">If blank, total marks will sum dynamically from question points.</span>
               </div>
 
-              <div className="p-5 bg-black border border-white/[0.08] rounded-2xl md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-5 bg-black/25 border-y border-white/[0.12] md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="md:col-span-3 text-xs font-semibold uppercase tracking-wider text-slate-300 border-b border-white/[0.08] pb-2">
                   Global Default Marking Scheme (Overridable per question)
                 </div>
@@ -189,9 +203,9 @@ const CreateExam = () => {
               </div>
 
               {/* VISIBILITY & ACCESS MODE */}
-              <div className="p-5 bg-black border border-white/[0.08] rounded-2xl md:col-span-2">
+              <div className="p-5 bg-black/25 border-y border-white/[0.12] md:col-span-2">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-300 border-b border-white/[0.08] pb-2 mb-4">
-                  Availability & Visibility Rules
+                  03 / Availability &amp; visibility rules
                 </div>
 
                 <div className="flex flex-wrap gap-6 mb-5">
@@ -253,7 +267,11 @@ const CreateExam = () => {
               </div>
 
               {/* Real-Time Camera, AI Proctoring & Strict Lock Toggles */}
-              <div className="md:col-span-2 bg-black p-5 border border-white/[0.08] rounded-2xl space-y-4">
+              <div className="md:col-span-2 border-b border-white/[0.12] pb-3 mt-2">
+                <span className="aegis-kicker">04 / Exam integrity controls</span>
+                <p className="text-xs text-slate-400 mt-1">Choose the camera, AI, and browser controls for this assessment.</p>
+              </div>
+              <div className="md:col-span-2 bg-black/25 p-5 border-y border-white/[0.12] space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <div className="font-semibold text-white text-sm">
@@ -324,11 +342,12 @@ const CreateExam = () => {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-white/[0.08] flex justify-end">
+            <div className="sticky bottom-0 -mx-5 sm:-mx-8 px-5 sm:px-8 py-4 bg-[#080d15]/95 backdrop-blur border-t border-white/[0.14] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">Review timing, visibility, and proctoring before saving.</p>
               <button
                 type="submit"
                 disabled={loading}
-                className="min-h-[44px] bg-white hover:bg-neutral-200 text-black px-8 py-3 rounded-full font-semibold text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                className="min-h-[46px] bg-white hover:bg-neutral-200 text-black px-7 py-3 rounded-md font-semibold text-xs transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {loading ? 'Initializing Blueprint...' : 'Save & Add Questions →'}
               </button>

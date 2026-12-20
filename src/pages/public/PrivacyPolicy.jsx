@@ -75,8 +75,8 @@ export default function PrivacyPolicy() {
         <div className="absolute inset-0 pointer-events-none opacity-35">
           <AegisHairlineGrid className="w-full h-full" />
         </div>
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4 relative z-10">
-          <div className="inline-flex items-center space-x-2 px-4 py-1.5 rounded-full bg-white/[0.05] border border-cyan-400/25 text-cyan-200 text-xs font-mono font-semibold uppercase tracking-widest backdrop-blur-md">
+        <div className="aegis-editorial max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-left space-y-4 relative z-10">
+          <div className="aegis-kicker">
             <ShieldCheck className="w-4 h-4 text-cyan-400" />
             <span>Privacy Policy</span>
           </div>
@@ -85,13 +85,13 @@ export default function PrivacyPolicy() {
             Privacy &amp; Data Protection
           </h1>
 
-          <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl mx-auto font-medium leading-relaxed">
+          <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl font-medium leading-relaxed">
             Clear standards explaining what information is collected, how it is used, and how candidate privacy is protected.
           </p>
         </div>
       </div>
 
-      <main className="flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
+      <main className="aegis-editorial flex-grow max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 z-10 space-y-8">
         <div className="aurora-border-card rounded-2xl p-6 text-xs leading-relaxed text-zinc-300 font-medium flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
           <p>
@@ -99,10 +99,25 @@ export default function PrivacyPolicy() {
           </p>
         </div>
 
+        <nav aria-label="Privacy policy contents" className="border-y border-white/10 py-4">
+          <div className="mb-3 text-[9px] font-mono font-bold uppercase tracking-[0.2em] text-cyan-300">On this page</div>
+          <ol className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+            {sections.map((sec, index) => (
+              <li key={sec.id}>
+                <a href={`#${sec.id}`} className="inline-flex min-h-9 items-center gap-3 text-xs text-slate-400 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200">
+                  <span className="font-mono text-cyan-400">{String(index + 1).padStart(2, '0')}</span>
+                  <span>{sec.title.replace(/^\d+\.\s*/, '')}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+
         <div className="space-y-6">
           {sections.map((sec) => (
             <div
               key={sec.id}
+              id={sec.id}
               className="aurora-border-card group rounded-3xl p-7 sm:p-8 space-y-4"
             >
               <div className="flex items-center justify-between text-white font-bold text-base sm:text-lg border-b border-white/10 pb-3.5 gap-3">

@@ -231,7 +231,7 @@ export default function StudentBatchView() {
     examCategory === 'completed' ? completedExams : missedExams;
 
   return (
-    <div className="min-h-screen bg-[#080A0F] text-white font-sans flex flex-col antialiased relative overflow-x-hidden selection:bg-cyan-300 selection:text-[#080A0F]">
+    <div className="aegis-student-batch min-h-screen bg-[#080A0F] text-white font-sans flex flex-col antialiased relative overflow-x-hidden selection:bg-cyan-300 selection:text-[#080A0F]">
 
       {/* Holographic Crystal Emblem Prism Radial Background */}
       <div className="aegis-ambient-glow" />
@@ -322,14 +322,14 @@ export default function StudentBatchView() {
       </header>
 
       {/* ─── 3. MAIN WORKSPACE CONTAINER ────────────────────────────────── */}
-      <main className="max-w-7xl w-full mx-auto p-3 sm:p-6 space-y-6 flex-1 relative z-10">
+      <main className="aegis-editorial max-w-7xl p-3 sm:p-6 space-y-6 flex-1 relative z-10">
 
         {/* ─── BATCH DOSSIER INSTITUTIONAL CARD (Apple-Grade Bento Style) ─── */}
-        <div className="bg-white/[0.02] border border-white/10 rounded-2xl shadow-2xl overflow-hidden backdrop-blur-2xl relative">
+        <section aria-label="Batch overview" className="border-y border-white/[0.14] overflow-hidden relative">
           {/* Top Subtle Aurora Accent Line */}
-          <div className="h-[2px] bg-gradient-to-r from-blue-500 via-emerald-400 to-indigo-500" />
+          <div className="h-px bg-gradient-to-r from-blue-500 via-emerald-400 to-transparent" />
 
-          <div className="p-5 sm:p-6 bg-gradient-to-b from-white/[0.03] to-transparent border-b border-white/10">
+          <div className="p-5 sm:p-7 bg-gradient-to-r from-white/[0.025] to-transparent border-b border-white/10">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-2">
@@ -350,7 +350,7 @@ export default function StudentBatchView() {
                   )}
                 </div>
 
-                <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight uppercase">
+                <h1 className="aegis-display text-3xl sm:text-4xl text-white uppercase">
                   {batch?.title || 'National Assessment Batch Workspace'}
                 </h1>
                 <p className="text-xs text-neutral-400 mt-1.5 max-w-4xl leading-relaxed">
@@ -359,7 +359,7 @@ export default function StudentBatchView() {
               </div>
 
               {/* Validity Details */}
-              <div className="text-right text-xs bg-white/[0.03] border border-white/10 p-3.5 rounded-2xl shrink-0 backdrop-blur-xl">
+              <div className="text-left sm:text-right text-xs border-l-2 border-emerald-400/50 pl-3.5 py-1 shrink-0">
                 <div className="text-[10px] text-neutral-400 uppercase font-mono tracking-wider font-semibold">Academic Session Window</div>
                 <div className="font-bold text-white mt-0.5">
                   {batch?.start_date && !isNaN(new Date(batch.start_date).getTime()) ? new Date(batch.start_date).toLocaleDateString('en-GB') : 'Session Start'} &mdash; {batch?.end_date && !isNaN(new Date(batch.end_date).getTime()) ? new Date(batch.end_date).toLocaleDateString('en-GB') : '2026 Examination'}
@@ -372,7 +372,7 @@ export default function StudentBatchView() {
           </div>
 
           {/* 4 NTA METRIC BLOCKS */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-white/10 bg-black/60 text-center text-xs text-white">
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-white/10 bg-black/25 text-left text-xs text-white">
             <div className="p-4">
               <div className="text-[10px] font-bold uppercase text-neutral-400 tracking-wider">Scheduled CBT Tests</div>
               <div className="text-2xl font-black text-cyan-400 mt-1">{exams.length}</div>
@@ -392,13 +392,13 @@ export default function StudentBatchView() {
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
         {/* ─── DEDICATED AI DOUBT SOLVING HERO CARD ─────────────────────── */}
-        <div className="bg-[#090D16] border border-white/[0.08] hover:border-white/20 rounded-2xl p-4 sm:p-5 relative overflow-hidden group transition-all">
+        <section aria-labelledby="batch-ai-heading" className="border-y border-emerald-400/25 bg-emerald-500/[0.025] py-4 sm:py-5 relative overflow-hidden group transition-colors hover:bg-emerald-500/[0.04]">
           <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-[#000000] border border-emerald-500/30 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-md bg-[#000000] border border-emerald-500/30 flex items-center justify-center shrink-0">
                 <Sparkles className="w-6 h-6 text-emerald-400" />
               </div>
               <div>
@@ -410,7 +410,7 @@ export default function StudentBatchView() {
                     HRTA Proctored Context
                   </span>
                 </div>
-                <h2 className="text-base sm:text-lg font-bold text-white mt-1">
+                <h2 id="batch-ai-heading" className="text-base sm:text-lg font-bold text-white mt-1">
                   Batch AI Doubt Solving &amp; Concept Clearance
                 </h2>
                 <p className="text-xs text-[#94A3B8] mt-0.5 max-w-xl">
@@ -435,14 +435,15 @@ export default function StudentBatchView() {
               </button>
             </div>
           </div>
-        </div>
+        </section>
 
         {/* ─── INSTITUTIONAL PILL TABS BAR ──────────────────────────────── */}
-        <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+        <nav aria-label="Batch sections" className="border-y border-white/[0.12] py-2 flex flex-wrap items-center justify-between gap-2">
           
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => handleTabSelect('exams')}
+              aria-pressed={activeTab === 'exams'}
               className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'exams'
                   ? 'bg-white text-black'
@@ -455,6 +456,7 @@ export default function StudentBatchView() {
 
             <button
               onClick={() => handleTabSelect('materials')}
+              aria-pressed={activeTab === 'materials'}
               className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'materials'
                   ? 'bg-white text-black'
@@ -467,6 +469,7 @@ export default function StudentBatchView() {
 
             <button
               onClick={() => handleTabSelect('announcements')}
+              aria-pressed={activeTab === 'announcements'}
               className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'announcements'
                   ? 'bg-white text-black'
@@ -479,6 +482,7 @@ export default function StudentBatchView() {
 
             <button
               onClick={() => handleTabSelect('leaderboard')}
+              aria-pressed={activeTab === 'leaderboard'}
               className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'leaderboard'
                   ? 'bg-white text-black'
@@ -491,6 +495,7 @@ export default function StudentBatchView() {
 
             <button
               onClick={() => handleTabSelect('ai')}
+              aria-pressed={activeTab === 'ai'}
               className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'ai'
                   ? 'bg-white text-black'
@@ -513,7 +518,7 @@ export default function StudentBatchView() {
               className="w-full min-h-[40px] bg-[#000000] border border-white/[0.12] rounded-full pl-9 pr-3.5 py-2 text-xs text-white placeholder-[#64748B] focus:outline-none focus:border-emerald-400/60 transition-colors"
             />
           </div>
-        </div>
+        </nav>
 
         {/* ─── TAB 1: CBT TEST PAPERS HUB ─────────────────────────────────── */}
         {activeTab === 'exams' && (

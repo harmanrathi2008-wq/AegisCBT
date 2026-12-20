@@ -48,16 +48,16 @@ const ExamLifecycle = () => {
   return (
     <section id="exam-lifecycle" className="py-20 relative overflow-hidden border-t border-white/[0.06]">
       
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-14">
+      <div className="aegis-editorial relative z-10 space-y-14">
         
         {/* Section Header */}
-        <div className="text-center space-y-4 max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 bg-white/5 border border-white/10 backdrop-blur-md px-4 py-1.5 rounded-full text-neutral-300 text-xs font-mono font-medium tracking-[0.2em] uppercase">
+        <div className="text-left space-y-4 max-w-4xl">
+          <div className="aegis-kicker">
             <Sparkles className="w-3.5 h-3.5 text-blue-400" />
             <span>End-to-End Examination Lifecycle</span>
           </div>
 
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white uppercase font-sans">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white uppercase font-sans max-w-3xl">
             How The Assessment Workflow Operates
           </h2>
 

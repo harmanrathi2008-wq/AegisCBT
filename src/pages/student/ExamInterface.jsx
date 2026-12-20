@@ -1021,7 +1021,7 @@ export default function ExamInterface() {
 
         setResponses(loadedResponses);
         setCommittedResponses(loadedResponses);
-        const loadedStatus = {};
+        let loadedStatus = {};
         questionsRes.forEach((q) => {
           const hasAns = loadedResponses[q.id] !== undefined && loadedResponses[q.id] !== null && loadedResponses[q.id] !== "";
           loadedStatus[q.id] = hasAns ? "answered" : "notVisited";
@@ -1029,11 +1029,10 @@ export default function ExamInterface() {
         if (questionsRes.length > 0 && loadedStatus[questionsRes[0].id] === "notVisited") {
           loadedStatus[questionsRes[0].id] = "notAnswered";
         }
-
-        // Ensure loadedStatus is a valid object
         if (!loadedStatus || typeof loadedStatus !== 'object') {
           loadedStatus = {};
         }
+
         setStatus(loadedStatus);
 
       } catch (err) {
@@ -3498,17 +3497,17 @@ export default function ExamInterface() {
   } = examProctorFlags;
 
   return (
-    <div className="h-screen flex flex-col bg-black text-slate-100 font-sans select-none overflow-hidden antialiased">
+    <div className="aegis-exam-session h-screen flex flex-col bg-black text-slate-100 font-sans select-none overflow-hidden antialiased">
       
       {!isOnline && (
-        <div className="bg-rose-600 text-white font-bold px-4 py-2 text-center text-xs tracking-wider animate-pulse flex items-center justify-center gap-2 z-50 shrink-0 border-b border-rose-700">
+        <div className="aegis-exam-connectivity bg-rose-600 text-white font-bold px-4 py-2 text-center text-xs tracking-wider animate-pulse flex items-center justify-center gap-2 z-50 shrink-0 border-b border-rose-700">
           <span className="h-2.5 w-2.5 rounded-full bg-white animate-ping"></span>
           CONNECTION LOST. {offlineQueuedCount > 0 ? `${offlineQueuedCount} ANSWER UPDATE(S) QUEUED SAFELY IN BROWSER STORAGE.` : 'YOUR RESPONSES ARE SAVED LOCALLY.'} AUTO-SYNCING ON RECONNECT...
         </div>
       )}
 
       {isOnline && syncError && (
-        <div className="bg-amber-600 text-white font-bold px-4 py-1.5 text-center text-[10px] tracking-wider flex items-center justify-center gap-2 z-50 shrink-0">
+        <div className="aegis-exam-connectivity bg-amber-600 text-white font-bold px-4 py-1.5 text-center text-[10px] tracking-wider flex items-center justify-center gap-2 z-50 shrink-0">
           BACKGROUND SYNC DELAYED. QUEUED LOCALLY &amp; RETRYING AUTOMATICALLY...
         </div>
       )}
@@ -3520,7 +3519,7 @@ export default function ExamInterface() {
           <div
             key={broadcast.id}
             role="status"
-            className={`px-4 py-2 text-xs flex items-center justify-between gap-3 z-50 shrink-0 border-b ${
+            className={`aegis-exam-broadcast px-4 py-2 text-xs flex items-center justify-between gap-3 z-50 shrink-0 border-b ${
               broadcast.severity === 'urgent'
                 ? 'bg-rose-900/95 text-rose-100 border-rose-500/40'
                 : broadcast.severity === 'warning'
@@ -3551,7 +3550,7 @@ export default function ExamInterface() {
         ))}
       
       {/* 1. TOP NAV BAR */}
-      <div className="bg-[#090D16] text-white py-1.5 px-3 md:px-6 flex justify-between items-center gap-2 text-[11px] font-semibold border-b border-white/[0.08] shrink-0 z-30">
+      <div className="aegis-exam-topbar bg-[#090D16] text-white py-1.5 px-3 md:px-6 flex justify-between items-center gap-2 text-[11px] font-semibold border-b border-white/[0.08] shrink-0 z-30">
         <div className="flex items-center gap-2 min-w-0">
           <span className="relative flex h-2 w-2 shrink-0">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -3588,7 +3587,7 @@ export default function ExamInterface() {
       </div>
 
       {/* 2. MAIN LOGO HEADER BANNER */}
-      <div className="bg-black/70 backdrop-blur-xl px-4 md:px-6 py-2.5 flex items-center justify-between border-b border-white/10 shrink-0">
+      <div className="aegis-exam-brand bg-black/70 backdrop-blur-xl px-4 md:px-6 py-2.5 flex items-center justify-between border-b border-white/10 shrink-0">
         <div className="flex items-center gap-3.5">
           <div className="relative group">
             <div className="absolute -inset-0.5 bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-500 rounded-full blur-xs opacity-75"></div>
@@ -3619,7 +3618,7 @@ export default function ExamInterface() {
       </div>
 
       {/* PERMANENT HRTA PROCTORING STATUS BAR */}
-      <div className="bg-black/90 border-b border-white/10 text-white px-4 md:px-6 py-1.5 flex flex-wrap justify-between items-center text-xs font-mono shrink-0 shadow-inner select-none">
+      <div className="aegis-exam-integrity bg-black/90 border-b border-white/10 text-white px-4 md:px-6 py-1.5 flex flex-wrap justify-between items-center text-xs font-mono shrink-0 shadow-inner select-none">
         <div className="flex items-center gap-3">
           <span className={`flex items-center gap-1.5 font-bold tracking-wider uppercase text-[11px] sm:text-xs ${
             isProctoringActive ? 'text-red-400' : 'text-emerald-400'
@@ -3701,7 +3700,7 @@ export default function ExamInterface() {
         else if (evType.includes('TAB') || evType.includes('FULLSCREEN')) icon = '🔒';
 
         return (
-          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[100000] w-[95%] max-w-xl animate-in slide-in-from-top-2 duration-200">
+          <div className="aegis-exam-alert fixed top-3 left-1/2 -translate-x-1/2 z-[100000] w-[95%] max-w-xl animate-in slide-in-from-top-2 duration-200">
             <div className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md border ${
               isCritical 
                 ? 'bg-rose-950/95 border-rose-500 text-white shadow-rose-500/30' 
@@ -3739,7 +3738,7 @@ export default function ExamInterface() {
       })()}
 
       {/* 3. CANDIDATE PROFILE & EXAM SPEC DETAILS BAR */}
-      <div className="bg-[#090D16] border border-white/[0.08] m-2 p-3 rounded-2xl flex flex-col sm:flex-row justify-between gap-3 items-center shrink-0 text-slate-200">
+      <div className="aegis-exam-context bg-[#090D16] border border-white/[0.08] m-2 p-3 rounded-2xl flex flex-col sm:flex-row justify-between gap-3 items-center shrink-0 text-slate-200">
         {/* Profile photo, captured snapshot, live preview, and specs */}
         <div className="flex items-center gap-4 w-full sm:w-auto flex-1">
           {/* Captured Verification Photo & Live Preview Container */}
@@ -3853,10 +3852,10 @@ export default function ExamInterface() {
       </div>
 
       {/* 4. SPLIT GRID INTERFACE — Distraction-Free #000000 / #090D16 Reading Surface */}
-      <div className="flex flex-1 overflow-hidden px-2 pb-2 gap-2 relative bg-black">
+      <div className="aegis-exam-workspace flex flex-1 overflow-hidden px-2 pb-2 gap-2 relative bg-black">
         
         {/* Left Column: Question Area (ZERO ambient glow behind questions) */}
-        <div className={`bg-[#090D16] border border-white/[0.08] flex flex-col rounded-2xl overflow-hidden transition-all duration-300 w-full ${
+        <div className={`aegis-exam-question-panel bg-[#090D16] border border-white/[0.08] flex flex-col rounded-2xl overflow-hidden transition-all duration-300 w-full ${
           isSidebarOpen ? "md:w-2/3 lg:w-3/4" : ""
         }`}>
           
@@ -3881,7 +3880,7 @@ export default function ExamInterface() {
             </div>
           )}
 
-          <div className="bg-black text-white px-4 py-2.5 font-semibold text-xs uppercase flex justify-between items-center gap-2 shrink-0 border-b border-white/[0.08]">
+          <div className="aegis-exam-question-meta bg-black text-white px-4 py-2.5 font-semibold text-xs uppercase flex justify-between items-center gap-2 shrink-0 border-b border-white/[0.08]">
             <span className="truncate">Section: <span className="text-emerald-400">{activeSection}</span></span>
             <div className="flex items-center gap-2 shrink-0">
               <span className="bg-white/[0.06] border border-white/10 text-slate-200 text-[11px] px-3 py-1 rounded-full font-mono font-semibold">
@@ -3898,7 +3897,7 @@ export default function ExamInterface() {
           </div>
 
           {/* Question Text Area — Pure High-Contrast Surface */}
-          <div className="flex-1 p-4 md:p-6 overflow-y-auto bg-[#090D16]">
+          <div className="aegis-exam-question-content flex-1 p-4 md:p-6 overflow-y-auto bg-[#090D16]">
             <h3 className="font-bold text-base text-white border-b border-white/[0.08] pb-3 mb-4 flex items-center justify-between">
               <span>Question {currentIdx + 1}</span>
               <span className="text-[11px] font-mono font-normal text-slate-400">ID: {current.id?.slice(0, 8)}</span>
@@ -4039,7 +4038,7 @@ export default function ExamInterface() {
           </div>
 
           {/* Bottom Action Button Matrix (>=44px touch targets) */}
-          <div className="bg-black p-3 md:p-4 border-t border-white/[0.08] flex flex-col gap-2.5 shrink-0">
+          <div className="aegis-exam-actions bg-black p-3 md:p-4 border-t border-white/[0.08] flex flex-col gap-2.5 shrink-0">
             {/* Row 1: Save & Mark Options */}
             <div className="flex flex-wrap gap-2">
               {currentIdx === questions.length - 1 ? (
@@ -4151,7 +4150,7 @@ export default function ExamInterface() {
         </div>
 
         {/* Right Column (Desktop) / Collapsible Bottom-Sheet (Mobile): Legend & Question Palette */}
-        <div className={`bg-[#090D16] border border-white/[0.08] p-4 flex flex-col shrink-0 transition-transform duration-300 fixed md:relative inset-x-0 bottom-0 md:inset-auto z-40 md:z-auto rounded-t-3xl md:rounded-2xl max-h-[82vh] md:max-h-none md:h-auto text-white ${
+        <div className={`aegis-exam-palette bg-[#090D16] border border-white/[0.08] p-4 flex flex-col shrink-0 transition-transform duration-300 fixed md:relative inset-x-0 bottom-0 md:inset-auto z-40 md:z-auto rounded-t-3xl md:rounded-2xl max-h-[82vh] md:max-h-none md:h-auto text-white ${
           isSidebarOpen 
             ? "translate-y-0 md:w-80 opacity-100" 
             : "translate-y-full md:translate-y-0 md:hidden pointer-events-none md:pointer-events-auto"
@@ -4252,7 +4251,7 @@ export default function ExamInterface() {
       {/* 5. BACKDROP CONFIRMATION MODAL ON SUBMIT */}
       {submitModalOpen && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#0b0f19] border border-white/20 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden text-white">
+          <div className="aegis-exam-submit-modal bg-[#0b0f19] border border-white/20 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden text-white">
             <div className="bg-black/60 px-5 py-3.5 font-bold text-sm uppercase flex justify-between items-center border-b border-white/10">
               <span className="tracking-wide">Final Examination Submission</span>
               <button

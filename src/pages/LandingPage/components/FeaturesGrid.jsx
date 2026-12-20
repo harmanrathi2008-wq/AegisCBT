@@ -1,7 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sparkles, ArrowRight, CheckCircle2 } from 'lucide-react';
-import { AegisSnapshotTrail3D } from '../../../components/ui/Tactile3D';
 
 const FeaturesGrid = () => {
   const navigate = useNavigate();
@@ -45,19 +44,36 @@ const FeaturesGrid = () => {
     }
   ];
 
+  const capabilities = [
+    [
+      { tag: '01 // WORKSPACE', title: 'Standardized 4-Color CBT Runner', subtitle: 'Answered · Marked · Unvisited Palette', route: '/features' },
+      { tag: '02 // COMPUTATION', title: 'Real-Time 3D Vector Physics', subtitle: 'Inclined Plane · Projectile · Gaussian Optics', route: '/features' },
+    ],
+    [
+      { tag: '04 // PROCTORING', title: 'Human-Reviewed Signal Telemetry', subtitle: 'RMS dBFS · Replay Nonce · Zero Auto-Ban', route: '/security' },
+    ],
+    [
+      { tag: '05 // HYBRID EXAMS', title: 'Mobile Subjective Paper Sync', subtitle: 'QR-Linked Handwritten Script Capture', route: '/how-it-works' },
+    ],
+    [
+      { tag: '03 // VERIFICATION', title: 'Cryptographic QR Scorecard', subtitle: 'Instant Public Authenticity Lookup', route: '/verify-scorecard' },
+      { tag: '06 // CAMPUS SCALE', title: 'Exam-Hall NAT Rate Shield', subtitle: 'Built for 500+ Concurrent Lab Logins', route: '/pricing' },
+    ],
+  ];
+
   return (
     <section id="features" className="py-20 relative overflow-hidden border-t border-white/[0.06]">
       
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-14">
+      <div className="aegis-editorial relative z-10 space-y-14">
         
         {/* Section Header */}
-        <div className="text-center space-y-4 max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 bg-white/5 border border-white/10 backdrop-blur-xl px-4 py-1.5 rounded-full text-neutral-300 text-xs font-mono font-medium tracking-[0.2em] uppercase">
+        <div className="text-left space-y-4 max-w-4xl">
+          <div className="aegis-kicker">
             <Sparkles className="w-3.5 h-3.5 text-blue-400" />
             <span>Next-Gen Examination Architecture</span>
           </div>
 
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white uppercase font-sans">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white uppercase font-sans max-w-3xl">
             Powering The Future of Examinations
           </h2>
           
@@ -66,66 +82,66 @@ const FeaturesGrid = () => {
           </p>
         </div>
 
-        {/* Interactive Cursor Photo / Snapshot Trail Studio */}
-        <AegisSnapshotTrail3D onExploreRoute={(route) => navigate(route)} />
+        {/* Open capability sequence: each pillar and specific capability remains actionable. */}
+        <div className="border-t border-white/12">
+          {features.map((feat, index) => (
+            <article
+              key={feat.id}
+              className="grid grid-cols-1 gap-5 border-b border-white/12 py-7 sm:py-8 lg:grid-cols-[4.5rem_minmax(0,1.1fr)_minmax(18rem,0.9fr)] lg:gap-8"
+            >
+              <div className="aegis-kicker pt-1">0{index + 1}</div>
 
-        {/* 4 Feature Cards Grid with Aurora Hover Engine */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {features.map((feat) => {
-            return (
-              <button
-                key={feat.id}
-                type="button"
-                onClick={() => navigate(feat.route)}
-                className="aurora-border-card w-full p-7 text-left cursor-pointer group flex flex-col justify-between"
-                aria-label={`Explore ${feat.subtitle}`}
-              >
-                <div>
-                  {/* Clean Header Kicker & Prism Accent */}
-                  <div className="flex items-center justify-between mb-5">
-                    <span className="text-[11px] font-mono font-bold tracking-[0.18em] uppercase text-cyan-300">
-                      {feat.badge}
+              <div>
+                <div className="mb-2 text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-cyan-300">
+                  {feat.badge}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(feat.route)}
+                  className="group inline-flex min-h-10 items-center gap-3 text-left text-xl font-bold tracking-tight text-white transition-colors hover:text-cyan-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 sm:text-2xl"
+                  aria-label={`Explore ${feat.subtitle}`}
+                >
+                  {feat.title}
+                  <ArrowRight className="h-4 w-4 shrink-0 text-cyan-300 transition-transform group-hover:translate-x-1" />
+                </button>
+                <div className="mt-1 text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                  {feat.subtitle}
+                </div>
+                <p className="mt-4 max-w-2xl text-sm leading-relaxed text-neutral-300/90">
+                  {feat.description}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">
+                  {feat.pills.map((pill) => (
+                    <span key={pill} className="inline-flex items-center gap-2 text-xs text-neutral-300">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                      {pill}
                     </span>
-                    <span className="h-[2px] w-8 rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400 opacity-80 group-hover:w-12 transition-all duration-300" />
-                  </div>
-
-                  {/* Title & Subtitle */}
-                  <div className="mb-3">
-                    <h3 className="text-lg font-bold tracking-tight text-white uppercase group-hover:text-white transition-colors">
-                      {feat.title}
-                    </h3>
-                    <div className="text-[11px] font-mono font-medium text-neutral-300/80 uppercase tracking-wider mt-0.5">
-                      {feat.subtitle}
-                    </div>
-                  </div>
-
-                  {/* Description */}
-                  <p className="text-xs sm:text-[13px] text-neutral-300/90 leading-relaxed font-normal mb-5">
-                    {feat.description}
-                  </p>
-
-                  {/* Feature Pills */}
-                  <div className="space-y-1.5 mb-6">
-                    {feat.pills.map((pill, idx) => (
-                      <div key={idx} className="flex items-center space-x-2 text-[11px] text-neutral-300 font-medium">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-blue-400/80 shrink-0" />
-                        <span>{pill}</span>
-                      </div>
-                    ))}
-                  </div>
+                  ))}
                 </div>
+              </div>
 
-                {/* Bottom Interactive Explore Button */}
-                <div className="pt-4 border-t border-white/5">
-                  <div className="flex items-center justify-between text-xs font-semibold text-neutral-300 group-hover:text-white transition-colors">
-                    <span className="uppercase tracking-wider font-mono text-[11px]">Explore Specs</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1.5 transition-transform text-blue-400" />
-                  </div>
+              <div className="border-l border-white/10 pl-4 sm:pl-5">
+                <div className="mb-2 text-[9px] font-mono font-bold uppercase tracking-[0.2em] text-slate-500">
+                  Explore capability
                 </div>
-
-              </button>
-            );
-          })}
+                {capabilities[index].map((item) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onClick={() => navigate(item.route)}
+                    className="group flex min-h-[52px] w-full items-center justify-between gap-4 border-b border-white/[0.07] py-2.5 text-left transition-colors hover:border-cyan-300/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[9px] font-mono uppercase tracking-[0.16em] text-cyan-400/80">{item.tag}</span>
+                      <span className="mt-0.5 block text-xs font-semibold text-slate-200 group-hover:text-white">{item.title}</span>
+                      <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-500">{item.subtitle}</span>
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-cyan-400 transition-transform group-hover:translate-x-1" />
+                  </button>
+                ))}
+              </div>
+            </article>
+          ))}
         </div>
 
       </div>

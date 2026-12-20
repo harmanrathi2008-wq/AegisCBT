@@ -782,14 +782,15 @@ const ReviewSubmission = () => {
       <div className="aegis-ambient-glow" />
       
       {/* Header & Back Button */}
-      <div className="relative z-10 max-w-6xl mx-auto mb-6 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+      <div className="relative z-10 max-w-6xl mx-auto mb-5 flex flex-col xl:flex-row justify-between items-start xl:items-end gap-5 border-b border-white/[0.12] pb-5">
         <div>
           <Link to="/admin/dashboard" className="text-slate-400 hover:text-white mb-1 inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider min-h-[36px]">
             &larr; Back to Dashboard
           </Link>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Review Submission</h1>
+          <span className="aegis-kicker mb-1">Assessment / human review</span>
+          <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">Review Submission</h1>
         </div>
-        <div className="flex flex-wrap gap-2.5">
+        <div className="w-full xl:w-auto flex flex-wrap gap-2 border-t xl:border-t-0 xl:border-l border-white/[0.12] pt-3 xl:pt-0 xl:pl-5">
           <button
             onClick={handleResetAttempt}
             className="px-4 py-2.5 min-h-[44px] rounded-full font-semibold text-red-300 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 transition-colors cursor-pointer text-xs uppercase tracking-wider"
@@ -895,10 +896,10 @@ const ReviewSubmission = () => {
 
       {/* Status Banner */}
       {submission.status === 'published' && (
-        <div className={`relative z-10 max-w-6xl mx-auto mb-5 px-5 py-3.5 rounded-2xl font-semibold text-xs sm:text-sm flex items-center gap-3 ${
+        <div className={`relative z-10 max-w-6xl mx-auto mb-5 px-4 py-3.5 border-l-2 font-semibold text-xs sm:text-sm flex items-center gap-3 ${
           editMode 
-            ? 'bg-cyan-500/10 border border-cyan-500/30 text-cyan-200'
-            : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-200'
+            ? 'bg-cyan-500/[0.06] border-cyan-400/50 text-cyan-200'
+            : 'bg-emerald-500/[0.05] border-emerald-400/50 text-emerald-200'
         }`}>
           {editMode ? (
             <span>EDIT MODE — Modify marks below then click <strong className="text-white">Save & Republish</strong> to push changes live to the student dashboard.</span>
@@ -908,15 +909,23 @@ const ReviewSubmission = () => {
         </div>
       )}
       {submission.status === 'reviewed' && (
-        <div className="relative z-10 max-w-6xl mx-auto mb-5 px-5 py-3.5 rounded-2xl font-semibold text-xs sm:text-sm flex items-center gap-3 bg-amber-500/10 border border-amber-500/30 text-amber-200">
+        <div className="relative z-10 max-w-6xl mx-auto mb-5 px-4 py-3.5 font-semibold text-xs sm:text-sm flex items-center gap-3 bg-amber-500/[0.06] border-l-2 border-amber-400/70 text-amber-200">
           <span>This result is <strong className="text-white">UNPUBLISHED</strong>. Student cannot see their result. Click <strong className="text-white">Publish Result</strong> to make it visible.</span>
         </div>
       )}
 
       {/* Meta Info Cards */}
-      <div className="relative z-10 max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <section className="relative z-10 max-w-6xl mx-auto mb-6">
+      <div className="flex items-end justify-between gap-4 border-b border-white/[0.12] pb-3 mb-1">
+        <div>
+          <span className="aegis-kicker">Review file / context</span>
+          <h2 className="text-lg font-semibold text-white mt-1">Candidate, attempt and review state</h2>
+        </div>
+        <span className="text-xs font-mono text-slate-400">Attempt {attemptNumber}</span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-0 border-b border-white/[0.12]">
         {/* Candidate Details Card */}
-        <div className="bg-[#090D16] p-5 rounded-2xl border border-white/[0.08] space-y-2">
+        <div className="bg-[#090D16]/25 p-5 border-b sm:border-r border-white/[0.1] space-y-2">
           <div className="flex justify-between items-center">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Candidate Details</span>
             <span className="text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 px-2.5 py-0.5 rounded-full">
@@ -936,7 +945,7 @@ const ReviewSubmission = () => {
         </div>
         
         {/* Exam Details Card */}
-        <div className="bg-[#090D16] p-5 rounded-2xl border border-white/[0.08] space-y-2">
+        <div className="bg-[#090D16]/25 p-5 border-b xl:border-r border-white/[0.1] space-y-2">
           <div className="flex justify-between items-start gap-1">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Exam Details</span>
             <span className="bg-white/[0.08] text-slate-200 text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase shrink-0">
@@ -954,7 +963,7 @@ const ReviewSubmission = () => {
         </div>
 
         {/* Live Score Preview Card */}
-        <div className="bg-[#090D16] p-5 rounded-2xl border border-white/[0.08] space-y-2">
+        <div className="bg-[#090D16]/25 p-5 border-b sm:border-r border-white/[0.1] space-y-2">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Live Score Preview</span>
           <div className="flex items-baseline gap-2">
             <p className="font-black text-3xl text-white">{liveTotalScore}</p>
@@ -967,7 +976,7 @@ const ReviewSubmission = () => {
         </div>
 
         {/* Proctoring & Telemetry Integrity Card */}
-        <div className="bg-[#090D16] p-5 rounded-2xl border border-white/[0.08] space-y-2">
+        <div className="bg-[#090D16]/25 p-5 border-b border-white/[0.1] space-y-2">
           <div className="flex justify-between items-center">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Human Review Priority</span>
             <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
@@ -985,11 +994,12 @@ const ReviewSubmission = () => {
           </div>
         </div>
       </div>
+      </section>
 
       {/* Human-in-the-Loop Proctoring Signal Review Queue */}
       {(proctorReviewEvents.length > 0 || serverBehavioralSignals.length > 0) && (
-        <div className="relative z-10 max-w-6xl mx-auto bg-[#090D16] rounded-3xl border border-white/[0.08] mb-8 overflow-hidden">
-          <div className="p-4 sm:p-5 bg-white/[0.03] border-b border-white/[0.08] flex flex-wrap justify-between items-center gap-3">
+        <section className="relative z-10 max-w-6xl mx-auto bg-[#090D16]/35 border-y border-white/[0.14] mb-8 overflow-hidden">
+          <div className="p-4 sm:p-5 bg-white/[0.02] border-b border-white/[0.1] flex flex-wrap justify-between items-center gap-3">
             <div>
               <h3 className="text-sm font-bold text-white">
                 Human Invigilator Signal Review Queue ({proctorReviewEvents.length} Recorded Signals)
@@ -1003,7 +1013,7 @@ const ReviewSubmission = () => {
             </span>
           </div>
 
-          <div className="p-4 sm:p-5 space-y-3 max-h-[28rem] overflow-y-auto">
+          <div className="p-4 sm:p-5 space-y-0 max-h-[28rem] overflow-y-auto">
             {proctorReviewEvents.map((ev) => {
               const isServerObserved = String(ev.evidenceTrust || '').startsWith('server_observed');
               const isCleared = ev.reviewStatus === 'CLEARED_FALSE_POSITIVE';
@@ -1011,7 +1021,7 @@ const ReviewSubmission = () => {
               return (
                 <div
                   key={ev.id}
-                  className={`p-4 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                  className={`p-4 border-b flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
                     isCleared
                       ? 'bg-emerald-500/[0.04] border-emerald-500/20'
                       : isConfirmed
@@ -1090,7 +1100,7 @@ const ReviewSubmission = () => {
               );
             })}
           </div>
-        </div>
+        </section>
       )}
 
       {/* Proctoring & Security Audit Trail Timeline Section */}
@@ -1179,7 +1189,11 @@ const ReviewSubmission = () => {
 
       {/* Question Review List */}
       <div className="relative z-10 max-w-6xl mx-auto space-y-5">
-        <h2 className="text-xl font-bold text-white border-b border-white/[0.08] pb-3">Question-by-Question Breakdown</h2>
+        <div className="border-b border-white/[0.12] pb-3">
+          <span className="aegis-kicker">Assessment / response ledger</span>
+          <h2 className="text-xl font-semibold text-white mt-1">Question-by-question breakdown</h2>
+          <p className="text-xs text-slate-400 mt-1">Compare the submitted answer with the provisional key, then inspect or adjust marks where permitted.</p>
+        </div>
         
         {questions.map((q, index) => {
           const studentAnswer = submission?.answers?.[q.id];
@@ -1190,7 +1204,7 @@ const ReviewSubmission = () => {
           const questionTimeSpent = submission?.question_statuses?.[q.id];
 
           return (
-            <div key={q.id} className="bg-[#090D16] p-5 sm:p-6 rounded-3xl border border-white/[0.08] relative overflow-hidden">
+            <article key={q.id} className="bg-[#090D16]/35 p-5 sm:p-6 border-y border-white/[0.12] relative overflow-hidden">
               
               {/* Question Status Indicator Strip */}
               <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${
@@ -1357,14 +1371,14 @@ const ReviewSubmission = () => {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-black p-4 rounded-2xl border border-white/[0.08] mb-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-0 bg-black/25 border-y border-white/[0.12] mb-4">
                       <div>
                         <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Student's Answer</span>
                         <span className={`font-mono text-base font-bold ${!hasAnswered ? 'text-slate-500 italic' : 'text-white'}`}>
                           {formatResponse(studentAnswer, q.options, q.question_type || q.type)}
                         </span>
                       </div>
-                      <div>
+                      <div className="border-t md:border-t-0 md:border-l border-white/[0.1] mt-3 md:mt-0 pt-3 md:pt-0 md:pl-5">
                         <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Provisional Key</span>
                         <span className="font-mono text-base font-bold text-emerald-400">
                           {formatKey(q.correct_answer, q.options, q.question_type || q.type)}
@@ -1375,7 +1389,7 @@ const ReviewSubmission = () => {
                 )}
 
                 {/* Marking Override Engine — only editable when not published OR in edit mode */}
-                <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border ${
+                <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border-l-2 ${
                   editMode || submission.status !== 'published'
                     ? 'bg-cyan-500/10 border-cyan-500/25'
                     : 'bg-black border-white/[0.08]'
@@ -1411,7 +1425,7 @@ const ReviewSubmission = () => {
                 </div>
 
               </div>
-            </div>
+            </article>
           );
         })}
       </div>

@@ -66,14 +66,21 @@ export default function StudentMessages() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5 pb-8">
+    <div className="aegis-editorial max-w-3xl mx-auto space-y-5 pb-8">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-400">Direct Support</p>
-        <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">Messages</h1>
+        <p className="aegis-kicker">Direct Support</p>
+        <h1 className="aegis-display text-3xl sm:text-4xl text-white mt-2">Messages</h1>
+        <p className="text-sm text-slate-400 mt-2">Contact the administration desk and follow replies in this thread.</p>
       </div>
+      <hr className="aegis-rule" />
 
       {/* Messages Display */}
-      <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-4 sm:p-5 h-[480px] overflow-y-auto space-y-3">
+      <section aria-labelledby="message-history-heading" className="space-y-3">
+      <div className="flex items-baseline justify-between gap-3 border-b border-white/[0.1] pb-2">
+        <h2 id="message-history-heading" className="text-xs font-semibold uppercase tracking-wider text-slate-300">Message thread</h2>
+        <span className="text-[11px] font-mono text-slate-500 tabular-nums">{messages.length} {messages.length === 1 ? 'message' : 'messages'}</span>
+      </div>
+      <div role="log" aria-label="Message history" aria-live="polite" className="border-y border-white/[0.12] py-4 px-1 h-[55vh] min-h-[260px] max-h-[480px] overflow-y-auto space-y-3">
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-[#94A3B8]">
             <MessageSquare className="w-10 h-10 mb-3 text-[#64748B]" />
@@ -83,10 +90,10 @@ export default function StudentMessages() {
           messages.map((msg) => (
             <div
               key={msg.id}
-              className={`p-3.5 rounded-2xl border ${
+              className={`p-3.5 border-l-2 ${
                 msg.sender === 'admin'
-                  ? 'bg-emerald-500/[0.08] border-emerald-500/20 ml-6 sm:ml-10'
-                  : 'bg-[#000000] border-white/[0.08] mr-6 sm:mr-10'
+                  ? 'bg-emerald-500/[0.05] border-emerald-400/50 ml-6 sm:ml-10'
+                  : 'bg-white/[0.025] border-white/[0.18] mr-6 sm:mr-10'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
@@ -100,7 +107,7 @@ export default function StudentMessages() {
               </div>
               <p className="text-sm text-neutral-200 leading-relaxed">{msg.message}</p>
               {msg.reply && (
-                <div className="mt-2.5 p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs text-[#94A3B8]">
+                <div className="mt-2.5 p-2.5 border-l border-white/[0.18] bg-white/[0.025] text-xs text-[#94A3B8]">
                   <span className="font-semibold text-emerald-400">Admin Reply:</span> {msg.reply}
                 </div>
               )}
@@ -108,9 +115,11 @@ export default function StudentMessages() {
           ))
         )}
       </div>
+      </section>
 
       {/* Message Input */}
-      <div className="bg-[#090D16] border border-white/[0.08] rounded-2xl p-4">
+      <div className="border-b border-white/[0.12] py-4">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">Compose message</h2>
         <div className="flex flex-col sm:flex-row gap-3">
           <textarea
             value={newMessage}

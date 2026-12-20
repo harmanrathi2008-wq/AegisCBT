@@ -1,0 +1,846 @@
+/* HRTA AEGIS Obsidian Holographic design system.
+   Original CSS implementation; no third-party component source or remote assets. */
+:root {
+  color-scheme: dark;
+  --aegis-obsidian: #05070b;
+  --aegis-deep: #080d15;
+  --aegis-surface: #0d1420;
+  --aegis-elevated: #111c2b;
+  --aegis-line: #1d2b40;
+  --aegis-line-strong: #24344b;
+  --aegis-blue: #174bff;
+  --aegis-blue-bright: #247bff;
+  --aegis-cyan: #00cfff;
+  --aegis-teal: #00d8c0;
+  --aegis-emerald: #00d6a0;
+  --aegis-ice: #8bfff0;
+  --aegis-text: #f4f8ff;
+  --aegis-text-secondary: #a7b4c7;
+  --aegis-text-muted: #8290a5;
+  --aegis-spectrum: linear-gradient(105deg, #247bff 0%, #00cfff 48%, #00d6a0 100%);
+  --aegis-blue-cyan: linear-gradient(105deg, #174bff, #00cfff);
+  --aegis-cyan-teal: linear-gradient(105deg, #00cfff, #00d8c0);
+  --aegis-teal-emerald: linear-gradient(105deg, #00d8c0, #00d6a0);
+  --aegis-display-size: clamp(2.7rem, 6vw, 6.8rem);
+  --aegis-title-size: clamp(2rem, 3.2vw, 3.8rem);
+  --aegis-section-size: clamp(1.35rem, 2.2vw, 2.25rem);
+  --aegis-copy-size: 1rem;
+  --aegis-duration-fast: 120ms;
+  --aegis-duration-ui: 180ms;
+  --aegis-duration-scene: 520ms;
+  --aegis-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --aegis-ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --aegis-page-glow: rgba(0, 207, 255, 0.09);
+  --aegis-page-accent: #00cfff;
+}
+
+html {
+  scroll-behavior: auto;
+}
+
+body {
+  background-color: var(--aegis-obsidian);
+  background-image:
+    radial-gradient(ellipse 54rem 40rem at 84% 2%, var(--aegis-page-glow), transparent 74%),
+    radial-gradient(ellipse 50rem 38rem at -8% 88%, rgba(23, 75, 255, 0.045), transparent 74%);
+  background-attachment: fixed;
+  color: var(--aegis-text);
+  font-family: "Plus Jakarta Sans", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+body[data-aegis-family="public"] {
+  --aegis-page-glow: rgba(0, 207, 255, 0.115);
+  --aegis-page-accent: #00cfff;
+}
+
+body[data-aegis-family="auth"] {
+  --aegis-page-glow: rgba(23, 75, 255, 0.14);
+  --aegis-page-accent: #4b96ff;
+}
+
+body[data-aegis-family="student"] {
+  --aegis-page-glow: rgba(0, 214, 160, 0.085);
+  --aegis-page-accent: #00d6a0;
+}
+
+body[data-aegis-family="admin"] {
+  --aegis-page-glow: rgba(36, 123, 255, 0.085);
+  --aegis-page-accent: #67a6ff;
+  background-image:
+    radial-gradient(ellipse 52rem 36rem at 100% 0%, var(--aegis-page-glow), transparent 76%),
+    linear-gradient(rgba(109, 152, 204, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(109, 152, 204, 0.022) 1px, transparent 1px);
+  background-size: auto, 38px 38px, 38px 38px;
+}
+
+body[data-aegis-family="exam"] {
+  --aegis-page-glow: rgba(0, 207, 255, 0.035);
+  --aegis-page-accent: #00cfff;
+  background-image: radial-gradient(ellipse 50rem 30rem at 50% -12%, var(--aegis-page-glow), transparent 76%);
+  background-attachment: scroll;
+}
+
+body[data-aegis-family="documents"] {
+  --aegis-page-glow: rgba(36, 123, 255, 0.055);
+  --aegis-page-accent: #8bfff0;
+}
+
+body[data-aegis-family="verification"] {
+  --aegis-page-glow: rgba(0, 214, 160, 0.1);
+  --aegis-page-accent: #00d6a0;
+}
+
+body[data-aegis-family="utility"] {
+  --aegis-page-glow: rgba(0, 207, 255, 0.065);
+  --aegis-page-accent: #00cfff;
+}
+
+body[data-aegis-family="error"] {
+  --aegis-page-glow: rgba(23, 75, 255, 0.075);
+  --aegis-page-accent: #8bfff0;
+}
+
+/* Root pages now expose the atmospheric canvas instead of painting a solid panel over it. */
+body[data-aegis-family] #root .aegis-portal-page {
+  z-index: 2;
+  isolation: isolate;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+@keyframes aegis-route-arrive {
+  from { opacity: 0.82; }
+  to { opacity: 1; }
+}
+body[data-aegis-family="public"] #root .aegis-portal-page {
+  animation: aegis-route-arrive 220ms var(--aegis-ease-out) both;
+}
+body[data-aegis-family="admin"] #root .aegis-portal-page,
+body[data-aegis-family="student"] #root .aegis-portal-page,
+body[data-aegis-family="verification"] #root .aegis-portal-page,
+body[data-aegis-family="documents"] #root .aegis-portal-page {
+  animation: aegis-route-arrive 150ms var(--aegis-ease-out) both;
+}
+
+body[data-aegis-family] .aegis-portal-motion {
+  z-index: 1;
+  opacity: 0.22;
+}
+
+body[data-aegis-family] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .3;
+  background: radial-gradient(ellipse 52% 32% at 82% 0%, rgba(0, 207, 255, .07), transparent 78%), #05070b;
+}
+body[data-aegis-family="public"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .58;
+  background: radial-gradient(ellipse 58% 34% at 76% 0%, rgba(0, 207, 255, .13), transparent 78%),
+    radial-gradient(ellipse 38% 28% at 16% 76%, rgba(23, 75, 255, .08), transparent 80%), #05070b;
+}
+body[data-aegis-family="admin"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .32;
+  background: radial-gradient(ellipse 50% 34% at 92% 0%, rgba(36, 123, 255, .1), transparent 78%), #05070b;
+}
+body[data-aegis-family="student"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .4;
+  background: radial-gradient(ellipse 50% 32% at 84% 0%, rgba(0, 214, 160, .08), transparent 78%), #05070b;
+}
+body[data-aegis-family="exam"] #root .aegis-portal-page .aegis-ambient-glow,
+body[data-aegis-family="auth"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .24;
+  background: radial-gradient(ellipse 46% 28% at 72% 0%, rgba(36, 123, 255, .08), transparent 78%), #05070b;
+}
+body[data-aegis-family="documents"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .2;
+  background: radial-gradient(ellipse 54% 30% at 82% 0%, rgba(36, 123, 255, .06), transparent 78%), #05070b;
+}
+body[data-aegis-family="verification"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .32;
+  background: radial-gradient(ellipse 52% 32% at 84% 0%, rgba(0, 214, 160, .08), transparent 78%), #05070b;
+}
+body[data-aegis-family="utility"] #root .aegis-portal-page .aegis-ambient-glow {
+  opacity: .25;
+  background: radial-gradient(ellipse 52% 30% at 84% 0%, rgba(0, 207, 255, .07), transparent 78%), #05070b;
+}
+
+/* Typography-led structure: crisp display scale, quieter labels, and a real reading measure. */
+body[data-aegis-family] #root .aegis-portal-page :where(h1) {
+  text-wrap: balance;
+  letter-spacing: -0.055em;
+}
+
+body[data-aegis-family="public"] #root .aegis-portal-page h1 {
+  font-size: var(--aegis-title-size);
+  line-height: 0.98;
+}
+
+body[data-aegis-page="landing"] #root .aegis-portal-page h1 {
+  font-size: var(--aegis-display-size);
+  line-height: 0.91;
+}
+
+body[data-aegis-family] #root .aegis-portal-page :where(h2) {
+  letter-spacing: -0.04em;
+}
+
+body[data-aegis-family="documents"] #root .aegis-portal-page :where(p, li) {
+  max-width: 74ch;
+  line-height: 1.8;
+}
+
+body[data-aegis-family="documents"] #root .aegis-portal-page :where(h2, h3) {
+  scroll-margin-top: 6rem;
+}
+
+/* Panels become open surfaces with hairlines and a directional prism rail. */
+body[data-aegis-family] #root :where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 0 !important;
+  border-block: 1px solid rgba(151, 177, 206, 0.15) !important;
+  border-radius: 0 !important;
+  background: linear-gradient(110deg, rgba(13, 20, 32, 0.42), rgba(8, 13, 21, 0.12) 62%, rgba(0, 207, 255, 0.025)) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  transform-style: flat;
+  transition:
+    border-color var(--aegis-duration-ui) ease,
+    background-color var(--aegis-duration-ui) ease,
+    transform var(--aegis-duration-ui) var(--aegis-ease-out);
+}
+
+body[data-aegis-family] #root :where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 10% auto 10% 0;
+  width: 1px;
+  opacity: 0.55;
+  background: linear-gradient(180deg, transparent, var(--aegis-page-accent), rgba(0, 214, 160, 0.6), transparent);
+  animation: none !important;
+  pointer-events: none;
+}
+
+body[data-aegis-family] #root :where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive)::after {
+  display: none !important;
+  animation: none !important;
+}
+
+body[data-aegis-family] #root :where(.aurora-border-card, .aegis-card, .aegis-card-interactive):hover {
+  border-block-color: rgba(0, 207, 255, 0.32) !important;
+  background-color: rgba(13, 20, 32, 0.2) !important;
+}
+
+body[data-aegis-family] #root .aurora-border-card-active {
+  border-block-color: color-mix(in srgb, var(--aegis-page-accent) 46%, transparent) !important;
+  background:
+    radial-gradient(ellipse 32rem 15rem at 86% 8%, color-mix(in srgb, var(--aegis-page-accent) 9%, transparent), transparent 78%),
+    linear-gradient(110deg, rgba(13, 20, 32, 0.62), rgba(8, 13, 21, 0.18) 68%) !important;
+}
+
+body[data-aegis-family="exam"] #root :where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive) {
+  border-block-color: rgba(151, 177, 206, 0.2) !important;
+  border-radius: 0 !important;
+  background: rgba(8, 13, 21, 0.45) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body[data-aegis-family="exam"] #root :where(button, [role="button"], [role="switch"]):not(:disabled):active {
+  transform: none !important;
+}
+
+body[data-aegis-family="exam"] #root :where(.aegis-card-interactive, .aurora-border-card, .aurora-border-card-active):hover {
+  transform: none !important;
+}
+
+/* Command-centre panels are separated by rhythm and rules, not piles of rounded cards. */
+body[data-aegis-family="admin"] #root .glass-card {
+  border: 0 !important;
+  border-block: 1px solid rgba(142, 169, 201, 0.15) !important;
+  border-radius: 0 !important;
+  background: linear-gradient(100deg, rgba(13, 20, 32, 0.76), rgba(8, 13, 21, 0.42)) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Recovery pages use a single prism illustration and a typographic status rail. */
+.aegis-error-page {
+  --aegis-error-accent: #00cfff;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 100svh;
+  isolation: isolate;
+  background: transparent;
+}
+.aegis-error-page__header,
+.aegis-error-page__footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(100% - 3rem, 88rem);
+  margin-inline: auto;
+}
+.aegis-error-page__header { min-height: 5.5rem; border-bottom: 1px solid rgba(151, 177, 206, 0.14); }
+.aegis-error-page__brand { display: inline-flex; align-items: center; gap: .8rem; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.aegis-error-page__brand img { width: 2.25rem; height: 2.25rem; object-fit: contain; }
+.aegis-error-page__brand span { display: grid; gap: .2rem; text-align: left; }
+.aegis-error-page__brand strong { font-size: 1rem; letter-spacing: .12em; }
+.aegis-error-page__brand small,
+.aegis-error-page__header-meta,
+.aegis-error-page__footer,
+.aegis-error-page__trace,
+.aegis-error-page__art-label { color: #8290a5; font: 600 .62rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.aegis-error-page__content { position: relative; z-index: 1; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(19rem, .95fr); gap: clamp(2rem, 7vw, 8rem); width: min(100% - 3rem, 76rem); margin: 2rem auto; }
+.aegis-error-page__message { max-width: 34rem; padding-left: clamp(1rem, 2vw, 2.25rem); border-left: 1px solid color-mix(in srgb, var(--aegis-error-accent) 52%, transparent); }
+.aegis-error-page__eyebrow { display: flex; align-items: center; gap: .65rem; margin: 0; color: var(--aegis-error-accent); font: 700 .7rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .16em; }
+.aegis-error-page__eyebrow span { width: .4rem; height: .4rem; border-radius: 50%; background: var(--aegis-error-accent); box-shadow: 0 0 14px color-mix(in srgb, var(--aegis-error-accent) 68%, transparent); }
+.aegis-error-page__code { margin: 1.4rem 0 .35rem; color: transparent; background: linear-gradient(120deg, #247bff, var(--aegis-error-accent) 60%, #00d6a0); background-clip: text; -webkit-background-clip: text; font-size: clamp(5rem, 12vw, 10rem); font-weight: 680; line-height: .8; letter-spacing: -.09em; font-variant-numeric: tabular-nums; }
+.aegis-error-page__message h1 { max-width: 13ch; margin: 1.5rem 0 .9rem; color: #f4f8ff; font-size: clamp(2rem, 4vw, 3.4rem); font-weight: 640; line-height: .98; letter-spacing: -.06em; }
+.aegis-error-page__description { max-width: 46ch; margin: 0; color: #a7b4c7; font-size: 1rem; line-height: 1.7; }
+.aegis-error-page__note { margin: 1rem 0 0; color: #77869b; font-size: .82rem; }
+.aegis-error-page__actions { display: flex; align-items: center; gap: 1.5rem; margin-top: 2rem; }
+.aegis-error-page__actions a { color: #a7b4c7; font-size: .82rem; text-underline-offset: .25em; }
+.aegis-error-page__home { display: inline-flex; align-items: center; gap: 1.1rem; min-height: 3rem; padding: 0 1rem; border: 1px solid color-mix(in srgb, var(--aegis-error-accent) 65%, transparent); border-radius: 0; color: #f4f8ff; background: linear-gradient(110deg, rgba(23, 75, 255, .24), color-mix(in srgb, var(--aegis-error-accent) 12%, transparent)); font-size: .82rem; font-weight: 650; cursor: pointer; transition: border-color .18s ease, background-color .18s ease, transform .18s ease; }
+.aegis-error-page__home:hover { border-color: #8bfff0; background-color: rgba(0, 207, 255, .16); transform: translateY(-1px); }
+.aegis-error-page__home span { color: #8bfff0; font-size: 1rem; }
+.aegis-error-page__trace { display: flex; flex-wrap: wrap; gap: .7rem; margin: 2.25rem 0 0; letter-spacing: .08em; }
+.aegis-error-page__trace span { color: #a7b4c7; user-select: all; }
+.aegis-error-page__art { position: relative; width: min(100%, 37rem); justify-self: end; }
+.aegis-error-page__art svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 0 34px rgba(0, 207, 255, .08)); }
+.aegis-error-page__art-label { display: block; margin-top: -1.5rem; text-align: center; }
+.aegis-error-page__footer { min-height: 4rem; border-top: 1px solid rgba(151, 177, 206, .14); }
+.aegis-error-page[data-aegis-error-code="429"] { --aegis-error-accent: #ffbf69; }
+.aegis-error-page[data-aegis-error-code="500"],
+.aegis-error-page[data-aegis-error-code="502"] { --aegis-error-accent: #ff8c9c; }
+.aegis-error-page[data-aegis-error-code="503"] { --aegis-error-accent: #00d6a0; }
+@media (max-width: 760px) {
+  .aegis-error-page__header, .aegis-error-page__footer, .aegis-error-page__content { width: min(100% - 2rem, 88rem); }
+  .aegis-error-page__content { grid-template-columns: 1fr; gap: 1rem; margin-block: 2.5rem; }
+  .aegis-error-page__art { width: min(75vw, 24rem); justify-self: center; }
+  .aegis-error-page__art-label { margin-top: -1rem; }
+}
+@media (max-width: 480px) {
+  .aegis-error-page__header-meta { display: none; }
+  .aegis-error-page__content { width: calc(100% - 2.25rem); }
+  .aegis-error-page__footer { flex-wrap: wrap; padding-block: 1rem; }
+  .aegis-error-page__footer span:nth-child(2) { display: none; }
+  .aegis-error-page__actions { flex-wrap: wrap; }
+}
+
+/* Sharp AEGIS form surfaces with an immediate, high-contrast focus response. */
+body[data-aegis-family] #root :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, select) {
+  border-radius: 0.45rem;
+  transition: border-color var(--aegis-duration-fast) ease, box-shadow var(--aegis-duration-fast) ease;
+}
+
+body[data-aegis-family] #root :where(input, textarea, select):focus-visible {
+  outline-color: var(--aegis-page-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aegis-page-accent) 18%, transparent);
+}
+
+body[data-aegis-family] #root :where(button, a, [role="button"]) {
+  transition-duration: var(--aegis-duration-ui);
+  transition-timing-function: var(--aegis-ease-out);
+}
+
+body[data-aegis-family] #root :where(button, a, [role="button"]):focus-visible {
+  outline: 2px solid var(--aegis-ice);
+  outline-offset: 3px;
+}
+
+body[data-aegis-family] #root :where(a[aria-current="page"], button[aria-current="page"]) {
+  color: var(--aegis-ice);
+  text-decoration-color: var(--aegis-page-accent);
+  text-underline-offset: 0.28em;
+}
+body[data-aegis-family="admin"] #root table,
+body[data-aegis-family="student"] #root table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+body[data-aegis-family="admin"] #root thead,
+body[data-aegis-family="student"] #root thead {
+  color: #a7b4c7;
+  background: rgba(13, 20, 32, 0.62);
+}
+body[data-aegis-family="admin"] #root :where(th),
+body[data-aegis-family="student"] #root :where(th) {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+}
+body[data-aegis-family="admin"] #root :where(tbody tr, [role="row"]) > :where(td, th) {
+  border-bottom: 1px solid rgba(151, 177, 206, 0.12);
+}
+
+body[data-aegis-family] #root :where(button, [role="button"]):disabled {
+  cursor: not-allowed;
+  filter: saturate(0.55);
+}
+
+/* The primary controls use the AEGIS spectrum instead of the former white pill treatment. */
+body[data-aegis-family] #root :where(.aegis-btn-primary, .aegis-btn-accent, .aegis-btn-secondary) {
+  min-height: 2.75rem;
+  border-radius: 0.2rem !important;
+  box-shadow: none !important;
+  transform: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition:
+    color var(--aegis-duration-fast) ease,
+    border-color var(--aegis-duration-fast) ease,
+    background-color var(--aegis-duration-fast) ease,
+    filter var(--aegis-duration-fast) ease,
+    transform var(--aegis-duration-fast) var(--aegis-ease-out) !important;
+}
+body[data-aegis-family] #root .aegis-btn-primary {
+  border: 1px solid rgba(139, 255, 240, 0.82) !important;
+  color: #ffffff !important;
+  background: linear-gradient(110deg, #174bff 0%, #0a72ae 55%, #087755 100%) !important;
+  font-weight: 720;
+  letter-spacing: 0.015em;
+}
+body[data-aegis-family] #root .aegis-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.1) saturate(1.08);
+  transform: translateY(-1px);
+}
+body[data-aegis-family] #root .aegis-btn-primary:active:not(:disabled) {
+  filter: brightness(0.96);
+  transform: translateY(1px);
+}
+body[data-aegis-family] #root .aegis-btn-accent {
+  border: 1px solid rgba(0, 207, 255, 0.58) !important;
+  color: var(--aegis-text) !important;
+  background: linear-gradient(110deg, #0b1c33, #123e65) !important;
+}
+body[data-aegis-family] #root .aegis-btn-accent:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+body[data-aegis-family] #root .aegis-btn-accent:active:not(:disabled) {
+  filter: brightness(0.96);
+  transform: translateY(1px);
+}
+body[data-aegis-family] #root .aegis-btn-secondary {
+  border: 1px solid rgba(151, 177, 206, 0.38) !important;
+  color: var(--aegis-text-secondary) !important;
+  background: rgba(8, 13, 21, 0.42) !important;
+}
+body[data-aegis-family] #root .aegis-btn-secondary:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--aegis-page-accent) 72%, white 8%) !important;
+  color: var(--aegis-text) !important;
+  background: color-mix(in srgb, var(--aegis-page-accent) 9%, #080d15) !important;
+}
+body[data-aegis-family] #root .aegis-btn-secondary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+body[data-aegis-family] #root .aegis-toggle-3d {
+  border-radius: 0.2rem !important;
+  box-shadow: inset 0 0 0 1px rgba(151, 177, 206, 0.08) !important;
+}
+body[data-aegis-family] #root :where(.apple-pill-btn, .apple-pill-btn-outline) {
+  min-height: 2.75rem;
+  border-radius: 0.2rem !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition:
+    color var(--aegis-duration-fast) ease,
+    border-color var(--aegis-duration-fast) ease,
+    background-color var(--aegis-duration-fast) ease,
+    filter var(--aegis-duration-fast) ease,
+    transform var(--aegis-duration-fast) var(--aegis-ease-out) !important;
+}
+body[data-aegis-family] #root .apple-pill-btn {
+  border: 1px solid rgba(139, 255, 240, 0.82) !important;
+  color: #fff !important;
+  background: linear-gradient(110deg, #174bff 0%, #0a72ae 55%, #087755 100%) !important;
+}
+body[data-aegis-family] #root .apple-pill-btn-outline {
+  border: 1px solid rgba(151, 177, 206, 0.38) !important;
+  color: var(--aegis-text-secondary) !important;
+  background: rgba(8, 13, 21, 0.42) !important;
+}
+body[data-aegis-family] #root :where(.apple-pill-btn, .apple-pill-btn-outline):hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+body[data-aegis-family] #root :where(.apple-pill-btn, .apple-pill-btn-outline):active:not(:disabled) {
+  transform: translateY(1px);
+}
+body[data-aegis-family="exam"] #root :where(.aegis-btn-primary, .aegis-btn-accent, .aegis-btn-secondary):is(:hover, :active) {
+  transform: none !important;
+  transition-duration: 0ms !important;
+}
+body[data-aegis-family="exam"] #root :where(.apple-pill-btn, .apple-pill-btn-outline):is(:hover, :active) {
+  transform: none !important;
+  transition-duration: 0ms !important;
+}
+
+/* Reusable primitives for page-level composition. */
+.aegis-editorial {
+  width: min(100% - 2.5rem, 82rem);
+  margin-inline: auto;
+}
+
+.aegis-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--aegis-page-accent);
+  font: 700 0.68rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.aegis-kicker::before {
+  content: "";
+  width: 1.5rem;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.75;
+}
+
+.aegis-display {
+  max-width: 14ch;
+  font-size: var(--aegis-display-size);
+  font-weight: 740;
+  letter-spacing: -0.068em;
+  line-height: 0.9;
+  text-wrap: balance;
+}
+
+.aegis-display-spectrum {
+  color: transparent;
+  background: var(--aegis-spectrum);
+  background-clip: text;
+  -webkit-background-clip: text;
+}
+
+.aegis-rule {
+  height: 1px;
+  border: 0;
+  background: linear-gradient(90deg, rgba(151, 177, 206, 0.35), rgba(0, 207, 255, 0.34) 54%, transparent);
+}
+
+.aegis-focus-ring:focus-visible {
+  outline: 2px solid var(--aegis-ice);
+  outline-offset: 3px;
+}
+
+/* Shared overlays stay legible and precise without floating glass slabs. */
+.aegis-command-backdrop,
+.aegis-dialog-backdrop { background: rgba(2, 5, 9, .83); backdrop-filter: blur(7px); }
+@keyframes aegis-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes aegis-surface-in {
+  from { opacity: 0; transform: translateY(7px) scale(.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.aegis-command-backdrop,
+.aegis-dialog-backdrop { animation: aegis-backdrop-in 140ms ease-out both; }
+.aegis-command-panel,
+.aegis-dialog-panel {
+  position: relative;
+  border: 0 !important;
+  border-block: 1px solid rgba(0, 207, 255, .42) !important;
+  border-radius: 0 !important;
+  background: linear-gradient(110deg, rgba(13, 20, 32, .98), rgba(5, 8, 13, .98)) !important;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, .62) !important;
+  animation: aegis-surface-in 180ms var(--aegis-ease-out) both;
+}
+.aegis-command-panel::before,
+.aegis-dialog-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 100%;
+  pointer-events: none;
+  background: linear-gradient(180deg, #247bff, #00cfff, #00d6a0);
+}
+.aegis-command-item { border-radius: 0 !important; box-shadow: none !important; }
+.aegis-command-item[data-active="true"],
+.aegis-command-item:hover {
+  border-color: rgba(0, 207, 255, .34) !important;
+  background: linear-gradient(90deg, rgba(23, 75, 255, .18), rgba(0, 207, 255, .09) 60%, transparent) !important;
+}
+
+/* AI help is a reading and writing workspace, not a stack of chat bubbles. */
+.aegis-ai-chat {
+  isolation: isolate;
+  background: transparent !important;
+}
+.aegis-ai-chat-atmosphere {
+  background:
+    radial-gradient(ellipse 46rem 28rem at 72% 6%, rgba(0, 207, 255, .055), transparent 78%),
+    #05070b;
+}
+.aegis-ai-chat-header {
+  border-bottom: 1px solid rgba(151, 177, 206, .16) !important;
+  background: rgba(5, 7, 11, .82) !important;
+  backdrop-filter: none !important;
+}
+.aegis-ai-chat-sidebar {
+  border-right-color: rgba(151, 177, 206, .16) !important;
+  background: #080d15 !important;
+  box-shadow: 12px 0 38px rgba(0, 0, 0, .28) !important;
+}
+.aegis-ai-chat-sidebar nav button {
+  border: 0 !important;
+  border-left: 1px solid transparent !important;
+  border-radius: 0 !important;
+}
+.aegis-ai-chat-sidebar nav button:hover,
+.aegis-ai-chat-sidebar nav button:focus-visible {
+  border-left-color: var(--aegis-cyan) !important;
+  background: rgba(0, 207, 255, .055) !important;
+}
+.aegis-ai-chat-empty { align-items: flex-start; }
+.aegis-ai-chat-intro {
+  align-items: stretch !important;
+  width: min(100%, 48rem) !important;
+  margin-left: clamp(.5rem, 7vw, 8rem) !important;
+}
+.aegis-ai-chat-title {
+  margin-bottom: 1.4rem !important;
+  color: #f4f8ff !important;
+  text-align: left !important;
+  font-size: clamp(2.1rem, 5vw, 4.2rem) !important;
+  font-weight: 650 !important;
+  letter-spacing: -.065em !important;
+  line-height: .98 !important;
+}
+.aegis-ai-chat-starters { margin-top: 1.25rem !important; }
+.aegis-ai-chat-starters > button {
+  min-height: 3rem;
+  padding-inline: .25rem !important;
+  border-bottom: 1px solid rgba(151, 177, 206, .12);
+  border-radius: 0 !important;
+}
+.aegis-ai-chat-starters > button:hover { background: transparent !important; color: #8bfff0 !important; }
+.aegis-ai-chat-composer {
+  border: 0 !important;
+  border-block: 1px solid rgba(151, 177, 206, .24) !important;
+  border-radius: 0 !important;
+  background: linear-gradient(110deg, rgba(13, 20, 32, .92), rgba(5, 7, 11, .86)) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding-inline: .65rem !important;
+}
+.aegis-ai-chat-composer:focus-within { border-block-color: rgba(0, 207, 255, .62) !important; }
+.aegis-ai-chat-composer > div > button,
+.aegis-ai-chat-composer > div > div button {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+.aegis-ai-chat-guard {
+  border: 0 !important;
+  border-block: 1px solid rgba(255, 191, 105, .4) !important;
+  border-radius: 0 !important;
+  background: rgba(13, 20, 32, .75) !important;
+  box-shadow: none !important;
+}
+.aegis-ai-chat-user-message {
+  border: 0;
+  border-left: 1px solid rgba(0, 207, 255, .55);
+  border-radius: 0 !important;
+  background: linear-gradient(100deg, rgba(13, 20, 32, .82), rgba(13, 20, 32, .48)) !important;
+}
+.aegis-ai-chat-code,
+.aegis-ai-chat-table,
+.aegis-ai-chat-quote {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+.aegis-ai-chat-quote {
+  border: 0 !important;
+  border-left: 1px solid var(--aegis-cyan) !important;
+  background: rgba(13, 20, 32, .52) !important;
+}
+.aegis-ai-chat-code { background: rgba(8, 13, 21, .82) !important; }
+.aegis-ai-chat-response .prose { max-width: 72ch; }
+
+/* CBT terminal: stable information rails, square controls, zero decorative motion. */
+.aegis-exam-session {
+  --aegis-exam-line: rgba(151, 177, 206, .18);
+  --aegis-exam-surface: #080d15;
+  background: #05070b !important;
+}
+.aegis-exam-session :where(button, [role="button"], [role="switch"], input, textarea, select) {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transition-duration: 0ms !important;
+}
+.aegis-exam-session :where(.animate-ping, .animate-pulse, .animate-bounce, .animate-spin, .animate-in) {
+  animation: none !important;
+}
+.aegis-exam-topbar {
+  background: #05070b !important;
+  border-bottom-color: var(--aegis-exam-line) !important;
+}
+.aegis-exam-brand {
+  background: #070b12 !important;
+  border-bottom-color: var(--aegis-exam-line) !important;
+  backdrop-filter: none !important;
+}
+.aegis-exam-brand > div:first-child > div:first-child { display: none; }
+.aegis-exam-integrity {
+  gap: .5rem;
+  background: #070b12 !important;
+  border-bottom-color: var(--aegis-exam-line) !important;
+  box-shadow: none !important;
+}
+.aegis-exam-context {
+  margin-inline: .75rem !important;
+  border: 0 !important;
+  border-block: 1px solid var(--aegis-exam-line) !important;
+  background: linear-gradient(100deg, rgba(13, 20, 32, .72), rgba(5, 7, 11, .2)) !important;
+}
+.aegis-exam-context :where(.rounded-xl, .rounded-2xl, .rounded-full) { border-radius: .2rem !important; }
+.aegis-exam-context :where([class*="shadow-"]) { box-shadow: none !important; }
+.aegis-exam-context span.bg-gradient-to-r {
+  border: 0 !important;
+  border-left: 1px solid #00cfff !important;
+  background: rgba(0, 207, 255, .09) !important;
+  color: #d7f9ff !important;
+}
+.aegis-exam-workspace { gap: 0 !important; padding-inline: .75rem !important; background: #05070b !important; }
+.aegis-exam-question-panel,
+.aegis-exam-palette {
+  border: 0 !important;
+  border-block: 1px solid var(--aegis-exam-line) !important;
+  border-radius: 0 !important;
+  background: var(--aegis-exam-surface) !important;
+  box-shadow: none !important;
+}
+.aegis-exam-question-panel {
+  border-right: 1px solid var(--aegis-exam-line) !important;
+  transition: none !important;
+}
+.aegis-exam-question-panel :where(.rounded-xl, .rounded-2xl, .rounded-full) { border-radius: .15rem !important; }
+.aegis-exam-question-meta,
+.aegis-exam-question-panel > div:first-child {
+  background: #080d15 !important;
+  border-color: var(--aegis-exam-line) !important;
+}
+.aegis-exam-question-content { background: #080d15 !important; }
+.aegis-exam-question-content h3 { padding-bottom: .9rem; border-bottom-color: var(--aegis-exam-line) !important; }
+.aegis-exam-question-content .text-sm.md\:text-base { max-width: 78ch; line-height: 1.8; }
+.aegis-exam-actions { background: #070b12 !important; border-top-color: var(--aegis-exam-line) !important; }
+.aegis-exam-palette {
+  border-left: 1px solid var(--aegis-exam-line) !important;
+  background: #080d15 !important;
+  transition-duration: 120ms !important;
+  transition-timing-function: ease-out !important;
+}
+.aegis-exam-palette :where(.rounded-xl, .rounded-2xl, .rounded-t-3xl) { border-radius: 0 !important; }
+.aegis-exam-palette :where(.border, .border-b) { border-color: var(--aegis-exam-line) !important; }
+.aegis-exam-submit-modal {
+  border: 0 !important;
+  border-block: 1px solid rgba(0, 207, 255, .42) !important;
+  border-radius: 0 !important;
+  background: #080d15 !important;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, .62) !important;
+}
+.aegis-exam-alert > div {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.aegis-exam-broadcast { border-radius: 0 !important; }
+.aegis-exam-connectivity { animation: none !important; }
+body[data-aegis-family="exam"] #root :where(.aegis-command-backdrop, .aegis-dialog-backdrop, .aegis-command-panel, .aegis-dialog-panel) {
+  animation: none !important;
+}
+@media (max-width: 640px) {
+  .aegis-ai-chat-intro { margin: 1.5rem auto 0 !important; }
+  .aegis-ai-chat-title { font-size: clamp(2rem, 10vw, 3rem) !important; }
+}
+
+@media (max-width: 640px) {
+  body { background-attachment: scroll; }
+  .aegis-editorial { width: min(100% - 1.5rem, 82rem); }
+  body[data-aegis-family="admin"] { background-size: auto, 50px 50px, 50px 50px; }
+  body[data-aegis-family] #root :where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  body[data-aegis-family] #root .aegis-portal-page { animation: none !important; }
+  body[data-aegis-family] #root *,
+  body[data-aegis-family] #root *::before,
+  body[data-aegis-family] #root *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .aegis-command-backdrop,
+  .aegis-dialog-backdrop,
+  .aegis-command-panel,
+  .aegis-dialog-panel {
+    animation: none !important;
+  }
+}
+
+/* Printable scorecards remain paper-first despite the screen theme. */
+@media print {
+  body[data-aegis-family] {
+    color: #000 !important;
+    background: #fff !important;
+    background-image: none !important;
+  }
+  body[data-aegis-family] #root .aegis-portal-page {
+    color: #000 !important;
+    background: #fff !important;
+    background-image: none !important;
+  }
+  body[data-aegis-family] #root :where(.aurora-border-card, .aurora-border-card-active, .aegis-card, .aegis-card-interactive, .glass-card) {
+    color: #000 !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .aegis-display-spectrum,
+  .aegis-error-page__code {
+    color: #000 !important;
+    background: none !important;
+  }
+  .aegis-error-page__art,
+  .aegis-error-page__header-meta,
+  .aegis-error-page__footer { display: none !important; }
+}
+
+@media (forced-colors: active) {
+  .aegis-kicker::before,
+  .aegis-rule,
+  body[data-aegis-family] #root :where(.aurora-border-card, .aurora-border-card-active)::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .aegis-display-spectrum,
+  .aegis-error-page__code {
+    forced-color-adjust: none;
+    color: CanvasText !important;
+    background: none !important;
+  }
+}
