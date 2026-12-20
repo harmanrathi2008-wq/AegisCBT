@@ -37,12 +37,20 @@ const STRICTNESS_PRIORITY = {
 const GLOBAL_POLICY_TTL_MS = 60 * 1000;
 const STUDENT_POLICY_TTL_MS = 30 * 1000;
 const MAX_STUDENT_POLICY_CACHE = 150_000;
+const MAX_IN_FLIGHT_POLICY_LOADS = 150_000;
 
 let cachedGlobalPolicy = null;
 let cachedGlobalPolicyExpiresAt = 0;
 let inFlightGlobalPolicy = null;
 const studentPolicyCache = new Map();
 const inFlightStudentPolicies = new Map();
+const policyCacheCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, record] of studentPolicyCache) {
+    if (!record || record.expiresAt <= now) studentPolicyCache.delete(key);
+  }
+}, STUDENT_POLICY_TTL_MS);
+if (typeof policyCacheCleanupTimer.unref === 'function') policyCacheCleanupTimer.unref();
 
 export function invalidateAccessPolicyCache(studentId = null) {
   if (studentId) {
@@ -371,7 +379,9 @@ export async function getEffectivePolicyForStudent(studentId, supabaseAdmin, { b
   });
 
   if (!bypassCache && supabaseAdmin) {
-    inFlightStudentPolicies.set(cacheKey, loadPromise);
+    if (inFlightStudentPolicies.size < MAX_IN_FLIGHT_POLICY_LOADS) {
+      inFlightStudentPolicies.set(cacheKey, loadPromise);
+    }
   }
   return loadPromise;
 }

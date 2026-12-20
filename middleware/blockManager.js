@@ -24,6 +24,16 @@ const DISTRIBUTED_ALLOW_TTL_MS = 5_000;
 // High-performance bounded RAM cache for zero-latency IP lookups
 const ramBlocklistCache = new Map(); // Key: IP, Value: { reason, expiresAt }
 const ramDistributedAllowCache = new Map(); // Key: IP, Value: expiresAtMs (prevents Redis flood on clean traffic)
+const blockCacheCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, record] of ramBlocklistCache.entries()) {
+    if (record?.expiresAt && record.expiresAt <= now) ramBlocklistCache.delete(ip);
+  }
+  for (const [ip, expiresAt] of ramDistributedAllowCache.entries()) {
+    if (!Number.isFinite(expiresAt) || expiresAt <= now) ramDistributedAllowCache.delete(ip);
+  }
+}, 60_000);
+if (typeof blockCacheCleanupTimer.unref === 'function') blockCacheCleanupTimer.unref();
 let lastSyncTimestamp = 0;
 let syncTimer = null;
 let totalBlockedRequests = 0;
@@ -106,6 +116,10 @@ export async function syncBlocklistFromDatabase() {
 
         // Skip expired temporary blocks
         if (record.expires_at && new Date(record.expires_at).getTime() < now) {
+          continue;
+        }
+
+        if (!newCache.has(record.ip_address) && newCache.size >= MAX_RAM_BLOCKLIST_ENTRIES) {
           continue;
         }
 

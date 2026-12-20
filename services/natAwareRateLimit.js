@@ -110,6 +110,17 @@ export class NatAwareDualBucketLimiter {
     };
   }
 
+  pruneExpired(nowMs = Date.now()) {
+    let removed = 0;
+    for (const [key, record] of this.buckets.entries()) {
+      if (!record || nowMs >= record.resetAt) {
+        this.buckets.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   check({ ip = '127.0.0.1', identityKey = null, nowMs = Date.now() }) {
     if (identityKey) {
       const idRes = this._consume(`id:${identityKey}`, this.identityMax, nowMs);

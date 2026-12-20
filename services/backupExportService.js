@@ -10,6 +10,29 @@ import crypto from 'crypto';
 
 const CSV_FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 
+function getBackupSigningSecret(explicitSecret = undefined) {
+  if (explicitSecret !== undefined) return String(explicitSecret || '').trim();
+  return String(
+    process.env.BACKUP_SIGNING_SECRET ||
+    process.env.APP_HMAC_SECRET ||
+    process.env.SERVER_SECRET ||
+    ''
+  ).trim();
+}
+
+function computeManifestHmac(manifestCore, secret) {
+  return `v1:${crypto.createHmac('sha256', secret).update(JSON.stringify(manifestCore)).digest('hex')}`;
+}
+
+function safeDigestEqual(actualHex, expectedHex) {
+  if (typeof actualHex !== 'string' || typeof expectedHex !== 'string' || !/^[a-f0-9]{64}$/i.test(actualHex) || !/^[a-f0-9]{64}$/i.test(expectedHex)) {
+    return false;
+  }
+  const actual = Buffer.from(actualHex, 'hex');
+  const expected = Buffer.from(expectedHex, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
 /**
  * Neutralizes spreadsheet formula injection (CSV Injection / DDE) and applies RFC-4180 quoting.
  */
@@ -61,7 +84,8 @@ export function buildInstitutionalBackupBundle({
   exportedBy = 'system',
   exportedAt = new Date().toISOString(),
   includePii = false,
-  tables = {}
+  tables = {},
+  signingSecret = undefined
 } = {}) {
   const normalizedTables = {};
   const tableChecksums = {};
@@ -79,6 +103,12 @@ export function buildInstitutionalBackupBundle({
         created_at: row.created_at,
         pii_redacted: true
       }));
+    }
+    if (tableName === 'admins') {
+      const secretFields = new Set(['mfa_secret', 'totp_secret', 'password_hash', 'password', 'refresh_token_hash']);
+      rows = rows.map((row) => Object.fromEntries(
+        Object.entries(row || {}).filter(([key]) => !secretFields.has(key.toLowerCase()))
+      ));
     }
     normalizedTables[tableName] = rows;
     rowCounts[tableName] = rows.length;
@@ -100,10 +130,13 @@ export function buildInstitutionalBackupBundle({
     .update(JSON.stringify(manifestCore))
     .digest('hex');
 
+  const secret = getBackupSigningSecret(signingSecret);
+
   return {
     manifest: {
       ...manifestCore,
-      manifestSha256
+      manifestSha256,
+      ...(secret ? { manifestHmac: computeManifestHmac(manifestCore, secret) } : {})
     },
     tables: normalizedTables
   };
@@ -114,25 +147,43 @@ export function buildInstitutionalBackupBundle({
  * before allowing a restore operation.
  */
 export function verifyBackupBundle(bundle) {
-  if (!bundle || typeof bundle !== 'object' || !bundle.manifest || !bundle.tables) {
+  if (!bundle || typeof bundle !== 'object' || !bundle.manifest || typeof bundle.manifest !== 'object' || !bundle.tables || typeof bundle.tables !== 'object' || Array.isArray(bundle.tables)) {
     return { valid: false, errors: ['Missing manifest or tables object in backup bundle.'] };
   }
 
   const errors = [];
   const { manifest, tables } = bundle;
-  const { manifestSha256, ...manifestCore } = manifest;
+  const { manifestSha256, manifestHmac, ...manifestCore } = manifest;
 
   const expectedManifestHash = crypto
     .createHash('sha256')
     .update(JSON.stringify(manifestCore))
     .digest('hex');
 
-  if (manifestSha256 !== expectedManifestHash) {
+  if (!safeDigestEqual(manifestSha256, expectedManifestHash)) {
     errors.push('Manifest SHA-256 mismatch — backup metadata may have been modified.');
+  }
+
+  const signingSecret = getBackupSigningSecret();
+  if (signingSecret) {
+    const expectedHmac = computeManifestHmac(manifestCore, signingSecret);
+    const [version, actualHex] = String(manifestHmac || '').split(':', 2);
+    const expectedHex = expectedHmac.slice('v1:'.length);
+    if (version !== 'v1' || !safeDigestEqual(actualHex, expectedHex)) {
+      errors.push('Manifest HMAC is missing or invalid.');
+    }
+  } else if (manifestHmac) {
+    errors.push('Manifest HMAC cannot be verified because no backup signing secret is configured.');
   }
 
   const expectedChecksums = manifest.tableChecksums || {};
   const expectedCounts = manifest.rowCounts || {};
+
+  for (const tableName of Object.keys(tables)) {
+    if (!Object.prototype.hasOwnProperty.call(expectedChecksums, tableName)) {
+      errors.push(`Unverified table "${tableName}" is present without a manifest checksum.`);
+    }
+  }
 
   for (const [tableName, expectedHash] of Object.entries(expectedChecksums)) {
     const rows = tables[tableName];

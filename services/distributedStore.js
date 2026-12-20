@@ -22,6 +22,8 @@ export class BoundedTtlCache {
     this.maxEntries = Math.max(100, Number(maxEntries) || DEFAULT_MAX_LOCAL_ENTRIES);
     this.defaultTtlMs = Math.max(1000, Number(defaultTtlMs) || 60_000);
     this.store = new Map();
+    this.cleanupTimer = setInterval(() => this.prune(), 60_000);
+    if (typeof this.cleanupTimer.unref === 'function') this.cleanupTimer.unref();
   }
 
   get(key) {
@@ -61,6 +63,12 @@ export class BoundedTtlCache {
   }
 
   clear() {
+    this.store.clear();
+  }
+
+  dispose() {
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    this.cleanupTimer = null;
     this.store.clear();
   }
 
@@ -123,6 +131,12 @@ export class BoundedMap extends Map {
 const localKvCache = new BoundedTtlCache({ maxEntries: 200_000, defaultTtlMs: 60_000 });
 const localWindowCounters = new BoundedTtlCache({ maxEntries: 200_000, defaultTtlMs: 60_000 });
 const localLeases = new BoundedTtlCache({ maxEntries: 500, defaultTtlMs: 30_000 });
+const localCachePruneTimer = setInterval(() => {
+  localKvCache.prune();
+  localWindowCounters.prune();
+  localLeases.prune();
+}, 60 * 1000);
+if (typeof localCachePruneTimer.unref === 'function') localCachePruneTimer.unref();
 
 // Redis circuit breaker & fallback telemetry (prevents request stalls if Upstash is unreachable)
 let redisConsecutiveFailures = 0;
@@ -456,6 +470,7 @@ export async function distributedDecr(key, opts = {}) {
  * so multiple pods never grant themselves duplicate split-brain leadership.
  */
 const localLockMutexTails = new Map();
+const MAX_LOCAL_LOCK_MUTEXES = 100_000;
 
 export async function acquireDistributedLeaseStatus(leaseName, ttlSeconds = 30, ownerId = INSTANCE_ID, opts = {}) {
   const fullKey = prefixKey(`lease:${leaseName}`, opts.env);
@@ -532,6 +547,12 @@ export async function withDistributedLock(
   } = {}
 ) {
   const cleanName = String(lockName || 'default').slice(0, 160);
+  if (!localLockMutexTails.has(cleanName) && localLockMutexTails.size >= MAX_LOCAL_LOCK_MUTEXES) {
+    const err = new Error('Local coordination lock capacity reached.');
+    err.code = 'LOCAL_LOCK_CAPACITY';
+    err.status = 503;
+    throw err;
+  }
   const prev = localLockMutexTails.get(cleanName) || Promise.resolve();
 
   const run = prev.catch(() => {}).then(async () => {

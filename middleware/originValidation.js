@@ -8,7 +8,22 @@ import { isTrustedCorsOrigin, normalizeCanonicalUrlPath } from '../services/secu
 
 export function isAllowedOrigin(origin) {
   if (!origin || typeof origin !== 'string') return false;
-  return isTrustedCorsOrigin(origin, {
+  let parsed;
+  try {
+    parsed = new URL(origin.trim());
+  } catch (_) {
+    return false;
+  }
+  if (
+    parsed.username || parsed.password || parsed.search || parsed.hash ||
+    (parsed.pathname && parsed.pathname !== '/') ||
+    !['https:', 'http:', 'capacitor:'].includes(parsed.protocol)
+  ) return false;
+  if (parsed.protocol === 'capacitor:' && parsed.hostname !== 'localhost') return false;
+  const normalizedOrigin = parsed.protocol === 'capacitor:'
+    ? `${parsed.protocol}//${parsed.host}`
+    : parsed.origin;
+  return isTrustedCorsOrigin(normalizedOrigin, {
     env: process.env,
     isDevEnv: process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'
   });

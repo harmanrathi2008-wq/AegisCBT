@@ -19,6 +19,13 @@ const MAX_LOCKOUT_ENTRIES = 100_000;
 
 // Bounded in-memory fallback bucket for test environments or temporary Redis/DB disconnections
 const fallbackMemoryBuckets = new Map();
+const fallbackBucketCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, record] of fallbackMemoryBuckets.entries()) {
+    if (!record || record.expireAt <= now) fallbackMemoryBuckets.delete(key);
+  }
+}, 60_000);
+if (typeof fallbackBucketCleanupTimer.unref === 'function') fallbackBucketCleanupTimer.unref();
 
 /**
  * Atomic rate limit checker
@@ -163,6 +170,16 @@ export function createDurableRateLimiter({
 
 // Bounded in-memory lockout and failure store for progressive brute-force defense
 const accountLockoutStore = new Map(); // key -> { lockedUntil, failedAttempts }
+const LOCKOUT_FAILURE_TTL_MS = 15 * 60 * 1000;
+const lockoutCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, record] of accountLockoutStore.entries()) {
+    if (!record || (record.lockedUntil ? record.lockedUntil <= now : now - (record.lastAttemptAt || 0) > LOCKOUT_FAILURE_TTL_MS)) {
+      accountLockoutStore.delete(key);
+    }
+  }
+}, 60_000);
+if (typeof lockoutCleanupTimer.unref === 'function') lockoutCleanupTimer.unref();
 
 /**
  * Check if a target account / identifier is under a progressive security lock
@@ -221,10 +238,11 @@ export async function recordFailedAttempt({
   let record = accountLockoutStore.get(key);
 
   if (!record || (record.lockedUntil && record.lockedUntil <= now)) {
-    record = { failedAttempts: 0, lockedUntil: 0, reason: '' };
+    record = { failedAttempts: 0, lockedUntil: 0, reason: '', lastAttemptAt: now };
   }
 
   record.failedAttempts = (record.failedAttempts || 0) + 1;
+  record.lastAttemptAt = now;
 
   if (isRedisConfigured()) {
     try {

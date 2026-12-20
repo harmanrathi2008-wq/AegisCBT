@@ -42,6 +42,10 @@ const auditLogs = bundle.tables?.signed_audit_logs || [];
 if (auditLogs.length > 0) {
   const chainResult = verifyLogChainDetailed(auditLogs, { allowEmpty: true });
   console.log(`Audit log hash-chain check: ${chainResult.isValid ? 'INTACT' : 'BROKEN'} (${chainResult.totalRecords} records, hashMismatches=${chainResult.hashMismatches}, sigMismatches=${chainResult.sigMismatches})`);
+  if (!chainResult.isValid) {
+    console.error('Audit log chain verification failed. Restore validation is blocked.');
+    process.exit(1);
+  }
 }
 
 console.log('Backup integrity verification PASSED.');

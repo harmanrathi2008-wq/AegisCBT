@@ -283,6 +283,30 @@ export function createPaymentWebhookAdminRoutes(deps) {
       order = data || null;
     }
 
+    const isCaptureEvent =
+      eventType === 'payment.captured' ||
+      eventType === 'order.paid' ||
+      eventType === 'PAYMENT_SUCCESS_WEBHOOK' ||
+      eventType === 'checkout.session.completed';
+    const normalizedEventLower = String(eventType || '').toLowerCase();
+    const FAIL_ONLY_EVENTS = new Set([
+      'payment.failed',
+      'payment_failed_webhook',
+      'payment_user_dropped_webhook',
+      'payment_intent.payment_failed',
+      'checkout.session.expired',
+      'checkout.session.async_payment_failed'
+    ]);
+    const isFailOnly = FAIL_ONLY_EVENTS.has(normalizedEventLower);
+    const isRevokeEvent =
+      normalizedEventLower.includes('refund') ||
+      normalizedEventLower.includes('dispute') ||
+      normalizedEventLower.includes('chargeback') ||
+      isFailOnly;
+    const revokeTargetStatus = isFailOnly
+      ? 'failed'
+      : (normalizedEventLower.includes('dispute') || normalizedEventLower.includes('chargeback') ? 'disputed' : 'refunded');
+
     const cleanAmount = Number.isFinite(amountPaise) ? amountPaise : null;
     const ledgerMetadata = {
       source_ip: clientIp,
@@ -291,7 +315,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
       processing_ms: Math.max(0, Date.now() - startedAtMs)
     };
 
-    const { data: ledgerRow, error: ledgerErr } = await supabaseAdmin
+    let { data: ledgerRow, error: ledgerErr } = await supabaseAdmin
       .from('payment_ledger_events')
       .insert([{
         order_id: order?.id || null,
@@ -315,6 +339,36 @@ export function createPaymentWebhookAdminRoutes(deps) {
           p_gateway_event_id: gatewayEventId
         });
       } catch (_) {}
+      const { data: existingLedgerRow, error: existingLedgerReadError } = await supabaseAdmin
+        .from('payment_ledger_events')
+        .select('id, order_id, event_type, raw_payload_sha256')
+        .eq('gateway', gw)
+        .eq('gateway_event_id', gatewayEventId)
+        .maybeSingle();
+
+      if (existingLedgerReadError || !existingLedgerRow) {
+        return res.status(503).json({ error: 'Payment ledger temporarily unavailable; retry webhook.' });
+      }
+
+      const sameIdempotentEvent =
+        (existingLedgerRow.order_id || null) === (order?.id || null) &&
+        String(existingLedgerRow.event_type || '') === String(eventType || 'unknown') &&
+        String(existingLedgerRow.raw_payload_sha256 || '') === rawHash;
+      const orderStatus = String(order?.status || '').toLowerCase();
+      const canRecoverIncompleteTransition = Boolean(order) && sameIdempotentEvent && (
+        (isCaptureEvent && ['created', 'pending', 'verified'].includes(orderStatus)) ||
+        (isRevokeEvent && (
+          ['created', 'pending', 'verified'].includes(orderStatus) ||
+          orderStatus === revokeTargetStatus
+        ))
+      );
+
+      if (canRecoverIncompleteTransition) {
+        // The same signed event can safely retry its idempotent database CAS after
+        // a transient failure between the ledger insert and order/enrollment writes.
+        ledgerRow = existingLedgerRow;
+        ledgerErr = null;
+      } else {
       if (telemetryStore) {
         telemetryStore.recordIdempotencyReplay({
           scope: 'webhook',
@@ -343,9 +397,12 @@ export function createPaymentWebhookAdminRoutes(deps) {
         rawPayloadRedacted: redactedPayload,
         headersRedacted,
         sourceIp: clientIp,
-        errorReason: 'Duplicate webhook event ID already settled/logged in payment_ledger_events'
+        errorReason: sameIdempotentEvent
+          ? 'Duplicate webhook event already settled/logged in payment_ledger_events'
+          : 'Webhook event ID was reused with different order or payload data'
       });
       return res.status(200).json({ received: true, duplicate: true });
+      }
     } else if (ledgerErr) {
       console.error('[Payment Webhook] Failed to write payment_ledger_events:', ledgerErr.message);
       await persistWebhookDelivery({
@@ -392,28 +449,6 @@ export function createPaymentWebhookAdminRoutes(deps) {
       return res.status(200).json({ received: true, matched: false });
     }
 
-    const isCaptureEvent =
-      eventType === 'payment.captured' ||
-      eventType === 'order.paid' ||
-      eventType === 'PAYMENT_SUCCESS_WEBHOOK' ||
-      eventType === 'checkout.session.completed';
-
-    const normalizedEventLower = String(eventType || '').toLowerCase();
-    const FAIL_ONLY_EVENTS = new Set([
-      'payment.failed',
-      'payment_failed_webhook',
-      'payment_user_dropped_webhook',
-      'payment_intent.payment_failed',
-      'checkout.session.expired',
-      'checkout.session.async_payment_failed'
-    ]);
-    const isFailOnly = FAIL_ONLY_EVENTS.has(normalizedEventLower);
-    const isRevokeEvent =
-      normalizedEventLower.includes('refund') ||
-      normalizedEventLower.includes('dispute') ||
-      normalizedEventLower.includes('chargeback') ||
-      isFailOnly;
-
     if (isRevokeEvent) {
       if (isFailOnly && order.status === 'verified') {
         await persistWebhookDelivery({
@@ -438,7 +473,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
         return res.status(200).json({ received: true, action: 'ignored_already_verified' });
       }
       if (isFailOnly && canCancelPendingOrder(order.status)) {
-        await supabaseAdmin
+        const { data: failedOrder, error: failedOrderError } = await supabaseAdmin
           .from('batch_payment_orders')
           .update({
             status: 'failed',
@@ -446,9 +481,43 @@ export function createPaymentWebhookAdminRoutes(deps) {
             updated_at: new Date().toISOString()
           })
           .eq('id', order.id)
-          .in('status', ['created', 'pending']);
+          .in('status', ['created', 'pending'])
+          .select('id, status')
+          .maybeSingle();
+        if (failedOrderError || !failedOrder) {
+          const { data: currentOrder } = await supabaseAdmin
+            .from('batch_payment_orders')
+            .select('status')
+            .eq('id', order.id)
+            .maybeSingle();
+          if (currentOrder?.status !== 'failed') {
+            await persistWebhookDelivery({
+              startedAtMs,
+              ledgerEventId: ledgerRow?.id || null,
+              orderId: order.id,
+              receiptNo: order.receipt_no,
+              gateway: gw,
+              gatewayEventId,
+              eventType: eventType || 'unknown',
+              deliveryOutcome: 'error',
+              httpStatus: 503,
+              signatureValid: true,
+              amountPaise: cleanAmount,
+              currency,
+              rawPayloadSha256: rawHash,
+              rawPayloadRedacted: redactedPayload,
+              headersRedacted,
+              sourceIp: clientIp,
+              errorReason: failedOrderError?.message || 'Payment order status changed before failure transition'
+            });
+            return res.status(503).json({ error: 'Payment failure transition failed; retry webhook.' });
+          }
+        }
         if (order.voucher_id) {
-          await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
+          const released = await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
+          if (released?.ok === false) {
+            return res.status(503).json({ error: 'Voucher reservation release failed; retry webhook.' });
+          }
         }
         await persistWebhookDelivery({
           startedAtMs,
@@ -474,13 +543,35 @@ export function createPaymentWebhookAdminRoutes(deps) {
       const statusTarget = normalizedEventLower.includes('dispute') || normalizedEventLower.includes('chargeback')
         ? 'disputed'
         : (normalizedEventLower.includes('fail') ? 'failed' : 'refunded');
-      await revokeEnrollmentForOrder({
+      const revocation = await revokeEnrollmentForOrder({
         order,
         newOrderStatus: statusTarget,
         reason: `Gateway webhook event: ${eventType}`,
         actorIp: clientIp,
         userAgent: req.headers['user-agent'] || 'Webhook'
       });
+      if (!revocation?.ok) {
+        await persistWebhookDelivery({
+          startedAtMs,
+          ledgerEventId: ledgerRow?.id || null,
+          orderId: order.id,
+          receiptNo: order.receipt_no,
+          gateway: gw,
+          gatewayEventId,
+          eventType: eventType || 'unknown',
+          deliveryOutcome: 'error',
+          httpStatus: 503,
+          signatureValid: true,
+          amountPaise: cleanAmount,
+          currency,
+          rawPayloadSha256: rawHash,
+          rawPayloadRedacted: redactedPayload,
+          headersRedacted,
+          sourceIp: clientIp,
+          errorReason: revocation.error || 'Payment revocation transition failed'
+        });
+        return res.status(503).json({ error: 'Payment access update failed; retry webhook.' });
+      }
       await persistWebhookDelivery({
         startedAtMs,
         ledgerEventId: ledgerRow?.id || null,
@@ -580,7 +671,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
         gatewayPaymentId = s2s.gatewayPaymentId || gatewayPaymentId;
       }
 
-      await finalizeVerifiedPaymentOrder({
+      const finalized = await finalizeVerifiedPaymentOrder({
         order,
         gatewayPaymentId,
         verificationMethod: `webhook_${gw}`,
@@ -588,6 +679,28 @@ export function createPaymentWebhookAdminRoutes(deps) {
         actorIp: clientIp,
         userAgent: req.headers['user-agent'] || 'Webhook'
       });
+      if (!finalized?.ok) {
+        await persistWebhookDelivery({
+          startedAtMs,
+          ledgerEventId: ledgerRow?.id || null,
+          orderId: order.id,
+          receiptNo: order.receipt_no,
+          gateway: gw,
+          gatewayEventId,
+          eventType: eventType || 'unknown',
+          deliveryOutcome: 'error',
+          httpStatus: 503,
+          signatureValid: true,
+          amountPaise: cleanAmount,
+          currency,
+          rawPayloadSha256: rawHash,
+          rawPayloadRedacted: redactedPayload,
+          headersRedacted,
+          sourceIp: clientIp,
+          errorReason: finalized.error || 'Verified payment finalization failed'
+        });
+        return res.status(503).json({ error: 'Payment was verified but access activation failed; retry webhook.' });
+      }
       await persistWebhookDelivery({
         startedAtMs,
         ledgerEventId: ledgerRow?.id || null,
@@ -856,7 +969,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
 
       if (error || !order) return res.status(404).json({ error: 'Order not found.' });
 
-      await revokeEnrollmentForOrder({
+      const revoked = await revokeEnrollmentForOrder({
         order,
         newOrderStatus: 'refunded',
         reason,
@@ -864,6 +977,9 @@ export function createPaymentWebhookAdminRoutes(deps) {
         actorIp: getClientIp(req),
         userAgent: req.headers['user-agent'] || 'Admin'
       });
+      if (!revoked?.ok) {
+        return res.status(500).json({ error: revoked?.error || 'Failed to revoke payment access.' });
+      }
 
       return res.status(200).json({ success: true, message: 'Order marked refunded and batch enrollment suspended.' });
     } catch (err) {

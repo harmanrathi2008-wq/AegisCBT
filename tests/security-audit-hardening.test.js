@@ -758,7 +758,9 @@ test('12. Round 3 Audit: Payment identity/fail-closed activation, webhook events
   assert.match(serverSrc, /batchWorkspaceSharedCache\.invalidate\(`ws:\$\{String\(batchId\)\}`\)/);
   const subjDeleteIdx = serverSrc.indexOf("app.delete('/api/student/exams/:examId/subjective-image'");
   assert.ok(subjDeleteIdx > 0);
-  const subjDeleteSlice = serverSrc.slice(subjDeleteIdx, subjDeleteIdx + 3500);
+  const subjDeleteEnd = serverSrc.indexOf('// 3. Admin: Manage Candidates CRUD API Proxy', subjDeleteIdx);
+  assert.ok(subjDeleteEnd > subjDeleteIdx);
+  const subjDeleteSlice = serverSrc.slice(subjDeleteIdx, subjDeleteEnd);
   assert.match(subjDeleteSlice, /\.eq\('exam_id',\s*examId\)/);
   assert.match(subjDeleteSlice, /\.eq\('student_id',\s*studentId\)/);
   assert.match(subjDeleteSlice, /\.eq\('status',\s*'in_progress'\)/);

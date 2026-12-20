@@ -83,6 +83,7 @@ const PRIVATE_KEY_OR_URI_PATTERNS = [
 ];
 
 const CIPHERTEXT_ENVELOPE_RE = /^v\d+:[0-9a-fA-F]{16,}:[0-9a-fA-F]{16,}:[0-9a-fA-F]{8,}$/;
+const INTERNAL_ERROR_DIAGNOSTIC_RE = /(?:\bSQLSTATE\b|\bPostgrestException\b|\bPGRST\d{3}\b|\bsyntax error at or near\b|\bpermission denied for (?:table|relation|schema)\b|\b(?:relation|column|schema|table|function)\s+["'`]?[^\s"'`,;]+["'`]?\s+does not exist\b|\bviolates (?:foreign key|unique|check|not-null) constraint\b|\bquery failed\b)/i;
 const STACK_TRACE_RE = /\n\s+at\s+(?:async\s+)?[\w$.<>]+\s+\((?:\/|[A-Za-z]:\\|file:\/\/)/;
 
 const dlpStats = {
@@ -294,6 +295,11 @@ export function inspectAndRedactOutboundPayload(
       strippedCount += 1;
       findings.push('STACK_TRACE_REDACTED');
     }
+    if (isErrorResponse && INTERNAL_ERROR_DIAGNOSTIC_RE.test(out)) {
+      out = 'An internal error occurred.';
+      strippedCount += 1;
+      findings.push('DATABASE_DIAGNOSTIC_REDACTED');
+    }
     return out;
   };
 
@@ -393,7 +399,7 @@ export function dlpEgressShieldMiddleware(req, res, next) {
 
       const { sanitized, findings, secretLeakDetected, strippedCount } = inspectAndRedactOutboundPayload(body, {
         allowRawCiphertext: isCryptoDiagnostic,
-        isErrorResponse: res.statusCode >= 500
+        isErrorResponse: res.statusCode >= 400
       });
 
       if (secretLeakDetected || strippedCount > 0) {
@@ -439,7 +445,7 @@ export function dlpEgressShieldMiddleware(req, res, next) {
           const csvSafe = sanitizeCsvText(body);
           const { sanitized, findings, secretLeakDetected } = inspectAndRedactOutboundPayload(csvSafe, {
             allowRawCiphertext: true,
-            isErrorResponse: res.statusCode >= 500
+            isErrorResponse: res.statusCode >= 400
           });
           if (secretLeakDetected) {
             dlpStats.secretsBlocked += 1;
@@ -457,7 +463,7 @@ export function dlpEgressShieldMiddleware(req, res, next) {
         if (reqPath.startsWith('/api/')) {
           const { sanitized, findings, secretLeakDetected, strippedCount } = inspectAndRedactOutboundPayload(body, {
             allowRawCiphertext: isCryptoDiagnostic,
-            isErrorResponse: res.statusCode >= 500
+            isErrorResponse: res.statusCode >= 400
           });
           if (secretLeakDetected || strippedCount > 0) {
             if (secretLeakDetected) dlpStats.secretsBlocked += 1;

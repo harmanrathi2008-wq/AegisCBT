@@ -137,6 +137,14 @@ export function cloudflareHeaderShield(req, res, next) {
     });
   }
 
+  const normalizedCfIp = String(cfConnectingIp).trim().replace(/^\[|\]$/g, '');
+  const normalizedCfRay = String(cfRay).trim();
+  if (normalizedCfIp.includes(',') || !net.isIP(normalizedCfIp) || normalizedCfRay.length > 128 || /[\r\n]/.test(normalizedCfRay)) {
+    return res.status(403).json({
+      error: 'Direct origin access forbidden: Cloudflare edge headers are invalid.'
+    });
+  }
+
   // 5. Anti-Spoofing Check: Verify Edge Secret Token or genuine Cloudflare Peer Origin
   const expectedSecret = (
     process.env.CLOUDFLARE_SECRET_TOKEN ||
@@ -166,6 +174,8 @@ export function cloudflareHeaderShield(req, res, next) {
   }
 
   if (hasValidSecret) {
+    // This shared secret is the trusted-proxy proof. blockManager will only trust
+    // CF-Connecting-IP after verifyCloudflareSecret marks req.cfEdgeVerified.
     return next();
   }
 

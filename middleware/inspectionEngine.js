@@ -34,7 +34,15 @@ const wafTelemetry = {
 
 const ADAPTIVE_RULE_TTL_MS = 60 * 60 * 1000; // 1 hour auto-expiry
 const MAX_ADAPTIVE_PATTERN_LEN = 120;
+const MAX_DYNAMIC_WAF_RULES = 2000;
 const MAX_REGEX_EXEC_MS = 15;
+const adaptiveRuleCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [pattern, signature] of adaptiveAiSignatures.entries()) {
+    if (!signature || signature.expiresAt <= now) adaptiveAiSignatures.delete(pattern);
+  }
+}, 60_000);
+if (typeof adaptiveRuleCleanupTimer.unref === 'function') adaptiveRuleCleanupTimer.unref();
 const BENIGN_REGRESSION_SAMPLES = [
   '',
   'a',
@@ -93,6 +101,7 @@ export async function syncDynamicWafRules() {
           name: row.name || row.rule_name || 'WAF_DYNAMIC_RULE',
           regex: new RegExp(pattern, 'i')
         });
+      if (compiled.length >= MAX_DYNAMIC_WAF_RULES) break;
       } catch (err) {
         wafTelemetry.wafSyncErrors += 1;
         wafTelemetry.lastError = `dynamic_rule_compile:${err?.message || 'invalid'}`;
@@ -381,7 +390,7 @@ export function hrtaWafInspectionMiddleware(req, res, next) {
     enforceWafThreat(req, clientIp, 'BOT_SCANNER_ATTACK', `Malicious Scanner User-Agent: ${userAgent}`, {
       path: req.originalUrl,
       userAgent
-    });
+    }, false);
 
     return res.status(403).json({
       error: 'Access Denied',

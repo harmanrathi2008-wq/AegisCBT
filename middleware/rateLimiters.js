@@ -4,6 +4,12 @@ import { extractRealClientIp } from './blockManager.js';
 import { buildIdentityWeightedRateLimitKey, extractCandidateIdentityKey, NatAwareDualBucketLimiter } from '../services/natAwareRateLimit.js';
 import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
+const localNatLimiters = new Set();
+const natLimiterCleanupTimer = setInterval(() => {
+  for (const limiter of localNatLimiters) limiter.pruneExpired();
+}, 60 * 1000);
+if (typeof natLimiterCleanupTimer.unref === 'function') natLimiterCleanupTimer.unref();
+
 /**
  * Normalizes client IP address using verified edge/socket extraction to prevent
  * header-spoofing and IPv6 /64 rotation bypasses.
@@ -29,6 +35,7 @@ function withNatIpCeiling(limiter, { prefix, windowMs = 60_000, getIpMax, status
     ipMax: typeof getIpMax === 'function' ? getIpMax() : 2000,
     anonymousIpMax: typeof getIpMax === 'function' ? getIpMax() : 2000
   });
+  localNatLimiters.add(localLimiter);
 
   const wrapped = async (req, res, next) => {
     if (typeof skipFn === 'function' && skipFn(req)) {

@@ -43,28 +43,41 @@ const LEGACY_SIG_TTL_MS = 2 * 60 * 1000;
 // Single-use replay cache for LiveKit server-to-server webhook JWTs
 const consumedLiveKitWebhooks = new Map();
 const LIVEKIT_WEBHOOK_REPLAY_TTL_MS = 10 * 60 * 1000;
+const MAX_PROCTORING_REPLAY_KEYS = 20_000;
+const proctoringReplayCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, expiresAt] of consumedLiveKitWebhooks.entries()) {
+    if (expiresAt <= now) consumedLiveKitWebhooks.delete(key);
+  }
+  for (const [key, expiresAt] of consumedLegacySignatures.entries()) {
+    if (expiresAt <= now) consumedLegacySignatures.delete(key);
+  }
+}, 60_000);
+if (typeof proctoringReplayCleanupTimer.unref === 'function') proctoringReplayCleanupTimer.unref();
 
 function consumeWebhookReplayKeyOnce(replayKey, nowMs = Date.now()) {
-  if (consumedLiveKitWebhooks.size > 10_000) {
+  if (consumedLiveKitWebhooks.size >= MAX_PROCTORING_REPLAY_KEYS && !consumedLiveKitWebhooks.has(replayKey)) {
     for (const [k, exp] of consumedLiveKitWebhooks.entries()) {
       if (nowMs >= exp) consumedLiveKitWebhooks.delete(k);
     }
   }
   const existing = consumedLiveKitWebhooks.get(replayKey);
   if (existing && nowMs < existing) return false;
+  if (!existing && consumedLiveKitWebhooks.size >= MAX_PROCTORING_REPLAY_KEYS) return false;
   consumedLiveKitWebhooks.set(replayKey, nowMs + LIVEKIT_WEBHOOK_REPLAY_TTL_MS);
   return true;
 }
 
 function consumeLegacySignatureOnce(sigKey) {
   const now = Date.now();
-  if (consumedLegacySignatures.size > 10_000) {
+  if (consumedLegacySignatures.size >= MAX_PROCTORING_REPLAY_KEYS && !consumedLegacySignatures.has(sigKey)) {
     for (const [k, exp] of consumedLegacySignatures.entries()) {
       if (now >= exp) consumedLegacySignatures.delete(k);
     }
   }
   const existing = consumedLegacySignatures.get(sigKey);
   if (existing && now < existing) return false;
+  if (!existing && consumedLegacySignatures.size >= MAX_PROCTORING_REPLAY_KEYS) return false;
   consumedLegacySignatures.set(sigKey, now + LEGACY_SIG_TTL_MS);
   return true;
 }
@@ -305,6 +318,13 @@ router.get('/policy/:examId', async (req, res) => {
     if (!router._policyReadCache) {
       router._policyReadCache = new Map();
       router._policyInFlight = new Map();
+      router._policyCacheCleanupTimer = setInterval(() => {
+        const now = Date.now();
+        for (const [key, entry] of router._policyReadCache.entries()) {
+          if (!entry || entry.expiresAt <= now) router._policyReadCache.delete(key);
+        }
+      }, 60_000);
+      if (typeof router._policyCacheCleanupTimer.unref === 'function') router._policyCacheCleanupTimer.unref();
     }
     const nowMs = Date.now();
     const cachedPolicyEntry = router._policyReadCache.get(examId);
@@ -315,6 +335,9 @@ router.get('/policy/:examId', async (req, res) => {
     } else if (router._policyInFlight.has(examId)) {
       ({ policyRes, examRes } = await router._policyInFlight.get(examId));
     } else {
+      if (router._policyInFlight.size >= 2000) {
+        return res.status(503).json({ success: false, error: 'Proctoring policy load capacity reached; retry shortly.' });
+      }
       const pendingPolicyLoad = Promise.all([
         db
           .from('proctoring_policies')

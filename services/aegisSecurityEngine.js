@@ -64,6 +64,9 @@ const aegisCleanupTimer = setInterval(() => {
   for (const [k, v] of inMemoryAttempts) {
     if (!v || v.expiresAt <= now) inMemoryAttempts.delete(k);
   }
+  for (const [k, v] of inMemoryStrikes) {
+    if (!v || typeof v !== 'object' || v.expiresAt <= now) inMemoryStrikes.delete(k);
+  }
 }, 5 * 60 * 1000);
 if (typeof aegisCleanupTimer.unref === 'function') {
   aegisCleanupTimer.unref();
@@ -173,7 +176,10 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
   if (redisStrike !== null) {
     currentStrikes = parseInt(redisStrike, 10) || 0;
   } else {
-    currentStrikes = inMemoryStrikes.get(strikeKey) || 0;
+    const localStrike = inMemoryStrikes.get(strikeKey);
+    currentStrikes = typeof localStrike === 'object'
+      ? (localStrike.expiresAt > now ? Number(localStrike.strikeLevel) || 0 : 0)
+      : Number(localStrike) || 0;
   }
 
   // If user is already on probation (had 1 previous strike), then ANY single wrong attempt triggers the next strike!
@@ -231,7 +237,10 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
 
       // Bounded local cache
       setBoundedMapEntry(inMemoryJail, jailKey, { lockedUntil, strikeLevel: newStrikeLevel }, MAX_AEGIS_LOCAL_ENTRIES);
-      setBoundedMapEntry(inMemoryStrikes, strikeK, newStrikeLevel, MAX_AEGIS_LOCAL_ENTRIES);
+      setBoundedMapEntry(inMemoryStrikes, strikeK, {
+        strikeLevel: newStrikeLevel,
+        expiresAt: now + 86400 * 3 * 1000
+      }, MAX_AEGIS_LOCAL_ENTRIES);
     }
 
     // Reset attempts counter

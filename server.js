@@ -787,10 +787,14 @@ const requirePreParseUploadCredential = (req, res, next) => {
       return res.status(401).json({ error: 'Invalid or expired upload authorization token.' });
     }
     if (!headerSubjTok && !hasRequestCredentialHint(req)) {
-      const originHeader = req.headers.origin || req.headers.referer || '';
+      const originHeader = String(req.headers.origin || req.headers.referer || '').trim();
       const hasCsrfHeader = Boolean(req.headers['x-csrf-token'] && req.headers['x-hrta-csrf'] === '1');
-      if (!originHeader && !hasCsrfHeader && process.env.NODE_ENV !== 'test') {
-        return res.status(401).json({ error: 'Upload authorization proof is required.' });
+      let trustedOrigin = false;
+      try {
+        trustedOrigin = Boolean(originHeader && isTrustedOrigin(new URL(originHeader).origin));
+      } catch (_) {}
+      if (!trustedOrigin || !hasCsrfHeader) {
+        return res.status(401).json({ error: 'Trusted origin and CSRF proof are required for unauthenticated uploads.' });
       }
     }
     return next();
@@ -1388,7 +1392,7 @@ function requireSuperAdmin(req, res, next) {
 // HRTA AEGIS 5-LAYER ORCHESTRATION HOOKS (Edge Sync, SOAR & AI Predict)
 // =
 registerEdgeBanHooks({
-  onBan: (ip, reason) => pushCloudflareEdgeBan(ip, reason),
+  onBan: (ip, reason, durationMinutes) => pushCloudflareEdgeBan(ip, reason, { ttlMinutes: durationMinutes }),
   onUnban: (ip) => removeCloudflareEdgeBan(ip)
 });
 
@@ -4061,6 +4065,13 @@ async function resolveGeoLocationAndUpdate(logId, ip) {
 
 // Temporary store for active MFA login challenges (valid for 5 minutes)
 const mfaStore = new BoundedMap(200_000);
+const mfaStoreCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, session] of mfaStore.entries()) {
+    if (!session || session.expiresAt <= now) mfaStore.delete(key);
+  }
+}, 60_000);
+if (typeof mfaStoreCleanupTimer.unref === 'function') mfaStoreCleanupTimer.unref();
 
 // In-memory replay prevention cache for consumed Turnstile tokens (TTL: 5 minutes)
 const _consumedTurnstileTokens = new Map();
@@ -4106,7 +4117,7 @@ async function verifyTurnstileToken(req, res, next) {
 
     // Replay attack prevention: Ensure a single token is never submitted twice (local RAM + Redis across pods)
     const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
-    const isLocallyConsumed = _consumedTurnstileTokens.has(token);
+    const isLocallyConsumed = _consumedTurnstileTokens.has(tokenHash);
     const isDistributedConsumed = !isLocallyConsumed && isRedisConfigured()
       ? Boolean(await distributedGetJson(`turnstile:used:${tokenHash}`))
       : false;
@@ -4142,7 +4153,7 @@ async function verifyTurnstileToken(req, res, next) {
 
     if (outcome && outcome.success === true) {
       // Mark token as consumed for 5 minutes (bounded LRU + cross-pod Redis)
-      setBoundedMapEntry(_consumedTurnstileTokens, token, Date.now() + 5 * 60 * 1000, 200_000);
+      setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 200_000);
       if (isRedisConfigured()) {
         distributedSetJson(`turnstile:used:${tokenHash}`, { used: 1 }, 300).catch(() => {});
       }
@@ -4184,7 +4195,7 @@ async function verifyTurnstileServerSide(token, clientIp) {
   }
 
   const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
-  const isLocallyConsumed = _consumedTurnstileTokens.has(token);
+    const isLocallyConsumed = _consumedTurnstileTokens.has(tokenHash);
   const isDistributedConsumed = !isLocallyConsumed && isRedisConfigured()
     ? Boolean(await distributedGetJson(`turnstile:used:${tokenHash}`))
     : false;
@@ -4207,7 +4218,7 @@ async function verifyTurnstileServerSide(token, clientIp) {
 
     const outcome = response.data;
     if (outcome && outcome.success === true) {
-      setBoundedMapEntry(_consumedTurnstileTokens, token, Date.now() + 5 * 60 * 1000, 200_000);
+      setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 200_000);
       if (isRedisConfigured()) {
         distributedSetJson(`turnstile:used:${tokenHash}`, { used: 1 }, 300).catch(() => {});
       }
@@ -4498,6 +4509,13 @@ function decodeBase32(charstr) {
 
 // Replay cache for TOTP tokens (stores code + secret hash for 90s)
 const consumedTotpCache = new Map();
+const totpReplayCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, expiresAt] of consumedTotpCache.entries()) {
+    if (expiresAt <= now) consumedTotpCache.delete(key);
+  }
+}, 60_000);
+if (typeof totpReplayCleanupTimer.unref === 'function') totpReplayCleanupTimer.unref();
 
 function verifyTOTP(token, secret, window = 1) {
   try {
@@ -4590,7 +4608,6 @@ function createMfaTempToken(sessionData) {
   );
 
   mfaStore.set(token, { ...sessionData, jti, expiresAt: Date.now() + 5 * 60 * 1000 });
-  setTimeout(() => mfaStore.delete(token), 5 * 60 * 1000).unref();
   return token;
 }
 
@@ -8569,12 +8586,14 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       return res.status(409).json({ 
         message: 'Exam has already been submitted.', 
         alreadySubmitted: true,
-        data: {
-          total_score: draft.total_score,
-          correct_count: draft.correct_count,
-          wrong_count: draft.wrong_count,
-          unattempted_count: draft.unattempted_count
-        }
+        ...(String(draft.status || '').toLowerCase() === 'published' ? {
+          data: {
+            total_score: draft.total_score,
+            correct_count: draft.correct_count,
+            wrong_count: draft.wrong_count,
+            unattempted_count: draft.unattempted_count
+          }
+        } : {})
       });
     }
 
@@ -8657,6 +8676,48 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
     const dbAnswers = draft.answers || {};
     let finalAnswers = mergeExamAnswersPreservingSubjective(dbAnswers, incomingAnswers);
 
+    // Timing metadata is client supplied and is used only for analytics. Keep it bounded to
+    // this exam's UUID question set and the server-authoritative attempt duration.
+    let validatedTimeSpent = {};
+    if (!isExpired) {
+      const isClientTimeSpent = req.body?.timeSpent !== undefined;
+      const suppliedTimeSpent = isClientTimeSpent
+        ? req.body.timeSpent
+        : (draft.question_statuses || {});
+      if (!suppliedTimeSpent || typeof suppliedTimeSpent !== 'object' || Array.isArray(suppliedTimeSpent)) {
+        if (!isClientTimeSpent) {
+          validatedTimeSpent = {};
+        } else {
+          return res.status(400).json({ error: 'timeSpent must be an object keyed by exam question UUID.' });
+        }
+      }
+      const questionIds = new Set((Array.isArray(questions) ? questions : []).map((q) => String(q?.id || '').toLowerCase()));
+      const effectiveDurationSeconds = Math.max(60, Math.ceil((Number(windowCheck.effectiveDurationMinutes) || Number(exam.duration_minutes) || 180) * 60));
+      const entries = suppliedTimeSpent && typeof suppliedTimeSpent === 'object' && !Array.isArray(suppliedTimeSpent)
+        ? Object.entries(suppliedTimeSpent)
+        : [];
+      if (isClientTimeSpent && entries.length > questionIds.size) {
+        return res.status(400).json({ error: 'timeSpent contains more question entries than this exam.' });
+      }
+      let totalReportedSeconds = 0;
+      for (const [questionId, seconds] of entries) {
+        const normalizedQuestionId = String(questionId).toLowerCase();
+        if (!UUID_RE.test(questionId) || !questionIds.has(normalizedQuestionId)) {
+          if (!isClientTimeSpent) continue;
+          return res.status(400).json({ error: 'timeSpent contains an unknown question UUID.' });
+        }
+        if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > effectiveDurationSeconds) {
+          if (!isClientTimeSpent) continue;
+          return res.status(400).json({ error: 'timeSpent values must be finite, non-negative seconds within the attempt duration.' });
+        }
+        validatedTimeSpent[normalizedQuestionId] = Math.floor(seconds);
+        totalReportedSeconds += seconds;
+      }
+      if (isClientTimeSpent && totalReportedSeconds > effectiveDurationSeconds) {
+        return res.status(400).json({ error: 'timeSpent total exceeds the server-authoritative attempt duration.' });
+      }
+    }
+
     // Anti-Tamper Security Enforcement: If submitted after the timer + grace window,
     // discard untrusted late incoming answers and evaluate strictly against legitimate synced draft answers.
     if (isExpired) {
@@ -8681,7 +8742,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       answers: finalAnswers,
       subjectiveScores: draft.subjective_scores || {},
       marksAdjustments: draft.marks_adjustments || {},
-      questionStatuses: req.body.timeSpent || draft.question_statuses || {}
+      questionStatuses: validatedTimeSpent
     });
     const authoritativeStudentId = draft.student_id || user.id;
 
@@ -8826,7 +8887,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       .from('exam_results')
       .update({
         answers: finalAnswers,
-        question_statuses: req.body.timeSpent || draft.question_statuses || {},
+        question_statuses: validatedTimeSpent,
         status: 'submitted',
         total_score: clampedScore, // enforce check_score_non_negative consistently with percentage
         total_marks: finalTotalMarks,
@@ -8847,19 +8908,23 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
     if (!updatedRows || updatedRows.length === 0) {
       const { data: latestRow } = await supabaseAdmin
         .from('exam_results')
-        .select('total_score, correct_count, wrong_count, unattempted_count')
+        .select('status, total_score, correct_count, wrong_count, unattempted_count')
         .eq('id', targetDraftId)
         .maybeSingle();
+
+      const publishedData = String(latestRow?.status || '').toLowerCase() === 'published'
+        ? {
+            total_score: latestRow.total_score,
+            correct_count: latestRow.correct_count,
+            wrong_count: latestRow.wrong_count,
+            unattempted_count: latestRow.unattempted_count
+          }
+        : undefined;
 
       return res.status(409).json({
         message: 'Exam has already been submitted.',
         alreadySubmitted: true,
-        data: latestRow || {
-          total_score: clampedScore,
-          correct_count: correctCount,
-          wrong_count: wrongCount,
-          unattempted_count: unattemptedCount
-        }
+        ...(publishedData ? { data: publishedData } : {})
       });
     }
 
@@ -9296,7 +9361,15 @@ const generateCoturnRestCredentials = (secret, userId, ttlSeconds = 86400) => {
 function createReadThroughTtlCache({ maxEntries = 10_000, ttlMs = 20_000, redisPrefix = '' } = {}) {
   const store = new BoundedMap(maxEntries);
   const inFlight = new Map();
+  const maxInFlight = Math.max(100, Math.min(100_000, Number(maxEntries) || 10_000));
   const ttlSec = Math.max(1, Math.ceil(ttlMs / 1000));
+  const cleanupTimer = setInterval(() => {
+    const nowMs = Date.now();
+    for (const [cacheKey, entry] of store.entries()) {
+      if (!entry || entry.expiresAt <= nowMs) store.delete(cacheKey);
+    }
+  }, Math.min(60_000, Math.max(1000, Number(ttlMs) || 20_000)));
+  if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
   return {
     async getOrLoad(key, loader) {
@@ -9308,6 +9381,12 @@ function createReadThroughTtlCache({ maxEntries = 10_000, ttlMs = 20_000, redisP
       }
       if (inFlight.has(k)) {
         return inFlight.get(k);
+      }
+      if (inFlight.size >= maxInFlight) {
+        const err = new Error('Read-through cache load capacity reached.');
+        err.code = 'CACHE_LOAD_CAPACITY';
+        err.status = 503;
+        throw err;
       }
       const pending = (async () => {
         if (redisPrefix && isRedisConfigured()) {
@@ -9337,6 +9416,11 @@ function createReadThroughTtlCache({ maxEntries = 10_000, ttlMs = 20_000, redisP
     },
     clear() {
       store.clear();
+    },
+    dispose() {
+      clearInterval(cleanupTimer);
+      store.clear();
+      inFlight.clear();
     }
   };
 }
@@ -10508,10 +10592,14 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
 
   try {
     const cleanAppId = applicationId.trim();
+    const canonicalLockKey = cleanAppId.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!canonicalLockKey) {
+      return res.status(400).json({ error: 'Application ID contains no valid identifier characters.' });
+    }
     const ip = req.realIp || extractRealClientIp(req) || 'Unknown';
 
     // 1. Progressive Distributed Account Lockout Check (enforced across horizontal pods)
-    const lockStatus = await isAccountLockedDistributed({ targetId: cleanAppId, lockPrefix: 'dob_lock' });
+    const lockStatus = await isAccountLockedDistributed({ targetId: canonicalLockKey, lockPrefix: 'dob_lock' });
     if (lockStatus.locked) {
       res.setHeader('Retry-After', lockStatus.retryAfter);
       return res.status(423).json({
@@ -10525,10 +10613,12 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     // 2. Dual-Layer Rate Limiting: generous shared exam-hall NAT IP ceiling + tight 3/min per Application ID
     const dualCheck = await checkDualRateLimit({
       ip,
-      targetId: cleanAppId,
+      targetId: canonicalLockKey,
       ipPrefix: 'dob_login:ip',
       targetPrefix: 'dob_login:app',
-      ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 600,
+      // Keep a generous aggregate ceiling for exam-hall NATs; the canonical app ID
+      // bucket above remains the tight brute-force control (3 attempts/minute).
+      ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 3000,
       targetMax: 3,
       windowSeconds: 60,
       supabaseAdmin
@@ -10548,9 +10638,9 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     const students = await resolveStudentByIdentifier(cleanAppId);
 
     if (!students || students.length === 0) {
-      recordAuthOutcome({ ip, account: cleanAppId, success: false });
+      recordAuthOutcome({ ip, account: canonicalLockKey, success: false });
       const failRecord = await recordFailedAttempt({
-        targetId: cleanAppId,
+        targetId: canonicalLockKey,
         lockPrefix: 'dob_lock',
         maxFails: 5,
         lockDurationSeconds: 900
@@ -10583,9 +10673,9 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     }
 
     if (!matchedStudent) {
-      recordAuthOutcome({ ip, account: cleanAppId, success: false });
+      recordAuthOutcome({ ip, account: canonicalLockKey, success: false });
       const failRecord = await recordFailedAttempt({
-        targetId: cleanAppId,
+        targetId: canonicalLockKey,
         lockPrefix: 'dob_lock',
         maxFails: 5,
         lockDurationSeconds: 900
@@ -10607,8 +10697,8 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     }
 
     // Clear failed attempts counter upon successful login
-    await clearFailedAttempts({ targetId: cleanAppId, lockPrefix: 'dob_lock' });
-    recordAuthOutcome({ ip, account: cleanAppId, success: true });
+    await clearFailedAttempts({ targetId: canonicalLockKey, lockPrefix: 'dob_lock' });
+    recordAuthOutcome({ ip, account: canonicalLockKey, success: true });
 
     // Return decrypted student data for frontend sessionStorage
     const decryptedStudent = decryptStudent(matchedStudent);
@@ -11974,20 +12064,84 @@ app.post('/api/student/exams/:examId/lock', verifyUserJWT, async (req, res) => {
     // human invigilator; only authenticated admins can issue an authoritative lock/block.
     const authoritativeStatus = isAdminInitiated ? 'locked' : 'review_flagged';
 
-    const { error } = await supabaseAdmin
-      .from('proctor_locks')
-      .upsert([
-        {
-          student_id: studentId,
-          exam_id: cleanExamId,
-          exam_result_id: safeDraftId,
-          status: authoritativeStatus,
-          reason: String(reason || '').slice(0, 500),
-          updated_at: new Date().toISOString()
-        }
-      ], { onConflict: 'student_id,exam_id' });
+    if (!isAdminInitiated) {
+      const { data: existingLock, error: existingLockErr } = await supabaseAdmin
+        .from('proctor_locks')
+        .select('status')
+        .eq('student_id', studentId)
+        .eq('exam_id', cleanExamId)
+        .maybeSingle();
+      if (existingLockErr) throw existingLockErr;
+      if (String(existingLock?.status || '').toLowerCase() === 'locked') {
+        return res.status(409).json({
+          error: 'This proctor lock is immutable and requires an administrator to change.',
+          code: 'PROCTOR_LOCK_IMMUTABLE'
+        });
+      }
+    }
 
-    if (error) throw error;
+    const lockRecord = {
+      student_id: studentId,
+      exam_id: cleanExamId,
+      exam_result_id: safeDraftId,
+      status: authoritativeStatus,
+      reason: String(reason || '').slice(0, 500),
+      updated_at: new Date().toISOString()
+    };
+    if (isAdminInitiated) {
+      const { error } = await supabaseAdmin
+        .from('proctor_locks')
+        .upsert([lockRecord], { onConflict: 'student_id,exam_id' });
+      if (error) throw error;
+    } else {
+      // Conditional UPDATE avoids the check-then-upsert race where an administrator
+      // could lock the row between the read above and a student's write.
+      const { data: updatedRows, error: updateErr } = await supabaseAdmin
+        .from('proctor_locks')
+        .update(lockRecord)
+        .eq('student_id', studentId)
+        .eq('exam_id', cleanExamId)
+        .not('status', 'ilike', 'locked')
+        .select('id');
+      if (updateErr) throw updateErr;
+
+      if (!updatedRows || updatedRows.length === 0) {
+        const { error: insertErr } = await supabaseAdmin
+          .from('proctor_locks')
+          .insert([lockRecord]);
+        if (insertErr) {
+          if (String(insertErr.code || '') !== '23505') throw insertErr;
+          const { data: currentLock, error: currentLockErr } = await supabaseAdmin
+            .from('proctor_locks')
+            .select('status')
+            .eq('student_id', studentId)
+            .eq('exam_id', cleanExamId)
+            .maybeSingle();
+          if (currentLockErr) throw currentLockErr;
+          if (!currentLock) throw insertErr;
+          if (String(currentLock?.status || '').toLowerCase() === 'locked') {
+            return res.status(409).json({
+              error: 'This proctor lock is immutable and requires an administrator to change.',
+              code: 'PROCTOR_LOCK_IMMUTABLE'
+            });
+          }
+          const { data: retryRows, error: retryErr } = await supabaseAdmin
+            .from('proctor_locks')
+            .update(lockRecord)
+            .eq('student_id', studentId)
+            .eq('exam_id', cleanExamId)
+            .not('status', 'ilike', 'locked')
+            .select('id');
+          if (retryErr) throw retryErr;
+          if (!retryRows || retryRows.length === 0) {
+            return res.status(409).json({
+              error: 'This proctor lock is immutable and requires an administrator to change.',
+              code: 'PROCTOR_LOCK_IMMUTABLE'
+            });
+          }
+        }
+      }
+    }
     res.json({
       ok: true,
       status: authoritativeStatus,
@@ -16725,6 +16879,8 @@ app.get('/api/student/leaderboard', verifyUserJWT, async (req, res) => {
           submitted_at,
           created_at,
           students!exam_results_student_id_fkey (
+            id,
+            user_id,
             full_name,
             application_id
           )
@@ -16740,7 +16896,58 @@ app.get('/api/student/leaderboard', verifyUserJWT, async (req, res) => {
         students: item.students ? sanitizeStudentForCandidate(decryptStudent(item.students)) : null
       }));
     });
-    res.json({ success: true, leaderboard: ranked });
+    if (isAdmin) {
+      return res.json({ success: true, leaderboard: ranked });
+    }
+
+    const ownStudentAliases = new Set([String(userId || '').trim().toLowerCase()].filter(Boolean));
+    if (userId) {
+      try {
+        let ownStudent = null;
+        const byUser = await supabaseAdmin
+          .from('students')
+          .select('id, user_id, application_id, roll_no')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (!byUser.error && byUser.data) ownStudent = byUser.data;
+        if (!ownStudent && UUID_RE.test(String(userId))) {
+          const byId = await supabaseAdmin
+            .from('students')
+            .select('id, user_id, application_id, roll_no')
+            .eq('id', userId)
+            .maybeSingle();
+          if (!byId.error && byId.data) ownStudent = byId.data;
+        }
+        for (const alias of [ownStudent?.id, ownStudent?.user_id, ownStudent?.application_id, ownStudent?.roll_no]) {
+          if (alias) ownStudentAliases.add(String(alias).trim().toLowerCase());
+        }
+      } catch (_) {}
+    }
+
+    const maskApplicationId = (value) => {
+      const raw = String(value || '');
+      if (raw.length <= 4) return raw ? `${raw[0]}***` : null;
+      return `${raw.slice(0, 2)}${'*'.repeat(Math.min(8, raw.length - 4))}${raw.slice(-2)}`;
+    };
+    const candidateLeaderboard = ranked.map((item) => {
+      const aliases = [item?.student_id, item?.students?.id, item?.students?.user_id, item?.students?.application_id]
+        .map((value) => String(value || '').trim().toLowerCase())
+        .filter(Boolean);
+      const isCurrentUser = aliases.some((alias) => ownStudentAliases.has(alias));
+      const safeItem = { ...item };
+      delete safeItem.id;
+      delete safeItem.student_id;
+      if (safeItem.students) {
+        const safeStudent = { ...safeItem.students };
+        delete safeStudent.id;
+        delete safeStudent.user_id;
+        if (!isCurrentUser) safeStudent.application_id = maskApplicationId(safeStudent.application_id);
+        safeItem.students = safeStudent;
+      }
+      if (isCurrentUser) safeItem.isCurrentUser = true;
+      return safeItem;
+    });
+    res.json({ success: true, leaderboard: candidateLeaderboard });
   } catch (err) {
     res.status(500).json({ success: false, error: 'Failed to load leaderboard standings' });
   }
@@ -17640,6 +17847,13 @@ app.get('/api/admin/telemetry', verifyAdminJWT, async (req, res) => {
 // 100% AUTHENTIC GEOIP & ACTIVE PRESENCE ENGINE
 const geoIpLookupCache = new Map();
 const GEO_CACHE_MAX = 100_000;
+const geoIpCacheCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, record] of geoIpLookupCache.entries()) {
+    if (!record || record.expiresAt <= now) geoIpLookupCache.delete(ip);
+  }
+}, 5 * 60 * 1000);
+if (typeof geoIpCacheCleanupTimer.unref === 'function') geoIpCacheCleanupTimer.unref();
 // Production GeoIP Resolver (Zero External HTTP Latency)
 async function resolveClientGeo(req) {
   let clientIp = String(req.realIp || extractRealClientIp(req) || '127.0.0.1')
@@ -17670,8 +17884,12 @@ async function resolveClientGeo(req) {
   }
 
   // 2. Check RAM Cache
-  if (geoIpLookupCache.has(clientIp)) {
-    return geoIpLookupCache.get(clientIp);
+  const cachedGeo = geoIpLookupCache.get(clientIp);
+  if (cachedGeo && cachedGeo.expiresAt > Date.now()) {
+    return cachedGeo.value;
+  }
+  if (cachedGeo) {
+    geoIpLookupCache.delete(clientIp);
   }
 
   // 3. Offline High-Speed MaxMind GeoIP Lookup via geoip-lite
@@ -17707,7 +17925,7 @@ async function resolveClientGeo(req) {
     };
   }
 
-  setBoundedMapEntry(geoIpLookupCache, clientIp, resolved, GEO_CACHE_MAX);
+  setBoundedMapEntry(geoIpLookupCache, clientIp, { value: resolved, expiresAt: Date.now() + 60 * 60 * 1000 }, GEO_CACHE_MAX);
   return resolved;
 }
 

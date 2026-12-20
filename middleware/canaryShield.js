@@ -100,8 +100,9 @@ export function hrtaCanaryTrapMiddleware(req, res, next) {
       metadata: { path: reqPath, matchedCanary, userAgent: ua, method: req.method }
     });
 
-    // Enforce instant 24-hour IPS ban (RAM + Redis + Security DB + optional Cloudflare Edge)
-    if (clientIp && clientIp !== 'unknown') {
+    // A single request from a shared campus NAT must not ban every candidate by default.
+    // Operators can opt into immediate edge blocking after reviewing their deployment model.
+    if (clientIp && clientIp !== 'unknown' && process.env.CANARY_INSTANT_IP_BAN === 'true') {
       banIpAddress(clientIp, `Canary Honeypot Triggered (${matchedCanary})`, 1440).catch((err) => {
         console.warn('[HRTA Shield Canary Trap] Auto-ban failed:', err?.message || 'error');
       });

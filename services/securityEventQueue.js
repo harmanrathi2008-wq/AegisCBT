@@ -19,6 +19,16 @@ let overflowDrops = 0;
 let soarDispatchErrors = 0;
 let lastQueueError = null;
 
+function requeueRetryableEvents(retryable) {
+  if (!Array.isArray(retryable) || retryable.length === 0) return;
+  const overflow = Math.max(0, eventQueue.length + retryable.length - MAX_QUEUE_CAPACITY);
+  if (overflow > 0) {
+    eventQueue.splice(Math.max(0, eventQueue.length - overflow), overflow);
+    overflowDrops += overflow;
+  }
+  eventQueue.unshift(...retryable);
+}
+
 /**
  * Pushes a new security event into the asynchronous queue AND triggers immediate SOAR evaluation
  */
@@ -71,18 +81,14 @@ export async function flushQueue() {
       const retryable = batch
         .map(item => ({ ...item, retryCount: (item.retryCount || 0) + 1 }))
         .filter(item => item.retryCount <= 3);
-      if (retryable.length > 0) {
-        eventQueue.unshift(...retryable);
-      }
+      requeueRetryableEvents(retryable);
     }
   } catch (err) {
     console.error('[HRTA Shield Queue] Event flush error:', err.message);
     const retryable = batch
       .map(item => ({ ...item, retryCount: (item.retryCount || 0) + 1 }))
       .filter(item => item.retryCount <= 3);
-    if (retryable.length > 0) {
-      eventQueue.unshift(...retryable);
-    }
+    requeueRetryableEvents(retryable);
   } finally {
     isFlushing = false;
   }

@@ -454,15 +454,23 @@ export class TelemetryReplayGuard {
 
   _pruneIfNeeded(nowMs) {
     if (this.sessions.size < this.maxSessions) return;
-    for (const [key, state] of this.sessions.entries()) {
-      if (nowMs > state.expiresAt) {
-        this.sessions.delete(key);
-      }
-    }
+    this.pruneExpired(nowMs);
+    if (this.sessions.size < this.maxSessions) return;
     if (this.sessions.size >= this.maxSessions) {
       const oldestKey = this.sessions.keys().next().value;
       if (oldestKey) this.sessions.delete(oldestKey);
     }
+  }
+
+  pruneExpired(nowMs = Date.now()) {
+    let removed = 0;
+    for (const [key, state] of this.sessions.entries()) {
+      if (!state || nowMs > state.expiresAt) {
+        this.sessions.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   /**
@@ -715,16 +723,24 @@ export class TelemetryLivenessMonitor {
 
   _pruneIfNeeded(nowMs = Date.now()) {
     if (this.attempts.size < this.maxAttempts) return;
-    const staleThreshold = nowMs - this.attemptTtlMs;
-    for (const [key, state] of this.attempts.entries()) {
-      if ((state.lastAnswerSaveAtMs || state.startedAtMs) < staleThreshold) {
-        this.attempts.delete(key);
-      }
-    }
+    this.pruneExpired(nowMs);
+    if (this.attempts.size < this.maxAttempts) return;
     if (this.attempts.size >= this.maxAttempts) {
       const oldestKey = this.attempts.keys().next().value;
       if (oldestKey) this.attempts.delete(oldestKey);
     }
+  }
+
+  pruneExpired(nowMs = Date.now()) {
+    const staleThreshold = nowMs - this.attemptTtlMs;
+    let removed = 0;
+    for (const [key, state] of this.attempts.entries()) {
+      if (!state || (state.lastAnswerSaveAtMs || state.startedAtMs) < staleThreshold) {
+        this.attempts.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   _getOrCreate(studentId, examId, nowMs) {
@@ -1026,6 +1042,11 @@ export function detectPostExamCollusionPairs(submissions = [], {
 
 export const telemetryReplayGuard = new TelemetryReplayGuard();
 export const telemetryLivenessMonitor = new TelemetryLivenessMonitor();
+const telemetryStateCleanupTimer = setInterval(() => {
+  telemetryReplayGuard.pruneExpired();
+  telemetryLivenessMonitor.pruneExpired();
+}, 60 * 1000);
+if (typeof telemetryStateCleanupTimer.unref === 'function') telemetryStateCleanupTimer.unref();
 
 export default {
   deriveCandidateExamSeed,

@@ -49,6 +49,13 @@ import {
 
 const router = express.Router();
 const _consumedAiTurnstileTokens = new Map();
+const aiTurnstileReplayCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [tokenHash, expiresAt] of _consumedAiTurnstileTokens.entries()) {
+    if (expiresAt <= now) _consumedAiTurnstileTokens.delete(tokenHash);
+  }
+}, 60_000);
+if (typeof aiTurnstileReplayCleanupTimer.unref === 'function') aiTurnstileReplayCleanupTimer.unref();
 
 /**
  * Cloudflare Turnstile verification for AI endpoints.

@@ -193,6 +193,7 @@ export class SingleFlightCache {
     this.useDistributedL2 = useDistributedL2;
     this.l1 = new BoundedTtlCache({ maxEntries, defaultTtlMs });
     this.inFlight = new Map();
+    this.maxInFlight = Math.max(100, Math.min(100_000, Number(maxEntries) || 1000));
   }
 
   _redisKey(key) {
@@ -209,6 +210,12 @@ export class SingleFlightCache {
     // 2. Coalesce concurrent callers for the same key into a single upstream load
     if (this.inFlight.has(key)) {
       return this.inFlight.get(key);
+    }
+    if (this.inFlight.size >= this.maxInFlight) {
+      const err = new Error('Read-coalesced load capacity reached.');
+      err.code = 'READ_COALESCE_CAPACITY';
+      err.status = 503;
+      throw err;
     }
 
     const loadPromise = (async () => {

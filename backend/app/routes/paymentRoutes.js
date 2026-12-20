@@ -811,7 +811,7 @@ export function createPaymentRoutes(deps) {
         });
 
         if (gwStatus.status === 'refunded') {
-          await revokeEnrollmentForOrder({
+          const revoked = await revokeEnrollmentForOrder({
             order,
             newOrderStatus: 'refunded',
             reason: 'Gateway reports payment refunded during reconciliation',
@@ -819,6 +819,9 @@ export function createPaymentRoutes(deps) {
             actorIp: getClientIp(req),
             userAgent: req.headers['user-agent'] || 'Unknown'
           });
+          if (!revoked?.ok) {
+            return res.status(500).json({ error: revoked?.error || 'Failed to revoke refunded payment access.' });
+          }
           return res.status(200).json({ success: true, reconciledStatus: 'refunded' });
         }
 

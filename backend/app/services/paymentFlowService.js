@@ -195,18 +195,23 @@ export function createPaymentFlowService(deps) {
   }
 
   async function releaseVoucherSlot({ voucherId, orderId = null, redemptionId = null }) {
-    if (!voucherId) return;
+    if (!voucherId) return { ok: true, skipped: true };
     try {
       const { error } = await supabaseAdmin.rpc('release_batch_voucher_for_order_atomic', {
         p_voucher_id: voucherId,
         p_order_id: orderId,
         p_redemption_id: redemptionId
       });
-      if (!error) return;
+      if (!error) return { ok: true };
       if (isMissingPaymentSchemaError(error)) {
-        await supabaseAdmin.rpc('release_batch_voucher_atomic', { p_voucher_id: voucherId });
+        const fallback = await supabaseAdmin.rpc('release_batch_voucher_atomic', { p_voucher_id: voucherId });
+        if (!fallback?.error) return { ok: true, compatibilityFallback: true };
+        return { ok: false, error: fallback.error.message || 'Voucher reservation release failed.' };
       }
-    } catch (_) {}
+      return { ok: false, error: error.message || 'Voucher reservation release failed.' };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Voucher reservation release failed.' };
+    }
   }
 
   async function linkVoucherRedemptionOrder(redemptionId, orderId) {
@@ -423,9 +428,16 @@ export function createPaymentFlowService(deps) {
     userAgent = 'System'
   }) {
     if (!order || !order.id) return { ok: false };
+    if (!['failed', 'refunded', 'disputed'].includes(String(newOrderStatus || '').toLowerCase())) {
+      return { ok: false, error: 'Unsupported payment order transition.' };
+    }
+    newOrderStatus = String(newOrderStatus).toLowerCase();
     const nowIso = new Date().toISOString();
 
-    await supabaseAdmin
+    const allowedPriorStatuses = newOrderStatus === 'failed'
+      ? ['created', 'pending']
+      : ['created', 'pending', 'verified'];
+    const { data: transitionedOrder, error: transitionError } = await supabaseAdmin
       .from('batch_payment_orders')
       .update({
         status: newOrderStatus,
@@ -433,13 +445,42 @@ export function createPaymentFlowService(deps) {
         refunded_at: nowIso,
         updated_at: nowIso
       })
-      .eq('id', order.id);
+      .eq('id', order.id)
+      .in('status', allowedPriorStatuses)
+      .select('id, status')
+      .maybeSingle();
 
-    await supabaseAdmin
+    if (transitionError) {
+      return { ok: false, error: transitionError.message || 'Failed to update payment order status.' };
+    }
+
+    let transitionWasApplied = Boolean(transitionedOrder);
+    if (!transitionWasApplied) {
+      const { data: currentOrder, error: readError } = await supabaseAdmin
+        .from('batch_payment_orders')
+        .select('id, status')
+        .eq('id', order.id)
+        .maybeSingle();
+      if (readError) {
+        return { ok: false, error: readError.message || 'Failed to verify payment order status.' };
+      }
+      // A retry after the order transition may finish suspending enrollment if the
+      // previous request failed between the two database writes.
+      transitionWasApplied = currentOrder?.status === newOrderStatus;
+      if (!transitionWasApplied) {
+        return { ok: false, error: `Order cannot transition to "${newOrderStatus}" from "${currentOrder?.status || 'unknown'}".` };
+      }
+    }
+
+    const { error: enrollmentError } = await supabaseAdmin
       .from('student_batch_enrollments')
       .update({ status: 'suspended' })
       .eq('student_id', order.student_id)
       .eq('batch_id', order.batch_id);
+
+    if (enrollmentError) {
+      return { ok: false, error: enrollmentError.message || 'Payment order changed, but enrollment suspension failed.' };
+    }
 
     invalidateAccessPolicyCache?.(order.student_id);
     invalidateExamAccessCaches?.(null, order.batch_id);

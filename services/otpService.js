@@ -7,7 +7,7 @@ import crypto from 'crypto';
  * 
  * Rules:
  * - Cryptographically random (crypto.randomInt)
- * - Never stored in plaintext (SHA-256 hashed before DB storage)
+ * - Never stored in plaintext (keyed, purpose-scoped HMAC-SHA256 hashes)
  * - Single-use: consumed/deleted immediately on successful verification
  * - Brute-force protected: max 5 attempts before destruction
  * - Replay & enumeration protected
@@ -32,17 +32,38 @@ export function generateSecureOtp() {
 }
 
 /**
- * Compute SHA-256 hash of an OTP.
- */
-export function hashOtp(otp) {
-  return crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
-}
-
-/**
  * Normalize recipient identifier (email or application ID).
  */
 export function normalizeRecipient(recipient) {
   return String(recipient || '').trim().toLowerCase();
+}
+
+function getOtpHmacSecret() {
+  return String(process.env.OTP_HMAC_SECRET || process.env.APP_HMAC_SECRET || process.env.SERVER_SECRET || '').trim();
+}
+
+function hashOtpLegacy(otp) {
+  return crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
+}
+
+/** Compute a domain-separated HMAC bound to the normalized recipient and purpose. */
+export function hashOtp(otp, { recipient, purpose } = {}) {
+  const secret = getOtpHmacSecret();
+  const cleanRecipient = normalizeRecipient(recipient);
+  const cleanPurpose = String(purpose || '').trim().toUpperCase();
+  if (!secret) throw new Error('[OTP Service] OTP_HMAC_SECRET, APP_HMAC_SECRET, or SERVER_SECRET is required');
+  if (!cleanRecipient || !cleanPurpose) throw new Error('[OTP Service] Recipient and purpose are required for OTP hashing');
+  const digest = crypto.createHmac('sha256', secret)
+    .update(`AegisCBT:OTP:v2\u0000${cleanPurpose}\u0000${cleanRecipient}\u0000${String(otp).trim()}`)
+    .digest('hex');
+  return `v2:${digest}`;
+}
+
+function safeOtpHashEqual(storedHash, candidateHash) {
+  if (typeof storedHash !== 'string' || typeof candidateHash !== 'string') return false;
+  const stored = Buffer.from(storedHash, 'utf8');
+  const candidate = Buffer.from(candidateHash, 'utf8');
+  return stored.length === candidate.length && crypto.timingSafeEqual(stored, candidate);
 }
 
 /**
@@ -61,7 +82,7 @@ export async function storeOtp({
   if (!otp) throw new Error('[OTP Service] OTP is required');
 
   const cleanRecipient = normalizeRecipient(recipient);
-  const otpHash = hashOtp(otp);
+  const otpHash = hashOtp(otp, { recipient: cleanRecipient, purpose });
   const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000).toISOString();
 
   // Purge any existing OTPs for this recipient and purpose to enforce single active OTP
@@ -149,25 +170,37 @@ export async function verifyOtp({
   }
 
   // Timing-safe constant-time hash comparison
-  const inputHash = hashOtp(cleanOtp);
   let hashMatch = false;
 
   try {
-    const a = Buffer.from(record.otp_hash, 'hex');
-    const b = Buffer.from(inputHash, 'hex');
-    if (a.length === b.length) {
-      hashMatch = crypto.timingSafeEqual(a, b);
+    const storedHash = String(record.otp_hash || '');
+    if (storedHash.startsWith('v2:')) {
+      hashMatch = safeOtpHashEqual(
+        storedHash,
+        hashOtp(cleanOtp, { recipient: cleanRecipient, purpose })
+      );
+    } else {
+      // Existing SHA-256 rows remain valid until their normal expiry/consumption.
+      hashMatch = safeOtpHashEqual(storedHash.toLowerCase(), hashOtpLegacy(cleanOtp));
     }
   } catch (_) {
     hashMatch = false;
   }
 
   if (!hashMatch) {
-    const currentAttempts = record.attempts || 0;
-    const newAttempts = currentAttempts + 1;
-    if (newAttempts >= MAX_ATTEMPTS) {
-      // Destroy immediately on 5th failure
-      await supabase.from('persistent_otps').delete().eq('id', record.id);
+    // The migration's row-locked RPC makes each failed attempt an atomic increment.
+    // Fail closed if it is unavailable; a rolling deployment must apply migration 51 first.
+    const { data: nextAttempts, error: incrementErr } = await supabase
+      .rpc('increment_persistent_otp_attempts', { p_otp_id: record.id });
+    if (incrementErr) {
+      return {
+        success: false,
+        code: 'OTP_ATTEMPT_UPDATE_FAILED',
+        error: 'Verification is temporarily unavailable. Please request a new code.'
+      };
+    }
+    const attemptCount = Number(nextAttempts);
+    if (!Number.isFinite(attemptCount) || attemptCount >= MAX_ATTEMPTS) {
       return {
         success: false,
         code: 'MAX_ATTEMPTS_EXCEEDED',
@@ -175,37 +208,7 @@ export async function verifyOtp({
       };
     }
 
-    // Conditional optimistic increment: prevents concurrent requests from bypassing MAX_ATTEMPTS
-    const { data: updatedRows } = await supabase
-      .from('persistent_otps')
-      .update({ attempts: newAttempts })
-      .eq('id', record.id)
-      .eq('attempts', currentAttempts)
-      .select('id');
-
-    if (!updatedRows || updatedRows.length === 0) {
-      // Concurrent attempt raced; re-check remaining budget and destroy if exhausted
-      const { data: latest } = await supabase
-        .from('persistent_otps')
-        .select('id, attempts')
-        .eq('id', record.id)
-        .maybeSingle();
-
-      if (!latest || (latest.attempts || 0) + 1 >= MAX_ATTEMPTS) {
-        await supabase.from('persistent_otps').delete().eq('id', record.id);
-        return {
-          success: false,
-          code: 'MAX_ATTEMPTS_EXCEEDED',
-          error: 'Maximum verification attempts exceeded. Please request a new code.'
-        };
-      }
-      await supabase
-        .from('persistent_otps')
-        .update({ attempts: (latest.attempts || 0) + 1 })
-        .eq('id', record.id);
-    }
-
-    const remaining = Math.max(0, MAX_ATTEMPTS - newAttempts);
+    const remaining = Math.max(0, MAX_ATTEMPTS - attemptCount);
     return {
       success: false,
       code: 'INVALID_CODE',

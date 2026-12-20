@@ -622,6 +622,7 @@ export async function decrementInFlight(studentUuid) {
 }
 
 const studentQuotaMutexTails = new Map();
+const MAX_STUDENT_QUOTA_MUTEXES = 20_000;
 
 /**
  * Serializes asynchronous quota check/reserve/release operations per student key
@@ -631,6 +632,13 @@ const studentQuotaMutexTails = new Map();
 export async function serializeStudentQuotaOp(studentKey, fn) {
   const cleanKey = String(studentKey || '').trim().toLowerCase();
   if (!cleanKey) return fn();
+
+  if (!studentQuotaMutexTails.has(cleanKey) && studentQuotaMutexTails.size >= MAX_STUDENT_QUOTA_MUTEXES) {
+    const err = new Error('Student quota coordination capacity reached.');
+    err.code = 'STUDENT_QUOTA_LOCK_CAPACITY';
+    err.status = 503;
+    throw err;
+  }
 
   const prev = studentQuotaMutexTails.get(cleanKey) || Promise.resolve();
   let resultPromise;
@@ -643,10 +651,6 @@ export async function serializeStudentQuotaOp(studentKey, fn) {
 
   const settledTail = next.catch(() => {});
   studentQuotaMutexTails.set(cleanKey, settledTail);
-  if (studentQuotaMutexTails.size > 20_000) {
-    const oldest = studentQuotaMutexTails.keys().next().value;
-    if (oldest && oldest !== cleanKey) studentQuotaMutexTails.delete(oldest);
-  }
 
   try {
     return await next;

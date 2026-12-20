@@ -48,17 +48,26 @@ const TABLES = [
   'proctor_locks',
   'signed_audit_logs'
 ];
+const PAGE_SIZE = 5000;
 
 async function run() {
   const tables = {};
   for (const table of TABLES) {
-    const { data, error } = await supabase.from(table).select('*').limit(50000);
-    if (error) {
-      console.warn(`[backup-export] Skipping ${table}: ${error.message}`);
-      tables[table] = [];
-    } else {
-      tables[table] = data || [];
+    const rows = [];
+    for (let from = 0; ; ) {
+      const { data, error } = await supabase
+        .from(table)
+        .select('*')
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) {
+        throw new Error(`Failed to export ${table} at row ${from}: ${error.message}`);
+      }
+      const page = Array.isArray(data) ? data : [];
+      rows.push(...page);
+      if (page.length === 0) break;
+      from += page.length;
     }
+    tables[table] = rows;
   }
 
   const bundle = buildInstitutionalBackupBundle({
