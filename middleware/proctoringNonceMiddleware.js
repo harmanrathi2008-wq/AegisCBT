@@ -40,17 +40,12 @@ import { auditLogQueue } from '../services/auditLogQueue.js';
 const SESSION_REDIS_PREFIX = 'proctor_nonce_session';
 const SEQ_LEASE_PREFIX = 'proctor_nonce_seq';
 const EVENT_NONCE_LEASE_PREFIX = 'proctor_event_nonce';
+const LEGACY_SIGNATURE_LEASE_PREFIX = 'proctor_legacy_signature';
 
 // Local single-use eventNonce cache (bounded LRU+TTL) to backstop per-event nonces
 const consumedEventNonces = new BoundedTtlCache({
   maxEntries: 50_000,
   defaultTtlMs: 5 * 60 * 1000
-});
-
-// Legacy v1 replay guard (only active if ALLOW_LEGACY_TELEMETRY_V1=true)
-const consumedLegacySignatures = new BoundedTtlCache({
-  maxEntries: 20_000,
-  defaultTtlMs: 2 * 60 * 1000
 });
 
 function getClientIp(req) {
@@ -97,16 +92,21 @@ function sessionStoreKey(studentId, examId, sessionId) {
   return `${SESSION_REDIS_PREFIX}:${String(studentId).trim()}:${String(examId).trim()}:${String(sessionId).trim()}`;
 }
 
-function verifyLegacyProctoringHmac(signature, studentId, examId, timestamp) {
+function verifyLegacyProctoringHmac(signature, studentId, examId, timestamp, eventType, metadata) {
   if (!signature) return false;
   const secret = process.env.APP_HMAC_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET;
   if (!secret) return false;
   const expected = crypto.createHmac('sha256', secret)
-    .update(`${studentId}:${examId}:${timestamp}`)
+    .update(`legacy-v1:${studentId}:${examId}:${timestamp}:${computeTelemetryPayloadHash({ eventType, examId, metadata })}`)
     .digest('hex');
   const provided = Buffer.from(String(signature), 'hex');
   const expectedBuffer = Buffer.from(expected, 'hex');
   return provided.length === expectedBuffer.length && crypto.timingSafeEqual(provided, expectedBuffer);
+}
+
+function allowLocalReplayFallback() {
+  return process.env.NODE_ENV !== 'production' ||
+    String(process.env.ALLOW_LOCAL_TELEMETRY_REPLAY_FALLBACK || '').trim().toLowerCase() === 'true';
 }
 
 async function consumeSingleUseToken(prefix, rawKey, ttlMs) {
@@ -123,11 +123,12 @@ async function consumeSingleUseToken(prefix, rawKey, ttlMs) {
       if (lease.reason === 'already_held') {
         return false;
       }
-      // redis_unavailable -> degrade gracefully to local bounded replay cache
     } catch (_) {
-      // Graceful fallback to bounded local LRU cache
+      // Fall through only when local replay state is explicitly acceptable.
     }
   }
+
+  if (!allowLocalReplayFallback()) return null;
 
   const localKey = `${prefix}:${digest}`;
   if (consumedEventNonces.has(localKey)) {
@@ -391,6 +392,13 @@ export function createProctoringNonceValidatorMiddleware({
             `${studentId}:${creds.examId}:${creds.sessionId || ''}:${creds.eventNonce}`,
             Math.max(120_000, guard.maxDriftMs * 3)
           );
+          if (freshEventNonce === null) {
+            return res.status(503).json({
+              success: false,
+              code: 'REPLAY_STORE_UNAVAILABLE',
+              error: 'Shared replay protection is unavailable. Telemetry was not accepted.'
+            });
+          }
           if (!freshEventNonce) {
             guard.metrics.replaysRejected += 1;
             emitNonceSecurityAlert(req, {
@@ -445,30 +453,37 @@ export function createProctoringNonceValidatorMiddleware({
           });
         }
 
-        // Cross-pod atomic sequence-number lease + state replication when Redis is configured
-        if (isRedisConfigured()) {
-          const seqFresh = await consumeSingleUseToken(
-            SEQ_LEASE_PREFIX,
-            `${studentId}:${creds.examId}:${creds.sessionId}:${replayCheck.acceptedSeq}`,
-            guard.sessionTtlMs
-          );
-          if (!seqFresh) {
-            guard.metrics.replaysRejected += 1;
-            emitNonceSecurityAlert(req, {
-              alertType: `${prefixLabel}_DISTRIBUTED_REPLAY_DETECTED`,
-              severity: 'high',
-              threatScore: 85,
-              description: `Blocked cross-instance replay of seq=${replayCheck.acceptedSeq} on exam ${creds.examId}.`,
-              metadata: { examId: creds.examId, studentId, seq: replayCheck.acceptedSeq }
-            });
-            enqueueNonceAudit(req, `PROCTOR_${prefixLabel}_DISTRIBUTED_REPLAY`, `Exam ${creds.examId}: cross-pod replay seq=${replayCheck.acceptedSeq}`, studentId);
-            return res.status(403).json({
-              success: false,
-              code: 'REPLAY_DETECTED',
-              error: `Sequence number ${replayCheck.acceptedSeq} was already consumed on another instance.`
-            });
-          }
+        // Consume every sequence through the shared lease when configured.
+        const seqFresh = await consumeSingleUseToken(
+          SEQ_LEASE_PREFIX,
+          `${studentId}:${creds.examId}:${creds.sessionId}:${replayCheck.acceptedSeq}`,
+          guard.sessionTtlMs
+        );
+        if (seqFresh === null) {
+          return res.status(503).json({
+            success: false,
+            code: 'REPLAY_STORE_UNAVAILABLE',
+            error: 'Shared replay protection is unavailable. Telemetry was not accepted.'
+          });
+        }
+        if (!seqFresh) {
+          guard.metrics.replaysRejected += 1;
+          emitNonceSecurityAlert(req, {
+            alertType: `${prefixLabel}_DISTRIBUTED_REPLAY_DETECTED`,
+            severity: 'high',
+            threatScore: 85,
+            description: `Blocked cross-instance replay of seq=${replayCheck.acceptedSeq} on exam ${creds.examId}.`,
+            metadata: { examId: creds.examId, studentId, seq: replayCheck.acceptedSeq }
+          });
+          enqueueNonceAudit(req, `PROCTOR_${prefixLabel}_DISTRIBUTED_REPLAY`, `Exam ${creds.examId}: cross-pod replay seq=${replayCheck.acceptedSeq}`, studentId);
+          return res.status(403).json({
+            success: false,
+            code: 'REPLAY_DETECTED',
+            error: `Sequence number ${replayCheck.acceptedSeq} was already consumed on another instance.`
+          });
+        }
 
+        if (isRedisConfigured()) {
           const updatedState = guard.getSessionState({ studentId, examId: creds.examId, sessionId: creds.sessionId });
           if (updatedState) {
             const ttlSec = Math.max(60, Math.ceil((updatedState.expiresAt - Date.now()) / 1000));
@@ -500,7 +515,14 @@ export function createProctoringNonceValidatorMiddleware({
         const isFreshTimestamp = Number.isFinite(creds.timestamp) && Math.abs(Date.now() - creds.timestamp) <= 60 * 1000;
         let signatureVerified = false;
         try {
-          signatureVerified = isFreshTimestamp && verifyLegacyProctoringHmac(creds.signature, studentId, creds.examId, creds.timestamp);
+          signatureVerified = isFreshTimestamp && verifyLegacyProctoringHmac(
+            creds.signature,
+            studentId,
+            creds.examId,
+            creds.timestamp,
+            creds.eventType,
+            creds.metadata
+          );
         } catch (_) {
           signatureVerified = false;
         }
@@ -522,7 +544,19 @@ export function createProctoringNonceValidatorMiddleware({
         }
 
         const legacyReplayKey = `${studentId}:${creds.examId}:${creds.timestamp}:${creds.signature}`;
-        if (consumedLegacySignatures.has(legacyReplayKey)) {
+        const legacySignatureFresh = await consumeSingleUseToken(
+          LEGACY_SIGNATURE_LEASE_PREFIX,
+          legacyReplayKey,
+          2 * 60 * 1000
+        );
+        if (legacySignatureFresh === null) {
+          return res.status(503).json({
+            success: false,
+            code: 'REPLAY_STORE_UNAVAILABLE',
+            error: 'Shared replay protection is unavailable. Telemetry was not accepted.'
+          });
+        }
+        if (!legacySignatureFresh) {
           guard.metrics.replaysRejected += 1;
           emitNonceSecurityAlert(req, {
             alertType: 'PROCTORING_REPLAY_DETECTED',
@@ -538,7 +572,6 @@ export function createProctoringNonceValidatorMiddleware({
             error: 'Replayed telemetry signature rejected.'
           });
         }
-        consumedLegacySignatures.set(legacyReplayKey, true, 2 * 60 * 1000);
 
         req.proctoringTelemetry = {
           valid: true,

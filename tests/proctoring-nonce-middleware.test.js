@@ -280,3 +280,127 @@ test('TelemetryReplayGuard cross-pod hydration preserves monotonic watermark and
   assert.equal(ok2OnB.valid, true);
   assert.equal(ok2OnB.acceptedSeq, 2);
 });
+
+test('proctoring telemetry fails closed in production without shared replay storage', async () => {
+  const keys = [
+    'NODE_ENV',
+    'ALLOW_LOCAL_TELEMETRY_REPLAY_FALLBACK',
+    'APP_HMAC_SECRET',
+    'UPSTASH_REDIS_REST_URL',
+    'UPSTASH_REDIS_REST_TOKEN',
+    'UPSTASH_REDIS_URL',
+    'UPSTASH_REDIS_TOKEN',
+    'REDIS_REST_URL',
+    'REDIS_REST_TOKEN',
+    'REDIS_URL',
+    'REDIS_TOKEN'
+  ];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys.slice(2)) delete process.env[key];
+  process.env.NODE_ENV = 'production';
+  process.env.APP_HMAC_SECRET = 'test-only-production-secret';
+  delete process.env.ALLOW_LOCAL_TELEMETRY_REPLAY_FALLBACK;
+
+  try {
+    const guard = new TelemetryReplayGuard({ maxDriftMs: 60_000 });
+    const issuer = createProctoringNonceIssuerMiddleware({ guard });
+    const validator = createProctoringNonceValidatorMiddleware({ streamType: 'event', guard });
+    const issueReq = {
+      user: { id: 'student-production', role: 'student' },
+      body: { examId: 'exam-production' },
+      headers: {}
+    };
+    await runMiddleware(issuer, issueReq);
+
+    const { sessionId, nonce, ephemeralKey } = issueReq.proctoringNonceSession;
+    const timestamp = Date.now();
+    const metadata = { tabSwitchCount: 1 };
+    const signature = signTelemetryEventV2({
+      secret: ephemeralKey,
+      sessionId,
+      studentId: 'student-production',
+      examId: 'exam-production',
+      nonce,
+      seq: 1,
+      timestamp,
+      payloadHash: computeTelemetryPayloadHash({
+        eventType: 'TAB_SWITCH',
+        examId: 'exam-production',
+        metadata
+      })
+    });
+
+    const result = await runMiddleware(validator, {
+      user: { id: 'student-production', role: 'student' },
+      headers: {},
+      body: {
+        examId: 'exam-production',
+        eventType: 'TAB_SWITCH',
+        metadata,
+        sessionId,
+        nonce,
+        seq: 1,
+        timestamp,
+        signature
+      }
+    });
+
+    assert.equal(result.nextCalled, false);
+    assert.equal(result.res.statusCode, 503);
+    assert.equal(result.res.body.code, 'REPLAY_STORE_UNAVAILABLE');
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
+test('legacy telemetry HMAC binds event content and consumes signatures once', async () => {
+  const keys = ['NODE_ENV', 'ALLOW_LEGACY_TELEMETRY_V1', 'APP_HMAC_SECRET'];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  process.env.NODE_ENV = 'test';
+  process.env.ALLOW_LEGACY_TELEMETRY_V1 = 'true';
+  process.env.APP_HMAC_SECRET = 'test-only-legacy-secret';
+
+  try {
+    const guard = new TelemetryReplayGuard({ maxDriftMs: 60_000 });
+    const validator = createProctoringNonceValidatorMiddleware({ streamType: 'event', guard });
+    const studentId = 'student-legacy';
+    const examId = 'exam-legacy';
+    const timestamp = Date.now();
+    const eventType = 'TAB_SWITCH';
+    const metadata = { tabSwitchCount: 1 };
+    const payloadHash = computeTelemetryPayloadHash({ eventType, examId, metadata });
+    const signature = crypto.createHmac('sha256', process.env.APP_HMAC_SECRET)
+      .update(`legacy-v1:${studentId}:${examId}:${timestamp}:${payloadHash}`)
+      .digest('hex');
+    const request = {
+      user: { id: studentId, role: 'student' },
+      headers: {},
+      body: { examId, eventType, metadata, timestamp, signature }
+    };
+
+    const accepted = await runMiddleware(validator, request);
+    assert.equal(accepted.nextCalled, true);
+
+    const tampered = await runMiddleware(validator, {
+      ...request,
+      headers: {},
+      body: { ...request.body, metadata: { tabSwitchCount: 2 } }
+    });
+    assert.equal(tampered.nextCalled, false);
+    assert.equal(tampered.res.statusCode, 403);
+    assert.equal(tampered.res.body.code, 'INVALID_TELEMETRY_SIGNATURE');
+
+    const replay = await runMiddleware(validator, request);
+    assert.equal(replay.nextCalled, false);
+    assert.equal(replay.res.statusCode, 403);
+    assert.equal(replay.res.body.code, 'REPLAY_DETECTED');
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});

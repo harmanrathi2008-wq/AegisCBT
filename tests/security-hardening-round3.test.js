@@ -28,6 +28,7 @@ import {
   calculateServerOrderPricing
 } from '../services/paymentService.js';
 import { createPaymentFlowService } from '../backend/app/services/paymentFlowService.js';
+import { isOpenPublishedExamFallbackAllowed } from '../services/examAccessFallback.js';
 import proctoringRoutes from '../backend/app/routes/proctoringRoutes.js';
 
 const ROOT = process.cwd();
@@ -39,6 +40,25 @@ test('1. proctoringRoutes loads cleanly and verifyStudentExamAccess does not re-
   const assignDeclMatches = src.match(/\bconst\s+\[[^\]]*\bassignRes\b/g) || [];
   assert.equal(assignDeclMatches.length, 1);
   assert.ok(readRel('package.json').includes('--experimental-vm-modules'));
+});
+
+test('open published-exam fallback fails closed when any restriction lookup errors', () => {
+  const examMetaRes = { data: { id: 'exam-1', status: 'published' }, error: null };
+  const restrictionTables = ['exam_batch_access', 'exam_assignments', 'personal_assignments'];
+
+  for (const failedTable of restrictionTables) {
+    const restrictionResults = restrictionTables.map((table) => ({
+      data: [],
+      error: table === failedTable ? new Error(`${table} lookup failed`) : null
+    }));
+    assert.equal(
+      isOpenPublishedExamFallbackAllowed(examMetaRes, restrictionResults),
+      false,
+      `${failedTable} lookup errors must not make an exam unrestricted`
+    );
+  }
+
+  assert.equal(isOpenPublishedExamFallbackAllowed(examMetaRes, restrictionTables.map(() => ({ data: [], error: null }))), true);
 });
 
 test('2. sanitizeExamForCandidate strips source_pdf_url and source_pdf_state', () => {
@@ -198,11 +218,12 @@ test('8. Server & infra hardening invariants hold (/api/exams/:id/questions, pro
   assert.ok(srv.includes('Valid studentId UUID is required.'));
   // CSP nonce injected on HTML scripts
   assert.ok(srv.includes('injectCspScriptNonce('));
-  // Open-exam fallback uses strict allowlist instead of open-ended status denylist
-  assert.ok(srv.includes("['published', 'active', 'live'].includes(examStatus)"));
-
+  // Both authorization paths use the shared fail-closed open-exam fallback.
   const proctorSrc = readRel('backend/app/routes/proctoringRoutes.js');
-  assert.ok(proctorSrc.includes("['published', 'active', 'live'].includes(examStatus)"));
+  const examAccessFallbackSrc = readRel('services/examAccessFallback.js');
+  assert.ok(srv.includes('isOpenPublishedExamFallbackAllowed(examMetaRes, [batchRes, assignRes, personalRes])'));
+  assert.ok(proctorSrc.includes('isOpenPublishedExamFallbackAllowed(examMetaRes, [batchRes, examAssignRes, examPersonalRes])'));
+  assert.ok(examAccessFallbackSrc.includes("['published', 'active', 'live'].includes(examStatus)"));
 
   const webhookAdminRoutes = readRel('backend/app/routes/adminExportWebhookImportRoutes.js');
   assert.ok(webhookAdminRoutes.includes("router.get('/admin/webhooks', verifyAdminJWT, requireSuperAdmin"));

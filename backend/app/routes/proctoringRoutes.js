@@ -27,6 +27,7 @@ import {
   proctoringHeartbeatNonceValidator
 } from '../../../middleware/proctoringNonceMiddleware.js';
 import { isEnrollmentCurrentlyActive } from '../../../services/paymentService.js';
+import { isOpenPublishedExamFallbackAllowed } from '../../../services/examAccessFallback.js';
 import { isRedisConfigured, acquireDistributedLease } from '../../../services/distributedStore.js';
 import { resolveExamProctoringFlags } from '../../../src/lib/proctoringPolicy.js';
 
@@ -259,14 +260,7 @@ async function verifyStudentExamAccess(db, studentId, examId, preResolvedIds = n
     db.from('personal_assignments').select('id').eq('exam_id', examId).limit(1)
   ]);
 
-  const examStatus = String(examMetaRes?.data?.status || '').trim().toLowerCase();
-  const isPublishedStatus = Boolean(examMetaRes?.data && ['published', 'active', 'live'].includes(examStatus));
-  if (!isPublishedStatus) return false;
-
-  const hasRestrictions = Boolean(
-    batchRes?.data?.length || examAssignRes?.data?.length || examPersonalRes?.data?.length
-  );
-  return !hasRestrictions;
+  return isOpenPublishedExamFallbackAllowed(examMetaRes, [batchRes, examAssignRes, examPersonalRes]);
 }
 
 const defaultPolicy = {

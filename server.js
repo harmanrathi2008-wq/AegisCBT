@@ -22,6 +22,7 @@ import { configureSecurityHeaders } from './middleware/securityHeaders.js'
 import { firewallMiddleware, invalidateFirewallCache, getFirewallStats } from './middleware/firewall.js'
 import { apiLimiter, authLimiter, adminAuthLimiter, heavyRequestLimiter, heavyUploadPreParseLimiter, submitExamLimiter, wakeupLimiter, appSubmitLimiter, appOtpLimiter, livekitTokenLimiter, cspReportLimiter, telemetryLimiter, getClientIp } from './middleware/rateLimiters.js'
 import { enqueueNotification, startOutboxWorker, stopOutboxWorker } from './services/notificationOutboxService.js'
+import { isOpenPublishedExamFallbackAllowed } from './services/examAccessFallback.js'
 import { getGlobalPolicy, resolveMultiBatchPolicy, getEffectivePolicyForStudent, invalidateAccessPolicyCache } from './services/accessPolicyService.js'
 import { invalidateGlobalPolicyCache } from './backend/app/services/ai/aiQuotaService.js'
 import { 
@@ -11011,14 +11012,9 @@ async function isStudentAuthorizedForExam(studentId, examId, role = 'student', a
         supabaseAdmin.from('exam_assignments').select('id').eq('exam_id', examId).limit(1),
         supabaseAdmin.from('personal_assignments').select('id').eq('exam_id', examId).limit(1)
       ]);
-      const examStatus = String(examMetaRes.data?.status || '').trim().toLowerCase();
-      const isPublishedStatus = Boolean(examMetaRes.data && ['published', 'active', 'live'].includes(examStatus));
-      const hasRestrictions = Boolean(
-        (batchRes.data && batchRes.data.length > 0) ||
-        (assignRes.data && assignRes.data.length > 0) ||
-        (personalRes.data && personalRes.data.length > 0)
-      );
-      return { allowed: isPublishedStatus && !hasRestrictions };
+      return {
+        allowed: isOpenPublishedExamFallbackAllowed(examMetaRes, [batchRes, assignRes, personalRes])
+      };
     });
 
     if (openAccessCheck?.allowed) {

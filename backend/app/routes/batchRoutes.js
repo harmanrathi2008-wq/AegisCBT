@@ -31,6 +31,59 @@ import { auditLogQueue } from '../../../services/auditLogQueue.js';
 import { pushSecurityEvent } from '../../../services/securityEventQueue.js';
 import { extractRealClientIp } from '../../../middleware/blockManager.js';
 
+export async function persistBatchEnrollment(supabaseAdmin, enrollment, { allowTerminalReactivation = false } = {}) {
+  const updateExisting = async () => {
+    let query = supabaseAdmin
+      .from('student_batch_enrollments')
+      .update({
+        status: 'active',
+        access_source: enrollment.access_source,
+        expires_at: enrollment.expires_at
+      })
+      .eq('student_id', enrollment.student_id)
+      .eq('batch_id', enrollment.batch_id);
+
+    if (!allowTerminalReactivation) {
+      query = query.not('status', 'in', '(suspended,revoked,banned)');
+    }
+
+    return query.select().maybeSingle();
+  };
+
+  const { data: updated, error: updateError } = await updateExisting();
+
+  if (updateError) throw updateError;
+  if (updated) return { enrollment: updated, blocked: false };
+
+  const { data: inserted, error: insertError } = await supabaseAdmin
+    .from('student_batch_enrollments')
+    .insert([enrollment])
+    .select()
+    .maybeSingle();
+
+  if (!insertError) return { enrollment: inserted, blocked: false };
+  if (insertError.code !== '23505') throw insertError;
+
+  const { data: existing, error: lookupError } = await supabaseAdmin
+    .from('student_batch_enrollments')
+    .select('*')
+    .eq('student_id', enrollment.student_id)
+    .eq('batch_id', enrollment.batch_id)
+    .maybeSingle();
+
+  if (lookupError) throw lookupError;
+  const status = String(existing?.status || '').trim().toLowerCase();
+  if (['suspended', 'revoked', 'banned'].includes(status)) {
+    if (!allowTerminalReactivation) return { enrollment: existing, blocked: true };
+    const { data: reactivated, error: reactivateError } = await updateExisting();
+    if (reactivateError) throw reactivateError;
+    if (reactivated) return { enrollment: reactivated, blocked: false };
+    throw insertError;
+  }
+  if (status === 'active') return { enrollment: existing, blocked: false };
+  throw insertError;
+}
+
 export function createBatchRoutes(deps) {
   const {
     supabaseAdmin,
@@ -659,35 +712,25 @@ export function createBatchRoutes(deps) {
         ? new Date(Date.now() + Number(bData.access_duration_days) * 24 * 60 * 60 * 1000).toISOString()
         : null;
 
-      const { data, error } = await supabaseAdmin
-        .from('student_batch_enrollments')
-        .upsert([{
-          student_id: effectiveStudentId,
-          batch_id: bData.id,
-          status: 'active',
-          access_source: 'passcode',
-          expires_at: expiresAt
-        }], { onConflict: 'student_id,batch_id' })
-        .select();
-
-      if (error) {
-        const { data: insData, error: insErr } = await supabaseAdmin
-          .from('student_batch_enrollments')
-          .insert([{ student_id: effectiveStudentId, batch_id: bData.id, status: 'active', access_source: 'passcode', expires_at: expiresAt }])
-          .select();
-        if (insErr) {
-          return res.status(500).json({ success: false, error: 'Failed to record batch enrollment.' });
-        }
-        invalidateAccessPolicyCache(effectiveStudentId);
-        if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
-        invalidateExamAccessCaches?.(null, bData.id);
-        return res.status(200).json({ success: true, enrollment: insData ? insData[0] : null, batchTitle: bData.title, batchId: bData.id });
+      const saved = await persistBatchEnrollment(supabaseAdmin, {
+        student_id: effectiveStudentId,
+        batch_id: bData.id,
+        status: 'active',
+        access_source: 'passcode',
+        expires_at: expiresAt
+      }, { allowTerminalReactivation: isAdmin });
+      if (saved.blocked) {
+        return res.status(403).json({
+          success: false,
+          code: 'ENROLLMENT_SUSPENDED',
+          error: 'Your enrollment in this batch was suspended or revoked. Contact an administrator.'
+        });
       }
 
       invalidateAccessPolicyCache(effectiveStudentId);
       if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
       invalidateExamAccessCaches?.(null, bData.id);
-      return res.status(200).json({ success: true, enrollment: data ? data[0] : null, batchTitle: bData.title, batchId: bData.id });
+      return res.status(200).json({ success: true, enrollment: saved.enrollment, batchTitle: bData.title, batchId: bData.id });
     } catch (err) {
       console.error('[Batch Enroll] Error:', err.message);
       return res.status(500).json({ success: false, error: 'Enrollment failed.' });
@@ -811,35 +854,25 @@ export function createBatchRoutes(deps) {
         ? new Date(Date.now() + Number(bData.access_duration_days) * 24 * 60 * 60 * 1000).toISOString()
         : null;
 
-      const { data, error } = await supabaseAdmin
-        .from('student_batch_enrollments')
-        .upsert([{
-          student_id: effectiveStudentId,
-          batch_id: bData.id,
-          status: 'active',
-          access_source: accessSource,
-          expires_at: expiresAt
-        }], { onConflict: 'student_id,batch_id' })
-        .select();
-
-      if (error) {
-        const { data: insData, error: insErr } = await supabaseAdmin
-          .from('student_batch_enrollments')
-          .insert([{ student_id: effectiveStudentId, batch_id: bData.id, status: 'active', access_source: accessSource, expires_at: expiresAt }])
-          .select();
-        if (insErr) {
-          return res.status(500).json({ success: false, error: 'Failed to record batch enrollment.' });
-        }
-        invalidateAccessPolicyCache(effectiveStudentId);
-        if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
-        invalidateExamAccessCaches?.(null, bData.id);
-        return res.status(200).json({ success: true, enrollment: insData ? insData[0] : null, batchTitle: bData.title, batchId: bData.id });
+      const saved = await persistBatchEnrollment(supabaseAdmin, {
+        student_id: effectiveStudentId,
+        batch_id: bData.id,
+        status: 'active',
+        access_source: accessSource,
+        expires_at: expiresAt
+      }, { allowTerminalReactivation: isAdmin });
+      if (saved.blocked) {
+        return res.status(403).json({
+          success: false,
+          code: 'ENROLLMENT_SUSPENDED',
+          error: 'Your enrollment in this batch was suspended or revoked. Contact an administrator.'
+        });
       }
 
       invalidateAccessPolicyCache(effectiveStudentId);
       if (sId !== effectiveStudentId) invalidateAccessPolicyCache(sId);
       invalidateExamAccessCaches?.(null, bData.id);
-      return res.status(200).json({ success: true, enrollment: data ? data[0] : null, batchTitle: bData.title, batchId: bData.id });
+      return res.status(200).json({ success: true, enrollment: saved.enrollment, batchTitle: bData.title, batchId: bData.id });
     } catch (err) {
       console.error('[Batch Enroll ID] Error:', err.message);
       return res.status(500).json({ success: false, error: 'Enrollment failed.' });
