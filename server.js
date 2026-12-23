@@ -18,7 +18,7 @@ import fs, { existsSync } from 'fs'
 import os from 'os'
 import { spawn } from 'child_process'
 import geoip from 'geoip-lite'
-import { configureSecurityHeaders } from './middleware/securityHeaders.js'
+import { configureSecurityHeaders, markCloudflareEdgeHeaders } from './middleware/securityHeaders.js'
 import { firewallMiddleware, invalidateFirewallCache, getFirewallStats } from './middleware/firewall.js'
 import { apiLimiter, authLimiter, adminAuthLimiter, heavyRequestLimiter, heavyUploadPreParseLimiter, submitExamLimiter, wakeupLimiter, appSubmitLimiter, appOtpLimiter, livekitTokenLimiter, cspReportLimiter, telemetryLimiter, getClientIp } from './middleware/rateLimiters.js'
 import { enqueueNotification, startOutboxWorker, stopOutboxWorker } from './services/notificationOutboxService.js'
@@ -94,6 +94,12 @@ import { buildForbiddenHtmlPage } from './middleware/errorTemplates.js';
 import aiRoutes from './backend/app/routes/aiRoutes.js';
 import aiService from './backend/app/services/ai/aiService.js';
 import proctoringRoutes, { createLiveKitWebhookHandler } from './backend/app/routes/proctoringRoutes.js';
+import tursoService from './backend/app/services/ai/tursoService.js';
+import {
+  purgeStudentMediaAndRecords,
+  startEvidenceRetentionWorker,
+  stopEvidenceRetentionWorker
+} from './services/evidenceRetentionService.js';
 import { createPaymentFlowService } from './backend/app/services/paymentFlowService.js';
 import { createPaymentRoutes } from './backend/app/routes/paymentRoutes.js';
 import { createPaymentWebhookAdminRoutes } from './backend/app/routes/paymentWebhookAdminRoutes.js';
@@ -200,7 +206,8 @@ import {
   isStrictSixDigitOtp,
   sanitizeExamSessionForCandidate,
   trimTrailingSlashes,
-  isSafeEmailFormat
+  isSafeEmailFormat,
+  normalizeCanonicalUrlPath
 } from './services/securityUtils.js';
 import {
   BoundedMap,
@@ -406,6 +413,9 @@ if (isProduction) {
   }
   if (String(process.env.JWT_SECRET).trim() === String(process.env.SUPER_ADMIN_SECRET).trim()) {
     throw new Error('[CRITICAL SECURITY CONFIGURATION] JWT_SECRET and SUPER_ADMIN_SECRET must be distinct cryptographic keys in production.');
+  }
+  if (String(process.env.AUDIT_SECRET).trim() === String(process.env.SUPER_ADMIN_SECRET).trim()) {
+    throw new Error('[CRITICAL SECURITY CONFIGURATION] AUDIT_SECRET and SUPER_ADMIN_SECRET must be distinct cryptographic keys in production.');
   }
 } else {
   // In development/test mode only: initialize dynamic CSPRNG keys if omitted (Zero Static Predictability)
@@ -692,6 +702,9 @@ app.use((req, res, next) => {
 // Layer 0A: Cloudflare Secret Token Verification (sets req.cfEdgeVerified = true when verified)
 app.use(verifyCloudflareSecret);
 
+// Synchronize X-HRTA-Edge-Node and Server headers AFTER verifyCloudflareSecret completes
+app.use(markCloudflareEdgeHeaders);
+
 // Layer 0B: Cloudflare Header Presence Shield
 app.use(cloudflareHeaderShield);
 
@@ -963,9 +976,9 @@ app.use([
   '/api/apply-student'
 ], heavyUploadPreParseLimiter, requirePreParseAdminOrSessionHint, parseJson15mb);
 
-// Payment Gateway Webhooks: preserve exact raw bytes BEFORE express.json() for cryptographic HMAC verification
+// Signed Webhooks (Payments + LiveKit): preserve exact raw wire bytes BEFORE express.json() for cryptographic verification
 app.use(
-  ['/api/payments/webhooks/:gateway', '/api/razorpay/webhook'],
+  ['/api/payments/webhooks/:gateway', '/api/razorpay/webhook', '/api/proctoring/livekit-webhook'],
   express.raw({ type: ['application/json', 'application/webhook+json'], limit: '1mb' }),
   (req, res, next) => {
     if (Buffer.isBuffer(req.body)) {
@@ -1239,7 +1252,7 @@ setInterval(() => {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Distributed user revocation lookup (L1 RAM -> L2 Redis)
+// Distributed user revocation lookup (L1 RAM -> L2 Redis, fail-closed on outage when Redis configured in production)
 async function isUserRevokedInStore(userId) {
   if (!userId || typeof userId !== 'string') return false;
   const cleanId = userId.trim();
@@ -1247,12 +1260,30 @@ async function isUserRevokedInStore(userId) {
   if (revokedUsersCache.has(cleanId)) return true;
   if (isRedisConfigured()) {
     try {
-      const redisVal = await distributedGet(`revoked_user:${cleanId}`);
-      if (redisVal === '1') {
+      const { distributedGetJsonWithStatus } = await import('./services/distributedStore.js');
+      const res = await distributedGetJsonWithStatus(`revoked_user:${cleanId}`);
+      if (!res.ok) {
+        if (process.env.NODE_ENV === 'production' && String(process.env.REVOCATION_FAIL_OPEN || '').toLowerCase() !== 'true') {
+          const revErr = new Error('REVOCATION_STORE_UNAVAILABLE');
+          revErr.status = 503;
+          throw revErr;
+        }
+        return false;
+      }
+      if (res.value === '1' || res.value === 1 || res.value === true) {
         revokedUsersCache.add(cleanId, 7 * 24 * 60 * 60 * 1000);
         return true;
       }
-    } catch (_) {}
+    } catch (err) {
+      if (err?.status === 503 || err?.message === 'REVOCATION_STORE_UNAVAILABLE') {
+        throw err;
+      }
+      if (process.env.NODE_ENV === 'production' && String(process.env.REVOCATION_FAIL_OPEN || '').toLowerCase() !== 'true') {
+        const revErr = new Error('REVOCATION_STORE_UNAVAILABLE');
+        revErr.status = 503;
+        throw revErr;
+      }
+    }
   }
   return false;
 }
@@ -1497,6 +1528,9 @@ async function verifyAdminJWT(req, res, next) {
     console.warn('[verifyAdminJWT] Access denied: Invalid or expired admin token');
     return res.status(401).json({ error: 'Access Denied: Invalid or expired admin token.' });
   } catch (err) {
+    if (err?.status === 503 || err?.message === 'REVOCATION_STORE_UNAVAILABLE') {
+      return res.status(503).json({ error: 'Security revocation service temporarily unavailable. Please retry shortly.' });
+    }
     console.error('Admin token validation error:', err.message);
     return res.status(500).json({ error: 'Internal security authentication error.' });
   }
@@ -2496,7 +2530,11 @@ async function resolveSessionToken(rawToken, reqContext = null) {
         }
         return { user: remoteSession.user, role: remoteSession.role };
       }
-    } catch (_) {}
+    } catch (sessCacheErr) {
+      if (sessCacheErr?.status === 503 || sessCacheErr?.message === 'REVOCATION_STORE_UNAVAILABLE') {
+        throw sessCacheErr;
+      }
+    }
   }
 
   const cacheResolved = (payload, ttlMs = 30 * 1000) => {
@@ -2653,7 +2691,11 @@ async function resolveSessionToken(rawToken, reqContext = null) {
                 return resolvedExamSess;
               }
             }
-          } catch (_) {}
+          } catch (tokenCheckErr) {
+            if (tokenCheckErr?.status === 503 || tokenCheckErr?.message === 'REVOCATION_STORE_UNAVAILABLE') {
+              throw tokenCheckErr;
+            }
+          }
         }
       }
     }
@@ -2856,9 +2898,8 @@ function verifyCSRF(req, res, next) {
     return next();
   }
 
-  const rawPath = req.originalUrl ? req.originalUrl.split('?')[0] : (req.path || '');
-  const path = rawPath.toLowerCase();
-  const relPath = (req.path || '').toLowerCase();
+  const path = normalizeCanonicalUrlPath(req.originalUrl || req.path || '/');
+  const relPath = normalizeCanonicalUrlPath(req.path || '/');
 
   const isPublicAuthOtpRoute = (
     path === '/api/send-student-otp' || relPath === '/send-student-otp' ||
@@ -2971,7 +3012,7 @@ function verifyCSRF(req, res, next) {
   });
 }
 
-// Server-to-server LiveKit webhook receiver (authenticated cryptographically via LIVEKIT_API_SECRET JWT, not browser cookies/CSRF)
+// Server-to-server LiveKit webhook receiver (raw bytes captured pre-JSON by express.raw above; JWT + SHA-256 verified)
 app.post(
   '/api/proctoring/livekit-webhook',
   express.raw({ type: ['application/webhook+json', 'application/json'], limit: '1mb' }),
@@ -13395,12 +13436,28 @@ app.delete('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
   }
   try {
     let deletedEmail = '';
+    let existingRow = null;
     try {
-      const { data: existingRow } = await supabaseAdmin.from('students').select('email').eq('id', id).maybeSingle();
+      const { data } = await supabaseAdmin
+        .from('students')
+        .select('id, user_id, application_id, roll_no, email, snapshot_url, photo_url, id_card_url, avatar_url')
+        .eq('id', id)
+        .maybeSingle();
+      existingRow = data || null;
       if (existingRow?.email) {
         deletedEmail = existingRow.email.startsWith('v1:') ? decryptData(existingRow.email, 'student') : existingRow.email;
       }
     } catch (_) {}
+
+    const cleanupAliases = [id, existingRow?.user_id, existingRow?.application_id, existingRow?.roll_no, deletedEmail].filter(Boolean);
+    await purgeStudentMediaAndRecords({
+      studentId: id,
+      studentRow: existingRow,
+      aliasIds: cleanupAliases,
+      db: supabaseAdmin,
+      cloudinaryClient: cloudinary,
+      tursoService
+    });
 
     const { error } = await supabaseAdmin
       .from('students')
@@ -21383,8 +21440,14 @@ export const server = app.listen(PORT, '0.0.0.0', async () => {
     }
   }
 
-  // Startup maintenance runs only on worker-enabled pods winning the distributed lease
+  // Startup maintenance & evidence retention scheduler run only on worker-enabled pods winning distributed leases
   if (isBackgroundWorkersEnabled()) {
+    if (isSupabaseConfigured) {
+      startEvidenceRetentionWorker({
+        db: supabaseAdmin,
+        cloudinaryClient: cloudinary
+      });
+    }
     try {
       const hasBootLease = await acquireDistributedLease('startup_maintenance', 60);
       if (hasBootLease) {
@@ -21416,6 +21479,7 @@ async function gracefulShutdown(signal) {
   clearInterval(webrtcCleanupTimer);
   clearInterval(keyRotationTimer);
   clearInterval(telemetrySweepTimer);
+  stopEvidenceRetentionWorker();
   stopOutboxWorker();
   stopBlocklistSync();
 

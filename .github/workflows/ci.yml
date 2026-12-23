@@ -29,16 +29,16 @@ jobs:
           --health-retries 12
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
           cache: 'npm'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies safely
+        run: npm ci --ignore-scripts
 
       - name: Run security, integrity & unit test suite
         run: npm test
@@ -52,9 +52,10 @@ jobs:
       - name: Verify DB migration order (dry-run)
         run: npm run setup:db -- --dry-run
 
-      - name: Validate Migration 52 syntax and idempotency on PostgreSQL
+      - name: Apply full migrations (05..53), run diagnostics & verify RPC hardening on PostgreSQL
         env:
           PGPASSWORD: aegis-ci-only
+          DATABASE_URL: postgresql://postgres:aegis-ci-only@127.0.0.1:5432/aegis_migration_check
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
@@ -62,34 +63,38 @@ jobs:
           CREATE ROLE anon NOLOGIN;
           CREATE ROLE authenticated NOLOGIN;
           CREATE ROLE service_role NOLOGIN;
-          CREATE TABLE public.exams (id uuid PRIMARY KEY);
-          CREATE TABLE public.exam_results (
-            id uuid PRIMARY KEY,
-            exam_id uuid NOT NULL REFERENCES public.exams(id),
-            student_id uuid NOT NULL,
-            status text NOT NULL DEFAULT 'in_progress',
-            started_at timestamptz NOT NULL DEFAULT now(),
-            marks_adjustments jsonb NOT NULL DEFAULT '{}'::jsonb
-          );
-          CREATE TABLE public.signed_audit_logs (
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            event_type text NOT NULL,
-            description text NOT NULL,
-            user_id uuid,
-            ip_address text,
-            user_agent text,
-            previous_signature text,
-            signature text NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now(),
-            seq_num bigserial UNIQUE,
-            prev_hash text DEFAULT '',
-            entry_hash text
-          );
+          CREATE ROLE supabase_admin NOLOGIN;
+          CREATE SCHEMA IF NOT EXISTS auth;
+          CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
+          CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.role', true), ''), 'anon') $$;
+          CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
           SQL
+          npm run setup:db -- --apply
           psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/52_aegis_resilience_and_audit_v2.sql
-          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/52_aegis_resilience_and_audit_v2.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/53_revoke_post_06_rpc_exec.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/diagnostics/check_schema.sql
           psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 <<'SQL'
-          INSERT INTO public.exams (id) VALUES ('10000000-0000-4000-8000-000000000001');
+          DO $$
+          DECLARE
+            fn_sig TEXT;
+          BEGIN
+            FOREACH fn_sig IN ARRAY ARRAY[
+              'public.cleanup_expired_signaling()',
+              'public.prune_stale_active_sessions()',
+              'public.clean_expired_security_tokens()',
+              'public.redeem_batch_voucher_atomic(uuid)',
+              'public.release_batch_voucher_atomic(uuid)',
+              'public.append_signed_audit_batch(jsonb)'
+            ] LOOP
+              IF has_function_privilege('anon', fn_sig, 'EXECUTE')
+                 OR has_function_privilege('authenticated', fn_sig, 'EXECUTE')
+                 OR has_function_privilege('PUBLIC', fn_sig, 'EXECUTE') THEN
+                RAISE EXCEPTION 'Unsafe EXECUTE privilege remains on %', fn_sig;
+              END IF;
+            END LOOP;
+          END $$;
+          INSERT INTO public.exams (id, title) VALUES ('10000000-0000-4000-8000-000000000001', 'CI Exam');
+          INSERT INTO public.students (id, application_id, full_name) VALUES ('30000000-0000-4000-8000-000000000001', 'CI-APP-1', 'CI Student');
           INSERT INTO public.exam_results (id, exam_id, student_id, status)
           VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'in_progress');
           SET ROLE service_role;

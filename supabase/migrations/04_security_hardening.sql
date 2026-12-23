@@ -17,6 +17,7 @@ CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at ON public.revoked_token
 ALTER TABLE public.revoked_tokens ENABLE ROW LEVEL SECURITY;
 
 -- Allow service role full access to revoked_tokens
+DROP POLICY IF EXISTS "Service role full access on revoked_tokens" ON public.revoked_tokens;
 CREATE POLICY "Service role full access on revoked_tokens" 
 ON public.revoked_tokens 
 FOR ALL 
@@ -41,6 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_persistent_otps_expires ON public.persistent_otps
 ALTER TABLE public.persistent_otps ENABLE ROW LEVEL SECURITY;
 
 -- Service role policy for persistent_otps
+DROP POLICY IF EXISTS "Service role full access on persistent_otps" ON public.persistent_otps;
 CREATE POLICY "Service role full access on persistent_otps" 
 ON public.persistent_otps 
 FOR ALL 

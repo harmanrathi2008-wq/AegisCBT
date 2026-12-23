@@ -66,7 +66,7 @@ cp .env.example .env
    > 2. `03_immutable_signed_logs.sql` → `04_security_hardening.sql` → `06_peak_security_hardening.sql`
    > 3. `07_multitenant_ai_proctoring_schema.sql` → `07_subjective_unified_system.sql`
    > 4. `08_proctoring_policy_and_review.sql` → `08_student_batches_and_access.sql`
-   > 5. `09_` through `50_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → ... → `47_rls_telemetry_lockdown_and_scale_indexes.sql` → `49_comprehensive_rls_security_hardening.sql` → `50_scale_100k_indexes.sql`).
+   > 5. `09_` through `53_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → ... → `49_comprehensive_rls_security_hardening.sql` → `50_scale_100k_indexes.sql` → `51_aegis_security_hardening.sql` → `52_aegis_resilience_and_audit_v2.sql` → `53_revoke_post_06_rpc_exec.sql`).
 
 4. **Verify RLS Policies & Immutability Automatically:**
    ```bash
@@ -156,7 +156,7 @@ See **[docs/PLATFORM_ARCHITECTURE_AND_GUIDE.md](./docs/PLATFORM_ARCHITECTURE_AND
 ```bash
 docker compose up -d --build
 ```
-Serves both the built React SPA (`dist/`) and Express API on port `3000` with an automated `/api/health` healthcheck.
+Serves both the built React SPA (`dist/`) and Express API on port `3000` with an automated `/readyz` healthcheck (which precedes Host Lock; `/healthz` provides lightweight process liveness).
 
 ### Option B: Separate Backend & Static Frontend
 - **Backend (`server.js`):** Node.js 20+ host or VPS + PM2/systemd (`npm start`).

@@ -239,7 +239,9 @@ export function createPaymentWebhookAdminRoutes(deps) {
       const payEntity = payload.payload?.payment?.entity || payload.payload?.refund?.entity || payload.payload?.dispute?.entity || {};
       gatewayPaymentId = payEntity.payment_id || payEntity.id || '';
       gatewayOrderId = payEntity.order_id || payload.payload?.order?.entity?.id || '';
-      gatewayEventId = String(req.headers['x-razorpay-event-id'] || `${eventType}:${gatewayPaymentId || rawHash.slice(0, 16)}`);
+      // Derive Razorpay idempotency key deterministically from HMAC-signed payload fields/hash,
+      // never from the unsigned X-Razorpay-Event-Id header.
+      gatewayEventId = `${eventType}:${gatewayPaymentId || gatewayOrderId || 'none'}:${rawHash.slice(0, 24)}`;
       if (payEntity.amount != null) amountPaise = Number(payEntity.amount);
       if (payEntity.currency) currency = String(payEntity.currency).toUpperCase();
     } else if (gw === 'cashfree') {

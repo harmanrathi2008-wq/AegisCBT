@@ -152,13 +152,28 @@ const helmetMiddleware = helmet({
   }
 });
 
+export const syncEdgeVerificationHeaders = (req, res) => {
+  if (!res || res.headersSent) return;
+  if (req?.cfEdgeVerified === true) {
+    res.setHeader('X-HRTA-Edge-Node', 'CLOUDFLARE_EDGE');
+    res.setHeader('Server', 'cloudflare');
+  } else {
+    res.setHeader('X-HRTA-Edge-Node', 'ORIGIN_DIRECT');
+    res.removeHeader('Server');
+  }
+};
+
+export const markCloudflareEdgeHeaders = (req, res, next) => {
+  syncEdgeVerificationHeaders(req, res);
+  next();
+};
+
 // Custom middleware to set Permissions-Policy and clean headers
 export const configureSecurityHeaders = (req, res, next) => {
   // Generate unique, high-entropy 128-bit cryptographic nonce for every incoming HTTP request
   // Kept strictly in res.locals (never leaked via HTTP response headers)
   res.locals = res.locals || {};
   res.locals.nonce = crypto.randomBytes(16).toString('base64');
-  res.setHeader('X-HRTA-Edge-Node', req.cfEdgeVerified ? 'CLOUDFLARE_EDGE' : 'ORIGIN_DIRECT');
   res.setHeader('X-HRTA-Security-Level', 'DEFENSE_IN_DEPTH');
   if (req.headers['x-hrta-trace-id']) {
     const safeTraceId = String(req.headers['x-hrta-trace-id']).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
@@ -209,13 +224,9 @@ export const configureSecurityHeaders = (req, res, next) => {
       res.setHeader('Surrogate-Control', 'no-store');
     }
 
-    // Clean headers to prevent server technology fingerprinting
+    // Clean headers to prevent server technology fingerprinting (edge tag synced post-verifyCloudflareSecret)
     res.removeHeader('X-Powered-By');
-    if (req.cfEdgeVerified) {
-      res.setHeader('Server', 'cloudflare');
-    } else {
-      res.removeHeader('Server');
-    }
+    syncEdgeVerificationHeaders(req, res);
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Vary', 'Origin');
 
@@ -255,6 +266,16 @@ export const configureSecurityHeaders = (req, res, next) => {
       for (const h of SENSITIVE_SECRET_HEADERS) {
         try { res.removeHeader(h); } catch (_) {}
       }
+      try {
+        // Ensure X-HRTA-Edge-Node and Server reflect post-verifyCloudflareSecret state before flushing headers
+        if (req?.cfEdgeVerified === true) {
+          originalSetHeader('X-HRTA-Edge-Node', 'CLOUDFLARE_EDGE');
+          originalSetHeader('Server', 'cloudflare');
+        } else {
+          originalSetHeader('X-HRTA-Edge-Node', 'ORIGIN_DIRECT');
+          try { res.removeHeader('Server'); } catch (_) {}
+        }
+      } catch (_) {}
       return originalWriteHead(statusCode, ...args);
     };
 

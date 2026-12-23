@@ -120,7 +120,9 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         });
       }
     } else if (risk.level === 'critical') {
-      const isExamOrProtectedInteractivePath = (
+      // Narrow bypass strictly to active candidate exam-delivery routes so high-risk
+      // anomalies targeting /api/ai/* or /api/admin/* are blocked cleanly.
+      const isExamDeliveryPath = (
         path.startsWith('/api/student/exams/') ||
         path === '/api/submit-exam' ||
         path === '/api/exam-heartbeat' ||
@@ -128,18 +130,16 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         path.startsWith('/api/exam-session/') ||
         path.startsWith('/api/proctoring/') ||
         path.startsWith('/api/webrtc') ||
-        path.startsWith('/api/subjective-paper/') ||
-        path.startsWith('/api/ai/') ||
-        path.startsWith('/api/admin/')
+        path.startsWith('/api/subjective-paper/')
       );
 
-      const enforcementAction = isExamOrProtectedInteractivePath ? 'DETECTED_ALLOWED_THROUGH' : 'BLOCKED';
+      const enforcementAction = isExamDeliveryPath ? 'DETECTED_ALLOWED_THROUGH' : 'BLOCKED';
       req._aegisThreatLogged = true;
       pushSecurityEvent({
         severity: 'critical',
         alert_type: 'AI_ANOMALY_HIGH',
         threat_score: Math.max(88, risk.score),
-        description: `AI Predict Layer ${isExamOrProtectedInteractivePath ? 'detected high-risk request (allowed-through for availability)' : 'blocked high-risk request'} (${risk.score}/100) on ${path}: ${risk.reasons.join(', ')}`,
+        description: `AI Predict Layer ${isExamDeliveryPath ? 'detected high-risk request (allowed-through for availability)' : 'blocked high-risk request'} (${risk.score}/100) on ${path}: ${risk.reasons.join(', ')}`,
         ip_address: ip,
         metadata: {
           path,
@@ -147,7 +147,7 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
           score: risk.score,
           reasons: risk.reasons,
           action: enforcementAction,
-          blocked: !isExamOrProtectedInteractivePath
+          blocked: !isExamDeliveryPath
         }
       });
 
@@ -161,7 +161,7 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         });
       }
 
-      if (isExamOrProtectedInteractivePath) {
+      if (isExamDeliveryPath) {
         anomalyStats.allowedThroughCriticalCount += 1;
         return next();
       }

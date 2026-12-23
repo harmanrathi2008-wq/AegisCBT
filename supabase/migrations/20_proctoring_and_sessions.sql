@@ -89,8 +89,21 @@ CREATE TABLE IF NOT EXISTS public.proctoring_events (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
-CREATE INDEX idx_proctoring_events_session ON public.proctoring_events(proctoring_session_id);
-CREATE INDEX idx_proctoring_events_type ON public.proctoring_events(event_type);
+ALTER TABLE public.proctoring_events
+  ADD COLUMN IF NOT EXISTS proctoring_session_id UUID REFERENCES public.proctoring_sessions(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS exam_id UUID REFERENCES public.exams(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS student_id UUID REFERENCES public.students(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS duration_seconds INT DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS technical_or_behavioral TEXT DEFAULT 'behavioral',
+  ADD COLUMN IF NOT EXISTS risk_points INT DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS review_status TEXT DEFAULT 'PENDING_HUMAN_REVIEW',
+  ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP WITH TIME ZONE,
+  ADD COLUMN IF NOT EXISTS admin_notes TEXT,
+  ADD COLUMN IF NOT EXISTS occurred_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT now();
+
+CREATE INDEX IF NOT EXISTS idx_proctoring_events_session ON public.proctoring_events(proctoring_session_id);
+CREATE INDEX IF NOT EXISTS idx_proctoring_events_type ON public.proctoring_events(event_type);
 
 ALTER TABLE public.proctoring_events ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS events_select ON public.proctoring_events;

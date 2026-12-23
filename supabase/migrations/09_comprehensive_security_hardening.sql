@@ -64,26 +64,42 @@ END $$;
 -- ------------------------------------------------------------------------------
 
 -- 4.1 Service Role Proxy Access (Bypasses RLS for Express backend proxying)
+DROP POLICY IF EXISTS "Service Role Full Access - students" ON public.students;
 CREATE POLICY "Service Role Full Access - students" ON public.students FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - exams" ON public.exams;
 CREATE POLICY "Service Role Full Access - exams" ON public.exams FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - questions" ON public.questions;
 CREATE POLICY "Service Role Full Access - questions" ON public.questions FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - exam_results" ON public.exam_results;
 CREATE POLICY "Service Role Full Access - exam_results" ON public.exam_results FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - batches" ON public.batches;
 CREATE POLICY "Service Role Full Access - batches" ON public.batches FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - student_batch_enrollments" ON public.student_batch_enrollments;
 CREATE POLICY "Service Role Full Access - student_batch_enrollments" ON public.student_batch_enrollments FOR ALL TO service_role USING (true) WITH CHECK (true);
-CREATE POLICY "Service Role Full Access - audit_logs" ON public.audit_logs FOR ALL TO service_role USING (true) WITH CHECK (true);
+DO $$
+BEGIN
+    IF to_regclass('public.audit_logs') IS NOT NULL THEN
+        EXECUTE 'DROP POLICY IF EXISTS "Service Role Full Access - audit_logs" ON public.audit_logs';
+        EXECUTE 'CREATE POLICY "Service Role Full Access - audit_logs" ON public.audit_logs FOR ALL TO service_role USING (true) WITH CHECK (true)';
+    END IF;
+END $$;
+DROP POLICY IF EXISTS "Service Role Full Access - scorecard_tokens" ON public.scorecard_tokens;
 CREATE POLICY "Service Role Full Access - scorecard_tokens" ON public.scorecard_tokens FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- 4.2 Authenticated Student Self-Access Policies
+DROP POLICY IF EXISTS "Students Self Read" ON public.students;
 CREATE POLICY "Students Self Read" ON public.students 
     FOR SELECT TO authenticated 
     USING (auth.uid() = id OR auth.jwt() ->> 'email' = email);
 
+DROP POLICY IF EXISTS "Students Self Read Results" ON public.exam_results;
 CREATE POLICY "Students Self Read Results" ON public.exam_results 
     FOR SELECT TO authenticated 
     USING (auth.uid() = student_id OR student_id IN (SELECT id FROM public.students WHERE email = auth.jwt() ->> 'email'));
 
 -- 4.3 Hide Candidate Answer Keys (questions table policy)
 -- Candidates can only query questions assigned to published exams, without exfiltrating answer keys
+DROP POLICY IF EXISTS "Questions Published Candidate View" ON public.questions;
 CREATE POLICY "Questions Published Candidate View" ON public.questions 
     FOR SELECT TO authenticated 
     USING (
@@ -95,6 +111,7 @@ CREATE POLICY "Questions Published Candidate View" ON public.questions
     );
 
 -- 4.4 Scorecard Token Secure Read Policy
+DROP POLICY IF EXISTS "Scorecard Verification Token Read" ON public.scorecard_tokens;
 CREATE POLICY "Scorecard Verification Token Read" ON public.scorecard_tokens 
     FOR SELECT TO public 
     USING (expires_at > NOW());
@@ -109,10 +126,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_immutable_audit_logs ON public.audit_logs;
-
-CREATE TRIGGER trg_immutable_audit_logs
-BEFORE UPDATE OR DELETE ON public.audit_logs
-FOR EACH ROW EXECUTE FUNCTION public.prevent_audit_log_tampering();
+DO $$
+BEGIN
+    IF to_regclass('public.audit_logs') IS NOT NULL THEN
+        EXECUTE 'DROP TRIGGER IF EXISTS trg_immutable_audit_logs ON public.audit_logs';
+        EXECUTE 'CREATE TRIGGER trg_immutable_audit_logs BEFORE UPDATE OR DELETE ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION public.prevent_audit_log_tampering()';
+    END IF;
+END $$;
 
 COMMIT;

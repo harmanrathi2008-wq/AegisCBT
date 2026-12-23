@@ -95,11 +95,17 @@ CREATE POLICY "Allow active batches read" ON public.batches
   USING (status = 'active');
 
 -- Service Role full access policies across core tables
+DROP POLICY IF EXISTS "Service Role Full Access - study_materials" ON public.study_materials;
 CREATE POLICY "Service Role Full Access - study_materials" ON public.study_materials FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - exams" ON public.exams;
 CREATE POLICY "Service Role Full Access - exams" ON public.exams FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - questions" ON public.questions;
 CREATE POLICY "Service Role Full Access - questions" ON public.questions FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - exam_results" ON public.exam_results;
 CREATE POLICY "Service Role Full Access - exam_results" ON public.exam_results FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - students" ON public.students;
 CREATE POLICY "Service Role Full Access - students" ON public.students FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access - admins" ON public.admins;
 CREATE POLICY "Service Role Full Access - admins" ON public.admins FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 COMMIT;

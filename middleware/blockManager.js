@@ -83,17 +83,9 @@ export function extractRealClientIp(req) {
   const socketIp = normalizeCandidateIp(req?.socket?.remoteAddress || req?.ip || '');
   const isDevOrTest = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
-  // Trust Cloudflare only after its secret-token check. Other proxy headers are
-  // accepted only when the direct TCP peer belongs to the configured proxy CIDRs.
-  const socketIsTrustedProxy = Boolean(trustedProxyMatcher && socketIp && trustedProxyMatcher(socketIp, 0));
-  if (socketIsTrustedProxy) {
-    try {
-      const forwarded = normalizeCandidateIp(proxyaddr(req, trustedProxyMatcher));
-      if (forwarded) return forwarded;
-    } catch (_) {}
-  }
+  // Prefer Cloudflare edge-verified CF-Connecting-IP when edge verification succeeded
+  // so reverse proxies in TRUSTED_PROXY_CIDRS do not mask the real client with a CF POP IP.
   const canTrustProxyHeaders = isDevOrTest || req?.cfEdgeVerified === true;
-
   if (canTrustProxyHeaders) {
     const cfIp = normalizeCandidateIp(req?.headers?.['cf-connecting-ip']);
     const realIp = normalizeCandidateIp(req?.headers?.['x-real-ip']);
@@ -108,6 +100,15 @@ export function extractRealClientIp(req) {
       }
       return candidate;
     }
+  }
+
+  // Fallback for direct non-Cloudflare reverse proxies / load balancers in TRUSTED_PROXY_CIDRS
+  const socketIsTrustedProxy = Boolean(trustedProxyMatcher && socketIp && trustedProxyMatcher(socketIp, 0));
+  if (socketIsTrustedProxy) {
+    try {
+      const forwarded = normalizeCandidateIp(proxyaddr(req, trustedProxyMatcher));
+      if (forwarded) return forwarded;
+    } catch (_) {}
   }
 
   return socketIp || String(req?.socket?.remoteAddress || req?.ip || '').replace(/^::ffff:/, '').trim();

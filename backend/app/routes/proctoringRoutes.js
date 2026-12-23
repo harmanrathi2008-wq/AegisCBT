@@ -30,6 +30,7 @@ import { isEnrollmentCurrentlyActive } from '../../../services/paymentService.js
 import { isOpenPublishedExamFallbackAllowed } from '../../../services/examAccessFallback.js';
 import { isRedisConfigured, acquireDistributedLease } from '../../../services/distributedStore.js';
 import { resolveExamProctoringFlags } from '../../../src/lib/proctoringPolicy.js';
+import { purgeExpiredProctoringEvidence } from '../../../services/evidenceRetentionService.js';
 
 const router = express.Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1506,35 +1507,36 @@ router.post('/purge-expired', async (req, res) => {
       return res.status(403).json({ success: false, error: 'Super-admin privileges required to purge expired evidence.' });
     }
     const retentionDays = Math.max(1, Number(req.body?.retentionDays || process.env.PROCTORING_EVIDENCE_RETENTION_DAYS) || 30);
-    const cutoffIso = new Date(Date.now() - retentionDays * 86400 * 1000).toISOString();
+    const result = await purgeExpiredProctoringEvidence({
+      db,
+      retentionDays,
+      cloudinaryClient: cloudinary
+    });
 
-    const { data: deletedRows, error: delErr } = await db
-      .from('proctoring_events')
-      .delete()
-      .lt('occurred_at', cutoffIso)
-      .select('id');
-
-    if (delErr) {
-      return res.status(500).json({ success: false, error: 'Failed to purge expired proctoring evidence.' });
-    }
-
-    const purgedCount = Array.isArray(deletedRows) ? deletedRows.length : 0;
+    const { purgedCount, cutoffIso, counts, mediaDeletedCount } = result;
     enqueueSignedAudit(
       db,
       req,
       'PROCTORING_EVIDENCE_RETENTION_PURGE',
-      `Purged ${purgedCount} expired proctoring_events older than ${retentionDays} days (cutoff=${cutoffIso})`,
+      `Purged ${purgedCount} expired proctoring records (events=${counts.events}, evidence=${counts.evidence}, snapshots=${counts.snapshots}, faceSnapshots=${counts.faceSnapshots}, mediaDeleted=${mediaDeletedCount}) older than ${retentionDays} days (cutoff=${cutoffIso})`,
       req.user?.id || 'super_admin'
     );
     emitExamSecuritySignal(req, {
       alertType: 'EVIDENCE_RETENTION_PURGE',
       severity: 'low',
       threatScore: 10,
-      description: `Super-admin purged ${purgedCount} expired proctoring evidence rows older than ${retentionDays} days.`,
-      metadata: { retentionDays, cutoffIso, purgedCount }
+      description: `Super-admin purged ${purgedCount} expired proctoring records and ${mediaDeletedCount} backing media objects older than ${retentionDays} days.`,
+      metadata: { retentionDays, cutoffIso, purgedCount, counts, mediaDeletedCount }
     });
 
-    return res.json({ success: true, retentionDays, cutoffIso, purgedCount });
+    return res.json({
+      success: true,
+      retentionDays,
+      cutoffIso,
+      purgedCount,
+      counts,
+      mediaDeletedCount
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to execute evidence retention purge.' });
   }
@@ -1603,7 +1605,15 @@ export function createLiveKitWebhookHandler() {
     if (!apiSecret) {
       return res.status(503).json({ success: false, error: 'LIVEKIT_API_SECRET not configured.' });
     }
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const rawBody = Buffer.isBuffer(req.rawBodyBuffer)
+      ? req.rawBodyBuffer
+      : (Buffer.isBuffer(req.body) ? req.body : null);
+    if (!rawBody || rawBody.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Raw request body buffer is required for LiveKit webhook verification.'
+      });
+    }
     const verified = verifyLiveKitWebhookJwt(req.headers.authorization || '', rawBody, apiSecret);
     if (!verified.valid) {
       const isReplay = verified.reason === 'webhook_replay_detected';
@@ -1645,7 +1655,7 @@ export function createLiveKitWebhookHandler() {
 
     let event;
     try {
-      event = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8')) : req.body;
+      event = JSON.parse(rawBody.toString('utf8'));
     } catch (_) {
       return res.status(400).json({ success: false, error: 'Malformed webhook JSON payload.' });
     }

@@ -590,6 +590,7 @@ export class TelemetryReplayGuard {
     eventType = '',
     metadata = {},
     requireSignature = false,
+    advance = true,
     nowMs = Date.now()
   }) {
     if (!sessionId || !nonce) {
@@ -678,12 +679,14 @@ export class TelemetryReplayGuard {
     }
 
     const sequenceGap = Math.max(0, seqNum - state.lastSeq - 1);
-    if (sequenceGap > 0) {
-      this.metrics.sequenceGapsDetected += 1;
+    if (advance) {
+      if (sequenceGap > 0) {
+        this.metrics.sequenceGapsDetected += 1;
+      }
+      this.metrics.eventsAccepted += 1;
+      // Advance monotonic sequence watermark only after all checks pass
+      state.lastSeq = seqNum;
     }
-    this.metrics.eventsAccepted += 1;
-    // Advance monotonic sequence watermark only after all checks pass
-    state.lastSeq = seqNum;
     return {
       valid: true,
       sessionId: state.sessionId,
@@ -692,6 +695,25 @@ export class TelemetryReplayGuard {
       signatureVerified,
       verifiedWithEphemeralKey
     };
+  }
+
+  /**
+   * Commits an already-verified monotonic sequence watermark after external/distributed leases succeed.
+   */
+  commitAcceptedSequence({ studentId, examId, sessionId, acceptedSeq }) {
+    const key = `${String(studentId)}:${String(examId)}:${String(sessionId)}`;
+    const state = this.sessions.get(key);
+    const seqNum = Number(acceptedSeq);
+    if (!state || !Number.isInteger(seqNum) || seqNum <= state.lastSeq) {
+      return false;
+    }
+    const sequenceGap = Math.max(0, seqNum - state.lastSeq - 1);
+    if (sequenceGap > 0) {
+      this.metrics.sequenceGapsDetected += 1;
+    }
+    this.metrics.eventsAccepted += 1;
+    state.lastSeq = seqNum;
+    return true;
   }
 }
 

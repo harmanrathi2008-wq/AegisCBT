@@ -24,8 +24,8 @@
 ## 2. Exam-Hall NAT Rate Limiting
 
 Schools and coaching institutes routinely run 100–500 candidates behind a single campus NAT IP.
-- **Identity-weighted keying (`services/natAwareRateLimit.js`):** Auth, submission, and API limiters key primarily by verified **User ID / Application ID / Session Key** (e.g., 15 auth attempts/min per Application ID, 20 submit retries/30s per candidate).
-- **Generous shared-NAT IP ceilings:** IP-level fallbacks default to 400–600 req/min (configurable via `AUTH_NAT_IP_MAX_PER_MIN`, `API_NAT_IP_MAX_PER_MIN`) so an entire computer lab logging in at 09:00 or auto-submitting at 12:00 does not get locked out, while brute-force attacks against any single Application ID are tightly blocked.
+- **Identity-weighted keying (`services/natAwareRateLimit.js`):** Auth, submission, and API limiters key primarily by verified **User ID / Application ID / Session Key** (e.g., 15 auth attempts/min per identity when identified, 20 submit retries/30s per candidate).
+- **Generous shared-NAT IP ceilings:** Shared-NAT IP ceilings default to `API_NAT_IP_MAX_PER_MIN=2000`, `AUTH_NAT_IP_MAX_PER_MIN=3000`, `HEAVY_NAT_IP_MAX_PER_MIN=1000`, and `SUBMIT_NAT_IP_MAX_PER_30S=1500` (with local fallback dual-bucket defaults `ipMax=600` / `anonymousIpMax=90` in `services/natAwareRateLimit.js`, configurable via `.env`) so an entire computer lab logging in at 09:00 or auto-submitting at 12:00 does not get locked out, while brute-force attacks against any single Application ID remain tightly bounded.
 
 ---
 
@@ -91,7 +91,7 @@ A tested export and recovery path matters more to a school than an extra WAF rul
 ## 6. Student Privacy & Regional Data-Residency Obligations
 
 If you deploy AegisCBT for schools or minors, verify your legal obligations **before** enabling camera/face snapshots:
-- **India (DPDP Act 2023):** Students under 18 require verifiable parental/guardian consent before processing biometric/webcam data; define clear retention limits and provide data-erasure workflows.
-- **European Union (GDPR Art. 8 & Art. 9):** Facial imagery used for identity verification may qualify as special-category biometric data; host Supabase/Postgres and object storage in an EU region, minimize retention (e.g., auto-purge face snapshots 30 days after results finalize), and document lawful basis.
-- **United States (FERPA / COPPA):** Educational records and student PII must remain under institutional control with strict role isolation (RLS) and no unauthorized third-party AI training on student submissions.
+- **India (DPDP Act 2023):** Students under 18 require verifiable parental/guardian consent collected externally/at admission before processing biometric/webcam data (no built-in parental consent gate is enforced in code). `npm run evidence:purge`, `POST /api/proctoring/purge-expired`, and the worker-enabled periodic cleanup loop purge expired `proctoring_events`, `proctoring_evidence`, `proctor_snapshots`, `proctor_face_snapshots`, backing Cloudinary/Supabase Storage assets, and stale `snapshot_url`/`face_snapshot_url` references; `DELETE /api/admin/students/:id` also erases student media and Turso AI attachments.
+- **European Union (GDPR Art. 8 & Art. 9):** Facial imagery used for identity verification may qualify as special-category biometric data; host Supabase/Postgres and object storage in an EU region, minimize retention (`PROCTORING_EVIDENCE_RETENTION_DAYS=30`), and document lawful basis.
+- **United States (FERPA / COPPA):** Educational records and student PII must remain under institutional control with strict role isolation (RLS) and no unauthorized third-party AI training on student submissions. Note that `students.date_of_birth` is stored as ISO `DATE` (`YYYY-MM-DD`) when DOB fallback login is enabled; prefer `REQUIRE_STUDENT_OTP=true` for higher-assurance candidate login.
 - **Data Minimization:** You can run AegisCBT in **CBT-Only Mode** (`enable_proctoring = false`) with zero webcam, microphone, or biometric collection whenever institutional policy or student bandwidth prohibits video proctoring.

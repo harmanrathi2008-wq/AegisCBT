@@ -550,6 +550,75 @@ class TursoService {
   }
 
   /**
+   * Hard-delete all AI attachments, conversations, messages, usage, and uploaded assets
+   * for a deleted student (including backing Cloudinary authenticated images).
+   */
+  async purgeAllDataForStudent(studentIdOrIds, { cloudinaryClient = cloudinary } = {}) {
+    const validIds = this._assertStudentIds(studentIdOrIds);
+    const client = getTursoClient();
+    if (!client) {
+      return { ok: true, skipped: true, destroyedCount: 0 };
+    }
+
+    const lowerIds = validIds.map((id) => id.toLowerCase());
+    const placeholders = lowerIds.map(() => '?').join(', ');
+    const publicIdSet = new Set();
+
+    try {
+      const [attsRs, assetsRs] = await Promise.all([
+        client.execute({
+          sql: `SELECT cloudinary_public_id FROM ai_attachments WHERE LOWER(student_id) IN (${placeholders});`,
+          args: lowerIds
+        }),
+        client.execute({
+          sql: `SELECT cloudinary_public_id FROM ai_uploaded_assets WHERE LOWER(student_id) IN (${placeholders});`,
+          args: lowerIds
+        })
+      ]);
+      for (const r of [...(attsRs.rows || []), ...(assetsRs.rows || [])]) {
+        if (r?.cloudinary_public_id) publicIdSet.add(String(r.cloudinary_public_id).trim());
+      }
+
+      let destroyedCount = 0;
+      const failedRetryIds = [];
+      for (const pubId of publicIdSet) {
+        try {
+          if (cloudinaryClient?.uploader && typeof cloudinaryClient.uploader.destroy === 'function') {
+            await cloudinaryClient.uploader.destroy(pubId, { type: 'authenticated' });
+            destroyedCount += 1;
+          }
+        } catch (cErr) {
+          failedRetryIds.push({ pubId, error: cErr?.message || 'destroy_failed' });
+        }
+      }
+
+      await Promise.all([
+        client.execute({ sql: `DELETE FROM ai_attachments WHERE LOWER(student_id) IN (${placeholders});`, args: lowerIds }),
+        client.execute({ sql: `DELETE FROM ai_uploaded_assets WHERE LOWER(student_id) IN (${placeholders});`, args: lowerIds }),
+        client.execute({ sql: `DELETE FROM ai_usage WHERE LOWER(student_id) IN (${placeholders});`, args: lowerIds }),
+        client.execute({ sql: `DELETE FROM ai_cleanup_queue WHERE LOWER(student_id) IN (${placeholders});`, args: lowerIds }),
+        client.execute({
+          sql: `DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE LOWER(student_id) IN (${placeholders}));`,
+          args: lowerIds
+        })
+      ]);
+      await client.execute({ sql: `DELETE FROM ai_conversations WHERE LOWER(student_id) IN (${placeholders});`, args: lowerIds });
+
+      for (const failed of failedRetryIds) {
+        await client.execute({
+          sql: `INSERT INTO ai_cleanup_queue (id, cloudinary_public_id, student_id, status, error_message) VALUES (?, ?, ?, 'PENDING', ?);`,
+          args: [`clean_${crypto.randomUUID()}`, failed.pubId, validIds[0], failed.error]
+        });
+      }
+
+      return { ok: true, destroyedCount, queuedRetries: failedRetryIds.length };
+    } catch (err) {
+      console.error('[Turso Service] Error purging deleted student AI data:', err.message);
+      return { ok: false, error: err.message };
+    }
+  }
+
+  /**
    * Get total number of user doubt questions asked today by an authenticated student.
    * Supports multiple case-insensitive identifier aliases (UUID, email, application_id, roll_no)
    * and anchors counting to explicit sinceTimestamp or current IST midnight (00:00:00 IST).

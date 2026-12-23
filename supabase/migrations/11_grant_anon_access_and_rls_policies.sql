@@ -85,18 +85,17 @@ DROP POLICY IF EXISTS "Allow anon all support_tickets" ON public.support_tickets
 CREATE POLICY "Allow anon all support_tickets" ON public.support_tickets FOR ALL TO anon, authenticated USING (true);
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.support_tickets TO anon, authenticated;
 
--- 12. AI Chats / Conversations Tables
-ALTER TABLE IF EXISTS public.ai_chats ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow anon all ai_chats" ON public.ai_chats;
-CREATE POLICY "Allow anon all ai_chats" ON public.ai_chats FOR ALL TO anon, authenticated USING (true);
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_chats TO anon, authenticated;
-
-ALTER TABLE IF EXISTS public.ai_conversations ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow anon all ai_conversations" ON public.ai_conversations;
-CREATE POLICY "Allow anon all ai_conversations" ON public.ai_conversations FOR ALL TO anon, authenticated USING (true);
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_conversations TO anon, authenticated;
-
-ALTER TABLE IF EXISTS public.ai_messages ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow anon all ai_messages" ON public.ai_messages;
-CREATE POLICY "Allow anon all ai_messages" ON public.ai_messages FOR ALL TO anon, authenticated USING (true);
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_messages TO anon, authenticated;
+-- 12. AI Chats / Conversations Tables (optional Postgres compatibility only; Turso holds AI chats)
+DO $$
+DECLARE
+  ai_tbl TEXT;
+BEGIN
+  FOREACH ai_tbl IN ARRAY ARRAY['ai_chats', 'ai_conversations', 'ai_messages'] LOOP
+    IF to_regclass('public.' || ai_tbl) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', ai_tbl);
+      EXECUTE format('DROP POLICY IF EXISTS "Allow anon all %I" ON public.%I', ai_tbl, ai_tbl);
+      EXECUTE format('CREATE POLICY "Allow anon all %I" ON public.%I FOR ALL TO anon, authenticated USING (true)', ai_tbl, ai_tbl);
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO anon, authenticated', ai_tbl);
+    END IF;
+  END LOOP;
+END $$;

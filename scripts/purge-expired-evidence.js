@@ -11,8 +11,19 @@
 
 import dotenv from 'dotenv';
 import { createClient } from '@supabase/supabase-js';
+import { v2 as cloudinary } from 'cloudinary';
+import { purgeExpiredProctoringEvidence } from '../services/evidenceRetentionService.js';
 
 dotenv.config();
+
+if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true
+  });
+}
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -30,45 +41,27 @@ if (!supabaseUrl || !serviceRoleKey) {
   process.exit(1);
 }
 
-const cutoffIso = new Date(Date.now() - retentionDays * 86400 * 1000).toISOString();
 const db = createClient(supabaseUrl, serviceRoleKey);
 
 async function run() {
-  const { count, error: countErr } = await db
-    .from('proctoring_events')
-    .select('id', { count: 'exact', head: true })
-    .lt('occurred_at', cutoffIso);
+  const result = await purgeExpiredProctoringEvidence({
+    db,
+    retentionDays,
+    cloudinaryClient: cloudinary,
+    dryRun,
+    logger: console
+  });
 
-  if (countErr) {
-    console.error('[evidence:purge] Count query failed:', countErr.message);
-    process.exit(1);
-  }
-
-  console.log(`[evidence:purge] Retention policy: ${retentionDays} days (cutoff: ${cutoffIso})`);
-  console.log(`[evidence:purge] Matching expired proctoring_events rows: ${count ?? 0}`);
-
+  console.log(`[evidence:purge] Retention policy: ${result.retentionDays} days (cutoff: ${result.cutoffIso})`);
+  console.log(
+    `[evidence:purge] ${dryRun ? 'Matching expired' : 'Purged'} records — ` +
+    `events=${result.counts.events}, evidence=${result.counts.evidence}, ` +
+    `snapshots=${result.counts.snapshots}, faceSnapshots=${result.counts.faceSnapshots}, ` +
+    `mediaPlanned=${result.mediaAssetsPlanned}, mediaDeleted=${result.mediaDeletedCount}`
+  );
   if (dryRun) {
-    console.log('[evidence:purge] Dry-run complete. Re-run without --dry-run to delete expired rows.');
-    return;
+    console.log('[evidence:purge] Dry-run complete. Re-run without --dry-run to delete expired rows and media.');
   }
-
-  if (!count) {
-    console.log('[evidence:purge] Nothing to purge.');
-    return;
-  }
-
-  const { data: deleted, error: delErr } = await db
-    .from('proctoring_events')
-    .delete()
-    .lt('occurred_at', cutoffIso)
-    .select('id');
-
-  if (delErr) {
-    console.error('[evidence:purge] Delete failed:', delErr.message);
-    process.exit(1);
-  }
-
-  console.log(`[evidence:purge] Purged ${Array.isArray(deleted) ? deleted.length : 0} expired proctoring_events rows.`);
 }
 
 run().catch((err) => {

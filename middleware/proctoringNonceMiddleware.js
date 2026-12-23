@@ -433,7 +433,8 @@ export function createProctoringNonceValidatorMiddleware({
           secret: legacySecret,
           eventType: creds.eventType,
           metadata: creds.metadata,
-          requireSignature: Boolean(creds.signature) || requireSignatureMode
+          requireSignature: Boolean(creds.signature) || requireSignatureMode,
+          advance: false
         });
 
         if (!replayCheck.valid) {
@@ -453,7 +454,8 @@ export function createProctoringNonceValidatorMiddleware({
           });
         }
 
-        // Consume every sequence through the shared lease when configured.
+        // Acquire the distributed sequence lease BEFORE mutating local lastSeq so
+        // transient 503 REPLAY_STORE_UNAVAILABLE outages never poison client retries.
         const seqFresh = await consumeSingleUseToken(
           SEQ_LEASE_PREFIX,
           `${studentId}:${creds.examId}:${creds.sessionId}:${replayCheck.acceptedSeq}`,
@@ -480,6 +482,15 @@ export function createProctoringNonceValidatorMiddleware({
             success: false,
             code: 'REPLAY_DETECTED',
             error: `Sequence number ${replayCheck.acceptedSeq} was already consumed on another instance.`
+          });
+        }
+
+        if (typeof guard.commitAcceptedSequence === 'function') {
+          guard.commitAcceptedSequence({
+            studentId,
+            examId: creds.examId,
+            sessionId: creds.sessionId,
+            acceptedSeq: replayCheck.acceptedSeq
           });
         }
 

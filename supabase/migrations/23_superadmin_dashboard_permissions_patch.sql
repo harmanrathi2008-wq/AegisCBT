@@ -1,23 +1,22 @@
 -- Migration 23: Superadmin Dashboard & Portal Database Permissions & Grants Patch
 
--- 1. Grant table privileges on all administrative & candidate management tables to anon and authenticated roles
-GRANT ALL ON TABLE public.students TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.exams TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.questions TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.exam_results TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.proctor_locks TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.support_tickets TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.audit_logs TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.signed_audit_logs TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.batches TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.batch_announcements TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.batch_study_materials TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.student_batch_enrollments TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.exam_late_requests TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.firewall_rules TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.mail_logs TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.personal_assignments TO anon, authenticated, service_role;
-GRANT ALL ON TABLE public.session_activity TO anon, authenticated, service_role;
+-- 1. Grant table privileges on existing administrative & candidate management tables safely
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'students', 'exams', 'questions', 'exam_results', 'proctor_locks',
+    'support_tickets', 'audit_logs', 'signed_audit_logs', 'batches',
+    'batch_announcements', 'batch_study_materials', 'student_batch_enrollments',
+    'exam_late_requests', 'firewall_rules', 'mail_logs', 'personal_assignments',
+    'session_activity'
+  ] LOOP
+    IF to_regclass('public.' || tbl) IS NOT NULL THEN
+      EXECUTE format('GRANT ALL ON TABLE public.%I TO anon, authenticated, service_role', tbl);
+    END IF;
+  END LOOP;
+END $$;
 
 -- 2. Ensure RLS is enabled with permissive administrative fallback policies
 ALTER TABLE public.proctor_locks ENABLE ROW LEVEL SECURITY;

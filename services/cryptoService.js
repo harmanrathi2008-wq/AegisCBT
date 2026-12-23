@@ -52,14 +52,24 @@ const keys = {
 
 // Load pepper and audit secret with strict production validation
 export const getSecret = (envVar, devSlot = 'default') => {
-  if (process.env[envVar] && process.env[envVar].trim() !== '') {
-    return process.env[envVar].trim();
+  const inProd = process.env.NODE_ENV === 'production';
+  const explicitVal = process.env[envVar] && process.env[envVar].trim() !== '' ? process.env[envVar].trim() : '';
+  if (explicitVal) {
+    if (
+      inProd &&
+      envVar === 'AUDIT_SECRET' &&
+      process.env.SUPER_ADMIN_SECRET &&
+      explicitVal === process.env.SUPER_ADMIN_SECRET.trim()
+    ) {
+      throw new Error('[CRITICAL SECURITY CONFIGURATION] AUDIT_SECRET must be distinct from SUPER_ADMIN_SECRET in production.');
+    }
+    return explicitVal;
+  }
+  if (inProd) {
+    throw new Error(`[CRITICAL SECURITY CONFIGURATION] Mandatory production secret ${envVar} is missing.`);
   }
   if (envVar === 'AUDIT_SECRET' && process.env.SUPER_ADMIN_SECRET && process.env.SUPER_ADMIN_SECRET.trim() !== '') {
     return process.env.SUPER_ADMIN_SECRET.trim();
-  }
-  if (isProduction) {
-    throw new Error(`[CRITICAL SECURITY CONFIGURATION] Mandatory production secret ${envVar} is missing.`);
   }
   const saSecret = (process.env.SUPER_ADMIN_SECRET || '').trim();
   return saSecret || getEphemeralProcessSecret(`secret:${envVar}:${devSlot}`);
