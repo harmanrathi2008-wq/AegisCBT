@@ -160,7 +160,17 @@ export async function issueProctoringSessionNonce({
     const state = guard.getSessionState({ studentId, examId, sessionId: issued.sessionId });
     if (state) {
       const ttlSec = Math.max(60, Math.ceil((state.expiresAt - nowMs) / 1000));
-      await distributedSetJson(sessionStoreKey(studentId, examId, issued.sessionId), state, ttlSec).catch(() => {});
+      try {
+        await distributedSetJson(sessionStoreKey(studentId, examId, issued.sessionId), state, ttlSec);
+      } catch (redisErr) {
+        console.warn('[ProctoringNonce] Failed to persist session nonce state to Redis:', redisErr?.message || redisErr);
+        if (process.env.NODE_ENV === 'production') {
+          const err = new Error('Proctoring session persistence store unavailable.');
+          err.status = 503;
+          err.code = 'PROCTORING_NONCE_STORE_UNAVAILABLE';
+          throw err;
+        }
+      }
     }
   }
 
@@ -498,7 +508,9 @@ export function createProctoringNonceValidatorMiddleware({
           const updatedState = guard.getSessionState({ studentId, examId: creds.examId, sessionId: creds.sessionId });
           if (updatedState) {
             const ttlSec = Math.max(60, Math.ceil((updatedState.expiresAt - Date.now()) / 1000));
-            distributedSetJson(sessionStoreKey(studentId, creds.examId, creds.sessionId), updatedState, ttlSec).catch(() => {});
+            distributedSetJson(sessionStoreKey(studentId, creds.examId, creds.sessionId), updatedState, ttlSec).catch((redisErr) => {
+              console.warn('[ProctoringNonce] Failed to replicate accepted sequence state to Redis:', redisErr?.message || redisErr);
+            });
           }
         }
 

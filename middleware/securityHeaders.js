@@ -136,6 +136,8 @@ const helmetMiddleware = helmet({
       baseUri: ["'self'"],
       formAction: ["'self'", "https://api.razorpay.com", "https://checkout.razorpay.com", "https://payments.cashfree.com", "https://checkout.stripe.com"],
       objectSrc: ["'none'"],
+      reportUri: ["/api/csp-report"],
+      reportTo: ["csp-endpoint"],
       upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null
     },
   },
@@ -243,6 +245,8 @@ export const configureSecurityHeaders = (req, res, next) => {
       'x-stepup-secret'
     ];
 
+    res.setHeader('Reporting-Endpoints', 'csp-endpoint="/api/csp-report"');
+
     for (const h of SENSITIVE_SECRET_HEADERS) {
       res.removeHeader(h);
     }
@@ -263,7 +267,9 @@ export const configureSecurityHeaders = (req, res, next) => {
     // Intercept res.writeHead to sanitize headers for all status codes (2xx, 3xx redirects, 4xx, 5xx)
     const originalWriteHead = res.writeHead.bind(res);
     res.writeHead = function (statusCode, ...args) {
-      for (const h of SENSITIVE_SECRET_HEADERS) {
+      res.setHeader('Reporting-Endpoints', 'csp-endpoint="/api/csp-report"');
+
+    for (const h of SENSITIVE_SECRET_HEADERS) {
         try { res.removeHeader(h); } catch (_) {}
       }
       try {

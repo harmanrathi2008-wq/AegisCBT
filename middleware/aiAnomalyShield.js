@@ -132,14 +132,21 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         path.startsWith('/api/webrtc') ||
         path.startsWith('/api/subjective-paper/')
       );
+      const hasActiveExamSessionToken = Boolean(
+        req.user?.tokenType === 'exam_session' ||
+        String(req.headers['x-exam-session-token'] || '').trim().length >= 20 ||
+        String(req.body?.examSessionToken || '').trim().length >= 20 ||
+        String(req.cookies?.hrta_exam_session_token || '').trim().length >= 20
+      );
+      const allowExamPassThrough = isExamDeliveryPath && hasActiveExamSessionToken;
 
-      const enforcementAction = isExamDeliveryPath ? 'DETECTED_ALLOWED_THROUGH' : 'BLOCKED';
+      const enforcementAction = allowExamPassThrough ? 'DETECTED_ALLOWED_THROUGH' : 'BLOCKED';
       req._aegisThreatLogged = true;
       pushSecurityEvent({
         severity: 'critical',
         alert_type: 'AI_ANOMALY_HIGH',
         threat_score: Math.max(88, risk.score),
-        description: `AI Predict Layer ${isExamDeliveryPath ? 'detected high-risk request (allowed-through for availability)' : 'blocked high-risk request'} (${risk.score}/100) on ${path}: ${risk.reasons.join(', ')}`,
+        description: `AI Predict Layer ${allowExamPassThrough ? 'detected high-risk request (allowed-through for verified exam session)' : 'blocked high-risk request'} (${risk.score}/100) on ${path}: ${risk.reasons.join(', ')}`,
         ip_address: ip,
         metadata: {
           path,
@@ -147,7 +154,7 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
           score: risk.score,
           reasons: risk.reasons,
           action: enforcementAction,
-          blocked: !isExamDeliveryPath
+          blocked: !allowExamPassThrough
         }
       });
 
@@ -161,7 +168,7 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         });
       }
 
-      if (isExamDeliveryPath) {
+      if (allowExamPassThrough) {
         anomalyStats.allowedThroughCriticalCount += 1;
         return next();
       }

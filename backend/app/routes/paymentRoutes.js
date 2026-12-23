@@ -74,7 +74,7 @@ export function createPaymentRoutes(deps) {
     return withDistributedLock(`checkout:${String(key)}`, fn, {
       ttlSeconds: 20,
       waitTimeoutMs: 5000,
-      failOpenOnRedisError: true
+      failOpenOnRedisError: process.env.NODE_ENV !== 'production'
     });
   }
 

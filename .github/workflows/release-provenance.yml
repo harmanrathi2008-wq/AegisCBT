@@ -1,0 +1,95 @@
+name: Release Provenance, SBOM & Signing
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  packages: write
+
+jobs:
+  sbom-and-provenance:
+    name: CycloneDX SBOM & SLSA Provenance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies safely
+        run: npm ci --ignore-scripts
+
+      - name: Generate CycloneDX SBOM (bom.json)
+        run: npx --yes @cyclonedx/cyclonedx-npm@1.19.3 --output-file bom.json --spec-version 1.5
+
+      - name: Build production frontend bundle
+        run: npm run build
+
+      - name: Package release artifact archive
+        run: tar -czf aegiscbt-release.tar.gz dist/ server.js package.json package-lock.json bom.json
+
+      - name: Generate SLSA Build Provenance Attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            aegiscbt-release.tar.gz
+            bom.json
+
+      - name: Upload SBOM & Release Archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegiscbt-sbom-and-release
+          path: |
+            bom.json
+            aegiscbt-release.tar.gz
+
+  container-sign-verify:
+    name: Container Build & Cosign Verification
+    runs-on: ubuntu-latest
+    needs: sbom-and-provenance
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Build Docker image (no push on dispatch)
+        id: build
+        run: |
+          IMAGE_TAG="aegiscbt:${GITHUB_SHA::12}"
+          docker build -t "$IMAGE_TAG" .
+          echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Dockerfile HEALTHCHECK & non-root USER
+        run: |
+          docker inspect "${{ steps.build.outputs.image_tag }}" --format='User={{.Config.User}} Healthcheck={{json .Config.Healthcheck}}'
+          test -n "$(docker inspect "${{ steps.build.outputs.image_tag }}" --format='{{.Config.User}}')"
+
+  apk-signature-check:
+    name: Android APK Integrity Verification
+    runs-on: ubuntu-latest
+    if: hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Android SDK build-tools
+        uses: android-actions/setup-android@v3
+
+      - name: Verify release APK signature with apksigner
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+          done

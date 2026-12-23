@@ -325,6 +325,13 @@ const StudentResults = () => {
         const resultId = queryParams.get('resultId');
         const token = queryParams.get('token');
 
+        if (token && typeof window !== 'undefined' && window.history?.replaceState) {
+          queryParams.delete('token');
+          const remainingQuery = queryParams.toString();
+          const scrubbedUrl = `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ''}${window.location.hash || ''}`;
+          window.history.replaceState(null, '', scrubbedUrl);
+        }
+
         if (!resultId || resultId === 'undefined' || resultId === 'null') {
           setIsBlocked(true);
           setErrorMessage('Access Denied: Result ID is required.');

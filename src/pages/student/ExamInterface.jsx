@@ -977,7 +977,6 @@ export default function ExamInterface() {
           clockOffsetKnownRef.current = true;
         }
 
-        localStorage.setItem(deadlineKey, deadlineMs.toString());
         sessionStorage.setItem(deadlineKey, deadlineMs.toString());
         deadlineMsRef.current = deadlineMs;
         const initialRemaining = Math.max(0, Math.floor((deadlineMs - (Date.now() + clockOffsetMsRef.current)) / 1000));
@@ -2268,13 +2267,12 @@ export default function ExamInterface() {
     
     // Always trust an already-loaded deadlineMsRef (including an expired server draft deadline)
     if (!deadlineMsRef.current || isNaN(deadlineMsRef.current)) {
-      const savedDeadline = localStorage.getItem(deadlineKey) || sessionStorage.getItem(deadlineKey);
+      const savedDeadline = sessionStorage.getItem(deadlineKey);
       const parsed = savedDeadline ? parseInt(savedDeadline, 10) : null;
       if (parsed && !isNaN(parsed)) {
         deadlineMsRef.current = parsed;
       } else {
         deadlineMsRef.current = Date.now() + durationMins * 60 * 1000;
-        localStorage.setItem(deadlineKey, deadlineMsRef.current.toString());
         sessionStorage.setItem(deadlineKey, deadlineMsRef.current.toString());
       }
     }

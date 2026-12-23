@@ -121,6 +121,59 @@ jobs:
             'created_at', now()
           )));
           RESET ROLE;
+          DO $$
+          DECLARE
+            tbl TEXT;
+            row_cnt BIGINT;
+            unsafe_definer_cnt INTEGER;
+          BEGIN
+            -- Verify zero SECURITY DEFINER functions in public lack pinned search_path
+            SELECT count(*) INTO unsafe_definer_cnt
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.prosecdef = true
+              AND (p.proconfig IS NULL OR NOT EXISTS (
+                SELECT 1 FROM unnest(p.proconfig) cfg WHERE cfg LIKE 'search_path=%'
+              ));
+            IF unsafe_definer_cnt > 0 THEN
+              RAISE EXCEPTION 'Detected % SECURITY DEFINER functions without pinned search_path', unsafe_definer_cnt;
+            END IF;
+
+            -- Negative RLS tests as anon and authenticated roles
+            SET LOCAL ROLE anon;
+            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'payment_orders', 'proctor_snapshots'] LOOP
+              BEGIN
+                EXECUTE format('SELECT count(*) FROM public.%I', tbl) INTO row_cnt;
+                IF row_cnt > 0 THEN
+                  RAISE EXCEPTION 'RLS leak: anon role read % rows from public.%', row_cnt, tbl;
+                END IF;
+              EXCEPTION WHEN insufficient_privilege THEN
+                NULL;
+              END;
+            END LOOP;
+
+            BEGIN
+              INSERT INTO public.students (id, application_id, full_name)
+              VALUES ('30000000-0000-4000-8000-000000000099', 'ANON-ATTACK', 'Anon Attacker');
+              RAISE EXCEPTION 'RLS failure: anon role inserted into public.students';
+            EXCEPTION WHEN insufficient_privilege THEN
+              NULL;
+            END;
+
+            SET LOCAL ROLE authenticated;
+            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'payment_orders', 'proctor_snapshots'] LOOP
+              BEGIN
+                EXECUTE format('SELECT count(*) FROM public.%I', tbl) INTO row_cnt;
+                IF row_cnt > 0 THEN
+                  RAISE EXCEPTION 'RLS leak: unauthenticated-claim authenticated role read % rows from public.%', row_cnt, tbl;
+                END IF;
+              EXCEPTION WHEN insufficient_privilege THEN
+                NULL;
+              END;
+            END LOOP;
+            RESET ROLE;
+          END $$;
           SQL
 
       - name: Verify all backend & security module syntax

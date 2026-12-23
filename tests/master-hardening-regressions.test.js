@@ -191,7 +191,7 @@ test('route and migration regressions preserve the hardening requirements', () =
   assert.match(server, /canonicalLockKey\s*=\s*cleanAppId\.toLowerCase\(\)\.replace\(\/\[\^a-z0-9\]\/g, ''\)/);
   assert.match(server, /PROCTOR_LOCK_IMMUTABLE/);
   assert.match(server, /timeSpent total exceeds the server-authoritative attempt duration/);
-  assert.match(server, /trustedOrigin && !hasCsrfHeader|!trustedOrigin \|\| !hasCsrfHeader/);
+  assert.match(server, /Valid subjective upload token or authenticated session required/);
   assert.match(migration, /increment_persistent_otp_attempts/);
   assert.match(migration, /Service role full access on active_visitor_sessions/);
   assert.match(migration, /prevent_proctor_lock_downgrade/);

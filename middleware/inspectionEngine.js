@@ -417,6 +417,42 @@ export function hrtaWafInspectionMiddleware(req, res, next) {
     }
   }
 
+function inspectExemptedFieldsForXssAndProto(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    const sample = value.slice(0, 8192);
+    if (/<script\b[^>]*>|javascript\s*:|on(?:error|load|click|mouseover|focus)\s*=/i.test(sample)) {
+      return {
+        type: 'XSS_EXEMPT_FIELD',
+        ruleName: 'EXEMPT_FIELD_SCRIPT_INJECTION',
+        payload: sample.slice(0, 160)
+      };
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < Math.min(value.length, 200); i += 1) {
+      const hit = inspectExemptedFieldsForXssAndProto(value[i], depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return {
+          type: 'PROTOTYPE_POLLUTION',
+          ruleName: 'EXEMPT_FIELD_PROTO_POLLUTION',
+          payload: key
+        };
+      }
+      const hit = inspectExemptedFieldsForXssAndProto(value[key], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
   // 3. Inspect Request Body Payload (skip raw Buffer bodies — e.g. HMAC-authenticated payment webhooks)
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
     let bodyToInspect = req.body;
@@ -450,6 +486,7 @@ export function hrtaWafInspectionMiddleware(req, res, next) {
       cleanPath.startsWith('/api/admin/study-materials') ||
       cleanPath.startsWith('/api/questions')
     );
+    const hasExemptions = isExamSubmission || isAiDoubtChat || isStudentFreeText || isAuthoringRoute;
     if (isExamSubmission) {
       const { answers, finalAnswers, reason, note, ...rest } = req.body;
       bodyToInspect = rest;
@@ -465,6 +502,23 @@ export function hrtaWafInspectionMiddleware(req, res, next) {
         instructions, body, message, reply, notes, questions, ...rest
       } = req.body;
       bodyToInspect = rest;
+    }
+
+    if (hasExemptions) {
+      const lightweightThreat = inspectExemptedFieldsForXssAndProto(req.body);
+      if (lightweightThreat) {
+        enforceWafThreat(req, clientIp, lightweightThreat.type, `Dangerous script/prototype payload in exempted body on ${req.path}`, {
+          path: req.originalUrl,
+          threatPayload: lightweightThreat.payload,
+          ruleName: lightweightThreat.ruleName
+        }, false);
+
+        return res.status(403).json({
+          error: 'Security Violation',
+          message: 'Request blocked due to malicious script or prototype-pollution payload.',
+          code: 'HRTA_WAF_BLOCKED'
+        });
+      }
     }
 
     const threat = inspectPayload(bodyToInspect);

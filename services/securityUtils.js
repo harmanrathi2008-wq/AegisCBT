@@ -1003,6 +1003,7 @@ export function sanitizeStudentForPublicReview(student) {
   if (!student || typeof student !== 'object') return student;
   const withoutSecrets = sanitizeStudentForCandidate(student);
   const {
+    id: _id,
     email: _email,
     phone: _phone,
     mobile: _mobile,
@@ -1014,6 +1015,14 @@ export function sanitizeStudentForPublicReview(student) {
     parent_phone: _pphone,
     parent_email: _pemail,
     user_id: _uid,
+    photo_url: _photoUrl,
+    avatar_url: _avatarUrl,
+    profile_photo_url: _profilePhotoUrl,
+    passport_photo_url: _passportPhotoUrl,
+    snapshot_url: _snapshotUrl,
+    id_card_url: _idCardUrl,
+    roll_no: _rollNo,
+    category: _category,
     ...publicSafe
   } = withoutSecrets;
   return publicSafe;
@@ -1049,21 +1058,34 @@ export function deriveScopedHmacKey(masterSecret, purposeTag) {
     .digest();
 }
 
-export function signScorecardAccessToken(resultId, masterSecret) {
+export function signScorecardAccessToken(resultId, masterSecret, ttlSeconds = 1800) {
   if (!resultId || !masterSecret) return '';
-  const subKey = deriveScopedHmacKey(masterSecret, 'SCORECARD_TOKEN_V2');
-  const sig = crypto.createHmac('sha256', subKey).update(`SCORECARD:${String(resultId).trim()}`).digest('hex');
-  return `v2.${sig}`;
+  const safeTtl = Math.min(Math.max(Number(ttlSeconds) || 1800, 60), 3600);
+  const expMs = Date.now() + safeTtl * 1000;
+  const subKey = deriveScopedHmacKey(masterSecret, 'SCORECARD_TOKEN_V3');
+  const sig = crypto
+    .createHmac('sha256', subKey)
+    .update(`SCORECARD_V3:${String(resultId).trim()}:${expMs}`)
+    .digest('hex');
+  return `v3.${expMs}.${sig}`;
 }
 
-export function verifyScorecardAccessToken(token, resultId, masterSecret) {
+export function verifyScorecardAccessToken(token, resultId, masterSecret, { nowMs = Date.now() } = {}) {
   if (!token || typeof token !== 'string' || !resultId || !masterSecret) return false;
   const trimmed = token.trim();
-  const expectedV2 = signScorecardAccessToken(resultId, masterSecret);
-  if (trimmed.startsWith('v2.') && timingSafeStringEqual(trimmed, expectedV2)) {
-    return true;
+  const match = /^v3\.(\d{10,16})\.([a-f0-9]{64})$/i.exec(trimmed);
+  if (!match) return false;
+  const expMs = Number(match[1]);
+  const providedSig = match[2].toLowerCase();
+  if (!Number.isSafeInteger(expMs) || expMs <= nowMs) {
+    return false;
   }
-  return false;
+  const subKey = deriveScopedHmacKey(masterSecret, 'SCORECARD_TOKEN_V3');
+  const expectedSig = crypto
+    .createHmac('sha256', subKey)
+    .update(`SCORECARD_V3:${String(resultId).trim()}:${expMs}`)
+    .digest('hex');
+  return timingSafeStringEqual(providedSig, expectedSig);
 }
 
 /**
