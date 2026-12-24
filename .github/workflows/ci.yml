@@ -88,7 +88,14 @@ jobs:
             ] LOOP
               IF has_function_privilege('anon', fn_sig, 'EXECUTE')
                  OR has_function_privilege('authenticated', fn_sig, 'EXECUTE')
-                 OR has_function_privilege('PUBLIC', fn_sig, 'EXECUTE') THEN
+                 OR EXISTS (
+                   SELECT 1
+                   FROM pg_proc p
+                   CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+                   WHERE p.oid = to_regprocedure(fn_sig)
+                     AND acl.grantee = 0
+                     AND acl.privilege_type = 'EXECUTE'
+                 ) THEN
                 RAISE EXCEPTION 'Unsafe EXECUTE privilege remains on %', fn_sig;
               END IF;
             END LOOP;

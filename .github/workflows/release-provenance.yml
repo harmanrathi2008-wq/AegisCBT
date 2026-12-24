@@ -79,15 +79,25 @@ jobs:
   apk-signature-check:
     name: Android APK Integrity Verification
     runs-on: ubuntu-latest
-    if: hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Check for release APKs
+        id: check-apks
+        run: |
+          if compgen -G "android/app/build/outputs/apk/release/*.apk" > /dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Android SDK build-tools
+        if: steps.check-apks.outputs.found == 'true'
         uses: android-actions/setup-android@v3
 
       - name: Verify release APK signature with apksigner
+        if: steps.check-apks.outputs.found == 'true'
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           for apk in android/app/build/outputs/apk/release/*.apk; do

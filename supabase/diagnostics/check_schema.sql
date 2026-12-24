@@ -51,7 +51,12 @@ SELECT
   p.oid::regprocedure::text AS function_signature,
   p.prosecdef AS security_definer,
   p.proconfig AS function_config,
-  has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS public_exec,
+  EXISTS (
+    SELECT 1
+    FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) acl
+    WHERE acl.grantee = 0
+      AND acl.privilege_type = 'EXECUTE'
+  ) AS public_exec,
   CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
     THEN has_function_privilege('anon', p.oid, 'EXECUTE') ELSE NULL END AS anon_exec,
   CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
