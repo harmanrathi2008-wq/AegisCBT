@@ -17,9 +17,72 @@ const anomalyStats = {
   lastError: null
 };
 
-function extractInspectableBodySnippet(body) {
+const SENSITIVE_PII_KEY_RE = /(?:^|[_-])(email|mail|phone|mobile|contact|dob|date_of_birth|birth|password|passwd|pwd|otp|pin|totp|mfa|token|secret|answers|responses?|aadhaar|pan|ssn|address|guardian|parent|father|mother|full_name|imageData|faceSnapshot|pdfData|pdfBase64|audioData|fileData|croppedImage)(?:$|[_-])/i;
+const SENSITIVE_SKIP_ROUTE_PREFIXES = [
+  '/api/send-',
+  '/api/verify-otp',
+  '/api/verify-mfa',
+  '/api/apply-student',
+  '/api/submit-exam',
+  '/api/student/profile',
+  '/api/student/login',
+  '/api/admin/login',
+  '/api/login',
+  '/api/payment',
+  '/api/razorpay',
+  '/api/cashfree',
+  '/api/stripe',
+  '/api/consent/',
+  '/api/mobile-upload',
+  '/api/subjective-paper/upload'
+];
+
+export function shouldSkipDeepInspectionPath(rawPath = '') {
+  const clean = String(rawPath || '/').split('?')[0].toLowerCase();
+  return SENSITIVE_SKIP_ROUTE_PREFIXES.some((prefix) => clean.startsWith(prefix));
+}
+
+function scrubStringPii(raw) {
+  return String(raw)
+    .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]')
+    .replace(/(?:\+?\d[\d\s\-()]{7,}\d)/g, '[REDACTED_PHONE]');
+}
+
+export function scrubPiiForInspection(value, keyName = '', depth = 0) {
+  if (depth > 4) return '[MAX_DEPTH_REDACTED]';
+  if (keyName && SENSITIVE_PII_KEY_RE.test(keyName)) {
+    return '[REDACTED]';
+  }
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    if (value.startsWith('data:image/') || value.startsWith('data:application/pdf')) {
+      return '[REDACTED_MEDIA]';
+    }
+    return scrubStringPii(value).slice(0, 512);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((item) => scrubPiiForInspection(item, keyName, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out = Object.create(null);
+    let count = 0;
+    for (const [k, v] of Object.entries(value)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (++count > 40) break;
+      out[k] = scrubPiiForInspection(v, k, depth + 1);
+    }
+    return out;
+  }
+  return '[REDACTED]';
+}
+
+export function extractInspectableBodySnippet(body, rawPath = '') {
   if (!body || typeof body !== 'object') return '';
-  if (Buffer.isBuffer(body)) return body.toString('utf8').slice(0, 4096);
+  if (shouldSkipDeepInspectionPath(rawPath)) return '';
+  if (Buffer.isBuffer(body)) return '';
   const safeFields = new Map();
   for (const [k, v] of Object.entries(body)) {
     if (
@@ -39,7 +102,7 @@ function extractInspectableBodySnippet(body) {
     if (typeof v === 'string' && (v.startsWith('data:image/') || v.startsWith('data:application/pdf'))) {
       continue;
     }
-    safeFields.set(k, v);
+    safeFields.set(k, scrubPiiForInspection(v, k, 0));
   }
   try {
     return JSON.stringify(Object.fromEntries(safeFields)).slice(0, 4096);
@@ -71,7 +134,7 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
       req.body?.application_id ||
       req.body?.phone ||
       '';
-    const rawBodyString = extractInspectableBodySnippet(req.body);
+    const rawBodyString = extractInspectableBodySnippet(req.body, path);
 
     const isExamContinuityPath = (
       path === '/api/exam-heartbeat' ||
@@ -105,7 +168,12 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         metadata: { path, method: req.method, score: risk.score, reasons: risk.reasons, action: 'DETECTED_ALLOWED_THROUGH', blocked: false }
       });
 
-      if (rawBodyString && risk.reasons.some((r) => r.startsWith('PAYLOAD_OBFUSCATION_HEURISTIC'))) {
+      if (
+        process.env.ENABLE_AI_DEEP_INSPECTION === 'true' &&
+        rawBodyString &&
+        !shouldSkipDeepInspectionPath(path) &&
+        risk.reasons.some((r) => r.startsWith('PAYLOAD_OBFUSCATION_HEURISTIC'))
+      ) {
         enqueueAiDeepInspection({
           ip,
           path,

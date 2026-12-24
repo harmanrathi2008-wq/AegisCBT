@@ -72,8 +72,8 @@ const helmetMiddleware = helmet({
         "https://js.stripe.com"
       ],
       scriptSrcAttr: ["'none'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      styleSrcElem: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      styleSrcElem: ["'self'", "'unsafe-inline'"],
       imgSrc: [
         "'self'",
         "data:",
@@ -109,7 +109,7 @@ const helmetMiddleware = helmet({
           : []),
         ...(process.env.NODE_ENV !== 'production' ? ["ws://localhost:*", "http://localhost:*", "ws://127.0.0.1:*", "http://127.0.0.1:*"] : [])
       ],
-      fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
+      fontSrc: ["'self'", "data:"],
       frameSrc: [
         "'self'",
         "https://challenges.cloudflare.com",

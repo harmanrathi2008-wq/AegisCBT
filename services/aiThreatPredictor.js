@@ -246,8 +246,11 @@ export async function evaluateBehavioralRisk({
 
 /**
  * Tier 5B: Enqueues suspicious payloads for non-blocking background AI zero-day inspection.
+ * Explicitly opt-in via ENABLE_AI_DEEP_INSPECTION=true so third-party LLM inspection
+ * never runs silently by default on self-hosted deployments.
  */
 export function enqueueAiDeepInspection({ ip, path, method, sample, reasons }) {
+  if (process.env.ENABLE_AI_DEEP_INSPECTION !== 'true') return false;
   if (!sample || typeof aiClassifierFn !== 'function') return false;
   const dedupeKey = `${ip}:${path}:${sample.slice(0, 64)}`;
   if (aiInspectDedupe.has(dedupeKey)) return false;
