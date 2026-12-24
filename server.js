@@ -454,6 +454,9 @@ const PORT = parseInt(
 // Disable X-Powered-By header to hide Express server identity
 app.disable('x-powered-by');
 
+// Declared at top-level before /readyz and /health routes to prevent TDZ ReferenceError during startup
+let isShuttingDown = false;
+
 // Trust only the configured proxy depth and (when supplied) proxy networks.
 // Deployments behind an LB should list its private CIDRs to prevent forged XFF.
 const TRUSTED_PROXY_HOPS = Math.max(1, Math.min(10, Number.parseInt(process.env.TRUSTED_PROXY_HOPS || '1', 10) || 1));
@@ -909,15 +912,93 @@ const parseJson25mb = express.json({ limit: '25mb' });
 const parseJson15mb = express.json({ limit: '15mb' });
 const parseJson1mb = express.json({ limit: '1mb' });
 
-const hasRequestCredentialHint = (req) => {
-  const auth = String(req.headers.authorization || '').trim();
-  if (/^Bearer\s+\S{16,}/i.test(auth)) return true;
-  if (req.headers['x-admin-token'] || req.headers['x-session-token'] || req.headers['x-exam-session-token']) return true;
-  const c = req.cookies || {};
-  return Boolean(c.hrta_session_token || c.adminToken || c.admin_token || c.sessionToken || c.studentSessionToken || c.token);
+const hasVerifiedExamTokenSignature = (token) => {
+  if (typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 4 && parts.length !== 5) return false;
+  const [eId, sId, tStamp, part4, part5] = parts;
+  const nonce = parts.length === 5 ? part4 : null;
+  const sig = parts.length === 5 ? part5 : part4;
+  if (!eId || !sId || !tStamp || !sig || (parts.length === 5 && !nonce)) return false;
+  const ts = parseInt(tStamp, 10);
+  const nowMs = Date.now();
+  if (!Number.isFinite(ts) || (nowMs - ts) > 24 * 60 * 60 * 1000 || ts > nowMs + 15 * 60 * 1000) return false;
+  const examSecret = String(process.env.EXAM_SESSION_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET || '').trim();
+  if (!examSecret) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', examSecret)
+    .update(parts.length === 5 ? `${eId}:${sId}:${tStamp}:${nonce}` : `${eId}:${sId}:${tStamp}`)
+    .digest('hex');
+  return timingSafeStringEqual(sig, expectedSig);
 };
 
-const requirePreParseUploadCredential = (req, res, next) => {
+const verifyCandidateTokenForPreParse = async (req) => {
+  const auth = String(req.headers.authorization || '').trim();
+  const c = req.cookies || {};
+  const candidates = [
+    /^Bearer\s+(\S+)$/i.test(auth) ? auth.replace(/^Bearer\s+/i, '').trim() : '',
+    String(req.headers['x-admin-token'] || '').trim(),
+    String(req.headers['x-session-token'] || '').trim(),
+    String(req.headers['x-exam-session-token'] || '').trim(),
+    String(c.hrta_session_token || '').trim(),
+    String(c.adminToken || '').trim(),
+    String(c.admin_token || '').trim(),
+    String(c.sessionToken || '').trim(),
+    String(c.studentSessionToken || '').trim(),
+    String(c.token || '').trim()
+  ].filter(Boolean);
+
+  if (candidates.length === 0) return false;
+
+  const jwtSecrets = Array.from(new Set([
+    ...getJwtCandidateSecrets(process.env),
+    ...(process.env.SUPABASE_JWT_SECRET ? [String(process.env.SUPABASE_JWT_SECRET).trim()] : [])
+  ].filter(Boolean)));
+
+  for (const tok of candidates) {
+    if (tok.length > 4096) continue;
+    // 1. Verify HS256 JWT signature (3-part token)
+    if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok)) {
+      for (const secret of jwtSecrets) {
+        try {
+          jwt.verify(tok, secret, { algorithms: ['HS256'] });
+          return true;
+        } catch (_) {}
+      }
+      continue;
+    }
+    // 2. Verify HRTA exam session token HMAC signature (4- or 5-part token)
+    const dotParts = tok.split('.');
+    if (dotParts.length === 4 || dotParts.length === 5) {
+      if (hasVerifiedExamTokenSignature(tok)) {
+        return true;
+      }
+      continue;
+    }
+    // 3. For opaque CSPRNG hex session tokens, confirm presence in cache or active DB sessions
+    if (/^[a-f0-9]{64,128}$/i.test(tok)) {
+      const tokHash = crypto.createHash('sha256').update(tok).digest('hex');
+      if (activeAdminSessions.has(tok) || activeAdminSessions.has(tokHash) || sessionResolutionCache.get(tokHash)) {
+        return true;
+      }
+      try {
+        const { data } = await supabaseAdmin
+          .from('session_activity')
+          .select('id, is_revoked, expires_at')
+          .eq('refresh_token_hash', tokHash)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (data && !data.is_revoked && (!data.expires_at || new Date(data.expires_at) >= new Date())) {
+          return true;
+        }
+      } catch (_) {}
+    }
+  }
+  return false;
+};
+
+const requirePreParseUploadCredential = async (req, res, next) => {
   const normPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '');
   if (
     normPath === '/api/subjective-paper/upload' ||
@@ -930,26 +1011,26 @@ const requirePreParseUploadCredential = (req, res, next) => {
       }
       return next();
     }
-    if (!hasRequestCredentialHint(req)) {
+    if (!(await verifyCandidateTokenForPreParse(req))) {
       return res.status(401).json({ error: 'Access Denied: Valid subjective upload token or authenticated session required.' });
     }
     return next();
   }
-  // /api/forensic/decode-image requires admin session
-  if (!hasRequestCredentialHint(req)) {
-    return res.status(401).json({ error: 'Access Denied: No authentication token provided.' });
+  // /api/forensic/decode-image requires verified session before buffering 25 MB
+  if (!(await verifyCandidateTokenForPreParse(req))) {
+    return res.status(401).json({ error: 'Access Denied: Valid authentication token required.' });
   }
   return next();
 };
 
-const requirePreParseAdminOrSessionHint = (req, res, next) => {
+const requirePreParseAdminOrSessionHint = async (req, res, next) => {
   const normPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '');
   // /api/apply-student is public candidate registration (needs 15MB before session exists)
   if (normPath.startsWith('/api/apply-student')) {
     return next();
   }
-  if (!hasRequestCredentialHint(req)) {
-    return res.status(401).json({ error: 'Access Denied: Authentication credentials required before upload.' });
+  if (!(await verifyCandidateTokenForPreParse(req))) {
+    return res.status(401).json({ error: 'Access Denied: Valid authentication credentials required before upload.' });
   }
   return next();
 };
@@ -1915,23 +1996,68 @@ app.get('/api/admin/security/exam-integrity-feed', verifyAdminJWT, async (req, r
 
 app.get('/api/admin/security/audit-chain-status', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
   try {
-    const { data: logs, error } = await supabaseAdmin
-      .from('signed_audit_logs')
-      .select('*')
-      .order('created_at', { ascending: true })
-      .limit(1000);
-    if (error) throw error;
+    const PAGE_SIZE = 1000;
+    const MAX_PAGES = 200; // Bounds worst-case runtime (up to 200,000 rows)
+    let offset = 0;
+    let totalChecked = 0;
+    let pagesScanned = 0;
+    let truncated = false;
+    let prevRow = null;
+    let isValid = true;
+    let corruptedAt = null;
+    let sigMismatches = 0;
+    let hashMismatches = 0;
+    let empty = true;
 
-    const verification = verifyLogChainDetailed(logs || []);
-    const chainStatus = verification.empty
+    while (pagesScanned < MAX_PAGES) {
+      const { data: page, error } = await supabaseAdmin
+        .from('signed_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + PAGE_SIZE - 1);
+      if (error) throw error;
+      if (!Array.isArray(page) || page.length === 0) break;
+
+      empty = false;
+      pagesScanned += 1;
+      const chunk = prevRow ? [prevRow, ...page] : page;
+      const chunkCheck = verifyLogChainDetailed(chunk);
+      totalChecked += page.length;
+
+      if (!chunkCheck.isValid) {
+        isValid = false;
+        sigMismatches += Number(chunkCheck.sigMismatches || 0);
+        hashMismatches += Number(chunkCheck.hashMismatches || 0);
+        if (!corruptedAt) corruptedAt = chunkCheck.corruptedRecordId || chunkCheck.firstFailureId || null;
+      }
+
+      prevRow = page[page.length - 1];
+      if (page.length < PAGE_SIZE) break;
+      offset += PAGE_SIZE;
+      if (pagesScanned === MAX_PAGES) truncated = true;
+    }
+
+    const verification = {
+      empty,
+      isValid: empty ? true : isValid,
+      totalEntries: totalChecked,
+      pagesScanned,
+      truncated,
+      sigMismatches,
+      hashMismatches,
+      corruptedRecordId: corruptedAt
+    };
+    const chainStatus = empty
       ? 'EMPTY_UNINITIALIZED'
-      : (verification.isValid ? 'VALID' : 'TAMPERED');
+      : (isValid ? (truncated ? 'VALID_PARTIAL' : 'VALID') : 'TAMPERED');
 
     res.json({
       success: true,
       chainStatus,
-      isChainValid: verification.empty ? true : verification.isValid,
-      totalChecked: verification.totalEntries || (logs || []).length,
+      isChainValid: empty ? true : isValid,
+      totalChecked,
+      truncated,
       verification
     });
   } catch (err) {
@@ -2048,22 +2174,24 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
     }
     let parsed;
     let targetHost = null;
-    let httpProbeUrl = '';
+    let pinnedDnsRecords = null;
     try {
       const normalizedProtoUrl = rawUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
       parsed = new URL(normalizedProtoUrl);
       targetHost = parsed.host;
+      if (parsed.username || parsed.password) {
+        throw new Error('Credentials are not allowed in LiveKit probe URL');
+      }
       if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
         throw new Error('HTTPS required for LiveKit SFU probe in production');
       }
       if (!['https:', 'http:'].includes(parsed.protocol) || isPrivateOrReservedIp(parsed.hostname)) {
         throw new Error('Blocked private or unsafe LiveKit probe target');
       }
-      const dnsRecords = await resolveSafePublicDnsRecords(parsed.hostname);
-      if (!dnsRecords || dnsRecords.length === 0) {
+      pinnedDnsRecords = await resolveSafePublicDnsRecords(parsed.hostname);
+      if (!pinnedDnsRecords || pinnedDnsRecords.length === 0) {
         throw new Error('LiveKit probe DNS safety check failed');
       }
-      httpProbeUrl = `${parsed.origin}/`;
     } catch (_) {
       return {
         id: 'livekit',
@@ -2076,15 +2204,37 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
         ...(includeDetails ? { target: null } : {})
       };
     }
+    const pinnedLookup = createPinnedDnsLookup(parsed.hostname, pinnedDnsRecords);
+    const isHttps = parsed.protocol === 'https:';
+    const agent = isHttps
+      ? new https.Agent({ lookup: pinnedLookup, keepAlive: false })
+      : new http.Agent({ lookup: pinnedLookup, keepAlive: false });
     try {
-      const resp = await fetch(httpProbeUrl, {
-        method: 'GET',
-        redirect: 'error',
-        signal: AbortSignal.timeout(4000)
+      const statusCode = await new Promise((resolve, reject) => {
+        const transport = isHttps ? https : http;
+        const reqProbe = transport.request({
+          protocol: parsed.protocol,
+          hostname: parsed.hostname,
+          port: parsed.port || (isHttps ? 443 : 80),
+          path: '/',
+          method: 'GET',
+          agent,
+          timeout: 4000
+        }, (resp) => {
+          resp.resume();
+          resolve(resp.statusCode || 0);
+        });
+        reqProbe.on('timeout', () => {
+          const timeoutErr = new Error('LiveKit probe timed out (>4000ms)');
+          timeoutErr.name = 'TimeoutError';
+          reqProbe.destroy(timeoutErr);
+        });
+        reqProbe.on('error', reject);
+        reqProbe.end();
       });
       const latencyMs = Date.now() - t0;
       // LiveKit Cloud/SFU root responds with 200 ("OK") or 404/405 when reachable over TLS
-      const reachable = resp.status > 0 && resp.status < 500;
+      const reachable = statusCode > 0 && statusCode < 500;
       return {
         id: 'livekit',
         name: 'LiveKit WebRTC SFU',
@@ -2092,9 +2242,9 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
         status: !reachable ? 'outage' : (latencyMs > 1200 ? 'degraded' : 'operational'),
         configured: true,
         latencyMs,
-        httpStatus: resp.status,
+        httpStatus: statusCode,
         message: !reachable
-          ? `SFU returned HTTP ${resp.status}`
+          ? `SFU returned HTTP ${statusCode}`
           : (latencyMs > 1200 ? 'SFU reachable with elevated latency' : 'SFU signaling & TLS handshake healthy'),
         ...(includeDetails ? { target: targetHost } : {})
       };
@@ -2109,6 +2259,8 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
         message: err?.name === 'TimeoutError' ? 'LiveKit probe timed out (>4000ms)' : 'Unable to connect to LiveKit SFU',
         ...(includeDetails ? { target: targetHost } : {})
       };
+    } finally {
+      agent.destroy();
     }
   };
 
@@ -2689,46 +2841,51 @@ async function resolveSessionToken(rawToken, reqContext = null) {
     return null;
   }
 
-  // 2. Check for HRTA Cryptographic Exam Session Token (examId.studentId.timestamp.signature — pure crypto, zero DB hit)
+  // 2. Check for HRTA Cryptographic Exam Session Token (4-part legacy or 5-part nonce-bearing — domain-separated secrets, zero ADMIN_JWT_SECRET mixing)
   if (token.includes('.')) {
     const dotParts = token.split('.');
-    if (dotParts.length === 4) {
-      const [eId, sId, tStamp, sig] = dotParts;
-      const candidateSecrets = Array.from(
-        new Set([
-          ...(process.env.EXAM_SESSION_SECRET ? [String(process.env.EXAM_SESSION_SECRET).trim()] : []),
-          ...getJwtCandidateSecrets(process.env)
-        ].filter(Boolean))
-      );
+    if (dotParts.length === 4 || dotParts.length === 5) {
+      const [eId, sId, tStamp, part4, part5] = dotParts;
+      const nonce = dotParts.length === 5 ? part4 : null;
+      const sig = dotParts.length === 5 ? part5 : part4;
+      const examSecret = String(
+        process.env.EXAM_SESSION_SECRET ||
+        process.env.SUPER_ADMIN_SECRET ||
+        process.env.JWT_SECRET ||
+        ''
+      ).trim();
 
-      for (const secret of candidateSecrets) {
-        if (sId && sig && tStamp) {
-          try {
-            const expectedSig = crypto
-              .createHmac('sha256', secret)
-              .update(`${eId}:${sId}:${tStamp}`)
-              .digest('hex');
-            if (timingSafeStringEqual(sig, expectedSig)) {
-              const parsedTime = parseInt(tStamp, 10);
-              const nowMs = Date.now();
-              if (!isNaN(parsedTime) && (nowMs - parsedTime) < 24 * 60 * 60 * 1000 && parsedTime <= nowMs + 15 * 60 * 1000) {
-                if (await isStudentSuspendedOrBanned(sId) || await isUserRevokedInStore(sId)) {
-                  return null;
-                }
-                const resolvedExamSess = {
-                  user: { id: sId, role: 'student', examId: eId, tokenType: 'exam_session' },
-                  role: 'student',
-                  tokenType: 'exam_session',
-                  examId: eId
-                };
-                cacheResolved(resolvedExamSess, 30 * 1000);
-                return resolvedExamSess;
+      if (examSecret && eId && sId && tStamp && sig && (dotParts.length === 4 || nonce)) {
+        try {
+          const expectedSig = crypto
+            .createHmac('sha256', examSecret)
+            .update(dotParts.length === 5 ? `${eId}:${sId}:${tStamp}:${nonce}` : `${eId}:${sId}:${tStamp}`)
+            .digest('hex');
+          if (timingSafeStringEqual(sig, expectedSig)) {
+            const parsedTime = parseInt(tStamp, 10);
+            const nowMs = Date.now();
+            if (!isNaN(parsedTime) && (nowMs - parsedTime) < 24 * 60 * 60 * 1000 && parsedTime <= nowMs + 15 * 60 * 1000) {
+              if (
+                await isExamSessionTokenRevoked(token, eId, sId) ||
+                await isStudentSuspendedOrBanned(sId) ||
+                await isUserRevokedInStore(sId)
+              ) {
+                sessionResolutionCache.delete(hashedToken);
+                return null;
               }
+              const resolvedExamSess = {
+                user: { id: sId, role: 'student', examId: eId, tokenType: 'exam_session' },
+                role: 'student',
+                tokenType: 'exam_session',
+                examId: eId
+              };
+              cacheResolved(resolvedExamSess, 30 * 1000);
+              return resolvedExamSess;
             }
-          } catch (tokenCheckErr) {
-            if (tokenCheckErr?.status === 503 || tokenCheckErr?.message === 'REVOCATION_STORE_UNAVAILABLE') {
-              throw tokenCheckErr;
-            }
+          }
+        } catch (tokenCheckErr) {
+          if (tokenCheckErr?.status === 503 || tokenCheckErr?.message === 'REVOCATION_STORE_UNAVAILABLE') {
+            throw tokenCheckErr;
           }
         }
       }
@@ -3217,7 +3374,7 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
 
   try {
     const authHeader = req.headers.authorization || '';
-    const token =
+    const token = String(
       (authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1]?.trim() : '') ||
       req.cookies?.hrta_session_token ||
       req.cookies?.adminToken ||
@@ -3225,31 +3382,66 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
       req.cookies?.sessionToken ||
       req.cookies?.studentSessionToken ||
       req.body?.token ||
-      '';
+      ''
+    ).trim();
 
-    if (token) {
+    if (token && token.length <= 4096) {
+      let isRecognizedSessionToken = false;
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-      activeAdminSessions.delete(token);
-      activeAdminSessions.delete(tokenHash);
-      sessionResolutionCache.delete(tokenHash);
-      validTokenNegCache.delete(tokenHash);
-      revokedTokenCache.add(tokenHash, 7 * 24 * 60 * 60 * 1000);
-      if (isRedisConfigured()) {
-        distributedDel(`sess_cache:${tokenHash}`).catch((e) => console.warn('[Logout] Redis session cache clear warning:', e.message));
-        distributedSet(`revoked:${tokenHash}`, '1', 7 * 24 * 60 * 60).catch((e) => console.error('[Logout] Redis token revocation failed:', e.message));
+
+      if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
+        const jwtSecrets = Array.from(new Set([
+          ...getJwtCandidateSecrets(process.env),
+          ...(process.env.SUPABASE_JWT_SECRET ? [String(process.env.SUPABASE_JWT_SECRET).trim()] : [])
+        ].filter(Boolean)));
+        for (const secret of jwtSecrets) {
+          try {
+            jwt.verify(token, secret, { algorithms: ['HS256'] });
+            isRecognizedSessionToken = true;
+            break;
+          } catch (_) {}
+        }
+      } else if (token.split('.').length === 4 || token.split('.').length === 5) {
+        isRecognizedSessionToken = hasVerifiedExamTokenSignature(token);
+      } else if (/^[a-f0-9]{64,128}$/i.test(token)) {
+        if (activeAdminSessions.has(token) || activeAdminSessions.has(tokenHash) || sessionResolutionCache.get(tokenHash)) {
+          isRecognizedSessionToken = true;
+        } else {
+          try {
+            const { data: sessRow } = await supabaseAdmin
+              .from('session_activity')
+              .select('id')
+              .eq('refresh_token_hash', tokenHash)
+              .limit(1)
+              .maybeSingle();
+            if (sessRow?.id) isRecognizedSessionToken = true;
+          } catch (_) {}
+        }
       }
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-      try {
-        const { error: revErr } = await supabaseAdmin.from('revoked_tokens').insert({ token_id: tokenHash, expires_at: expiresAt });
-        if (revErr) console.error('[Logout] Failed to persist revoked token:', revErr.message);
-      } catch (revEx) {
-        console.error('[Logout] Revoked token insert exception:', revEx.message);
-      }
-      try {
-        const { error: actErr } = await supabaseAdmin.from('session_activity').update({ is_revoked: true }).eq('refresh_token_hash', tokenHash);
-        if (actErr) console.error('[Logout] Failed to mark session_activity revoked:', actErr.message);
-      } catch (actEx) {
-        console.error('[Logout] Session activity revocation exception:', actEx.message);
+
+      if (isRecognizedSessionToken) {
+        activeAdminSessions.delete(token);
+        activeAdminSessions.delete(tokenHash);
+        sessionResolutionCache.delete(tokenHash);
+        validTokenNegCache.delete(tokenHash);
+        revokedTokenCache.add(tokenHash, 7 * 24 * 60 * 60 * 1000);
+        if (isRedisConfigured()) {
+          distributedDel(`sess_cache:${tokenHash}`).catch((e) => console.warn('[Logout] Redis session cache clear warning:', e.message));
+          distributedSet(`revoked:${tokenHash}`, '1', 7 * 24 * 60 * 60).catch((e) => console.error('[Logout] Redis token revocation failed:', e.message));
+        }
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        try {
+          const { error: revErr } = await supabaseAdmin.from('revoked_tokens').insert({ token_id: tokenHash, expires_at: expiresAt });
+          if (revErr) console.error('[Logout] Failed to persist revoked token:', revErr.message);
+        } catch (revEx) {
+          console.error('[Logout] Revoked token insert exception:', revEx.message);
+        }
+        try {
+          const { error: actErr } = await supabaseAdmin.from('session_activity').update({ is_revoked: true }).eq('refresh_token_hash', tokenHash);
+          if (actErr) console.error('[Logout] Failed to mark session_activity revoked:', actErr.message);
+        } catch (actEx) {
+          console.error('[Logout] Session activity revocation exception:', actEx.message);
+        }
       }
     }
 
@@ -3926,7 +4118,7 @@ function formatFromAddress(fromName, fromInput) {
 // Robust, self-healing email dispatch helper
 // preferSmtp=true: tries SMTP relay first, falls back to Resend API
 // preferSmtp=false (default): tries Resend first, SMTP as fallback (OTPs)
-async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type = 'student', isOtp = false, preferSmtp = false, fromEmailOverride = null }) {
+async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type = 'student', isOtp = false, preferSmtp = false, fromEmailOverride = null, attachments = [] }) {
   // Safety guard: If 'to' is an AES-256 encrypted string (v1:...), automatically decrypt it
   let safeTo = typeof to === 'string' ? to.trim() : to;
   if (typeof safeTo === 'string' && safeTo.includes(':') && safeTo.startsWith('v')) {
@@ -3938,6 +4130,27 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
 
   const fromDomain = fromEmailOverride || (isOtp ? OTP_FROM_EMAIL : FROM_EMAIL);
   const fromAddress = formatFromAddress(fromName, fromDomain);
+  const replyToMatch = String(fromDomain || '').match(/<([^>]+)>/);
+  const replyToAddress = replyToMatch ? replyToMatch[1].trim() : String(fromDomain || '').trim();
+  const safeAttachments = Array.isArray(attachments)
+    ? attachments
+        .slice(0, 5)
+        .filter((a) => a && typeof a === 'object' && typeof a.filename === 'string' && typeof a.content === 'string' && a.content.length > 0)
+        .map((a) => ({
+          filename: path.basename(a.filename).replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 120) || 'attachment',
+          content: a.content,
+          ...(a.contentType ? { contentType: String(a.contentType).slice(0, 100) } : {})
+        }))
+    : [];
+  const smtpAttachments = safeAttachments.map((a) => ({
+    filename: a.filename,
+    content: Buffer.from(a.content, 'base64'),
+    ...(a.contentType ? { contentType: a.contentType } : {})
+  }));
+  const resendAttachments = safeAttachments.map((a) => ({
+    filename: a.filename,
+    content: a.content
+  }));
 
   // Auto-wrap unformatted text/HTML into official HRTA brand email template
   const finalHtml = (html && (html.includes('<!DOCTYPE') || html.includes('<html')))
@@ -3955,17 +4168,18 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
       try {
         console.log(`[SMTP] Attempting via SMTP Relay: ${maskEmailStrict(email)}`);
         
-        const mailFrom = preferSmtp 
-          ? `"${fromName}" <${fromDomain}>` 
-          : `"${fromName}" <${email}>`;
+        const mailFrom = preferSmtp
+          ? fromAddress
+          : formatFromAddress(fromName, email);
 
         await withTimeout(
           () =>
             transporter.sendMail({
               from: mailFrom,
-              replyTo: fromDomain,
+              replyTo: replyToAddress,
               to: safeTo, subject, html: finalHtml,
-              ...(text ? { text } : {})
+              ...(text ? { text } : {}),
+              ...(smtpAttachments.length ? { attachments: smtpAttachments } : {})
             }),
           12_000,
           `smtp:${email}`
@@ -4039,7 +4253,8 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
             to: safeTo,
             subject,
             html: finalHtml,
-            ...(text ? { text } : {})
+            ...(text ? { text } : {}),
+            ...(resendAttachments.length ? { attachments: resendAttachments } : {})
           })
         );
 
@@ -6190,11 +6405,13 @@ app.post('/api/exam-heartbeat', verifyUserJWT, async (req, res) => {
   }
 });
 
+const EXAM_HEARTBEAT_OFFLINE_THRESHOLD_MS = 45000;
+
 app.get('/api/admin/active-sessions', verifyAdminJWT, (req, res) => {
   try {
     const result = [];
     activeExamSessions.forEach((value, key) => {
-      const isOnline = (Date.now() - value.lastActive) < 10000; // 10 seconds offline threshold
+      const isOnline = (Date.now() - value.lastActive) < EXAM_HEARTBEAT_OFFLINE_THRESHOLD_MS;
       result.push({
         studentId: key,
         email: value.email,
@@ -6219,7 +6436,7 @@ setInterval(() => {
       activeExamSessions.delete(key);
       return;
     }
-    if (now - value.lastActive >= 45000) {
+    if (now - value.lastActive >= EXAM_HEARTBEAT_OFFLINE_THRESHOLD_MS) {
       if (value.status !== 'offline') {
         value.status = 'offline';
         console.log(`[Heartbeat] Student session ${key} went offline (no ping for 45s).`);
@@ -7384,6 +7601,28 @@ app.post('/api/admin/mail/compose', verifyAdminJWT, async (req, res) => {
       return res.status(400).json({ error: 'Maximum 1000 recipients allowed per email dispatch.' });
     }
 
+    const validatedAttachments = [];
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      if (attachments.length > 5) {
+        return res.status(400).json({ error: 'Maximum 5 attachments allowed per email.' });
+      }
+      let totalAttachmentBytes = 0;
+      for (const att of attachments) {
+        const rawContent = typeof att?.content === 'string' ? att.content.trim() : '';
+        const rawMime = typeof att?.contentType === 'string' ? att.contentType : (typeof att?.type === 'string' ? att.type : '');
+        const check = validateSafeAttachmentBase64(rawContent, rawMime, { maxBytes: 10 * 1024 * 1024 });
+        if (!check.valid) {
+          return res.status(400).json({ error: check.error || 'Invalid email attachment.' });
+        }
+        totalAttachmentBytes += check.buffer.length;
+        if (totalAttachmentBytes > 10 * 1024 * 1024) {
+          return res.status(400).json({ error: 'Combined email attachments exceed 10 MB limit.' });
+        }
+        const safeName = path.basename(String(att?.filename || att?.name || 'attachment')).replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 120) || 'attachment';
+        validatedAttachments.push({ filename: safeName, content: check.buffer.toString('base64'), contentType: check.mimeType });
+      }
+    }
+
     console.log(`[Superadmin Mail] Initiating asynchronous email dispatch to ${validRecipients.length} recipient(s). Subject: "${sanitizeForLog(cleanSubject, 160)}"`);
 
     // Immediately respond to client to prevent Express / browser 15-second request timeout
@@ -7411,6 +7650,7 @@ app.post('/api/admin/mail/compose', verifyAdminJWT, async (req, res) => {
               html: sanitizedBodyHtml,
               fromName: 'HRTA Central Controller',
               fromEmailOverride: SUPERADMIN_FROM_EMAIL,
+              attachments: validatedAttachments,
               preferSmtp: false // Resend HTTPS API over port 443 — ultra fast, zero port 2525 timeouts
             });
 
@@ -8523,15 +8763,6 @@ app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
       return res.status(400).json({ error: 'Subject is required.' });
     }
 
-    // Pick the best available Resend instances in order
-    const mailerClients = [];
-    if (resendNotificationClient) mailerClients.push({ name: 'resendNotificationClient', client: resendNotificationClient });
-    if (resendNewFallbackClient) mailerClients.push({ name: 'resendNewFallbackClient', client: resendNewFallbackClient });
-    if (resendStudent) mailerClients.push({ name: 'resendStudent', client: resendStudent });
-    if (resend) mailerClients.push({ name: 'resendMain', client: resend });
-
-    const fromEmail = FROM_EMAIL;
-
     const results = [];
     const errors = [];
 
@@ -9277,7 +9508,29 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       const studentKeys = Array.from(new Set(
         [authoritativeStudentId, user?.id].filter(Boolean).map((v) => String(v).trim().toLowerCase())
       ));
-      const reqExamToken = req.headers['x-exam-session-token'] || req.body?.examSessionToken || '';
+      const authHeaderSubmit = String(req.headers.authorization || '').trim();
+      const bearerSubmitToken = /^Bearer\s+(\S+)$/i.test(authHeaderSubmit)
+        ? authHeaderSubmit.replace(/^Bearer\s+/i, '').trim()
+        : '';
+      const submitExamTokens = Array.from(new Set(
+        [
+          req.headers['x-exam-session-token'],
+          req.body?.examSessionToken,
+          bearerSubmitToken && (bearerSubmitToken.split('.').length === 4 || bearerSubmitToken.split('.').length === 5)
+            ? bearerSubmitToken
+            : ''
+        ]
+          .filter((v) => typeof v === 'string' && v.trim().length >= 20)
+          .map((v) => v.trim())
+      ));
+      const submitTokenHashes = submitExamTokens.map((t) =>
+        crypto.createHash('sha256').update(t).digest('hex')
+      );
+      for (const tokHash of submitTokenHashes) {
+        sessionResolutionCache.delete(tokHash);
+        validTokenNegCache.delete(tokHash);
+        revokedTokenCache.add(tokHash, 86400 * 1000);
+      }
       await Promise.allSettled([
         supabaseAdmin
           .from('subjective_session_revocations')
@@ -9294,9 +9547,11 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
         ...studentKeys.map((sKey) =>
           distributedSet(`revoked:exam_sess_before:${draft.exam_id}:${sKey}`, String(revokedAtMs), 86400)
         ),
-        ...(typeof reqExamToken === 'string' && reqExamToken.length >= 20
-          ? [distributedSet(`revoked:exam_sess_tok:${crypto.createHash('sha256').update(reqExamToken.trim()).digest('hex')}`, '1', 86400)]
-          : [])
+        ...submitTokenHashes.flatMap((tokHash) => [
+          distributedDel(`sess_cache:${tokHash}`),
+          distributedSet(`revoked:${tokHash}`, '1', 86400),
+          distributedSet(`revoked:exam_sess_tok:${tokHash}`, '1', 86400)
+        ])
       ]);
     } catch (_) {}
 
@@ -21719,7 +21974,6 @@ if (server) {
 }
 
 // Graceful shutdown handler (drains HTTP requests & async queues cleanly on SIGTERM/SIGINT)
-let isShuttingDown = false;
 async function gracefulShutdown(signal) {
   if (isShuttingDown) return;
   isShuttingDown = true;
