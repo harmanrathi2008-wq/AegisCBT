@@ -2280,6 +2280,15 @@ router.post('/admin/quotas/override', async (req, res) => {
           .eq('student_id', resolvedUuid);
       }
       await invalidateAccessPolicyCache(resolvedUuid);
+      if (supabaseAdmin && !supabaseAdmin.isStub) {
+        Promise.resolve(auditLogQueue.enqueue({
+          eventType: 'AI_STUDENT_QUOTA_OVERRIDE_REMOVED',
+          description: `Superadmin removed AI quota override for candidate=${resolvedUuid}`,
+          userId: req.user?.id || null,
+          ip: req.realIp || req.ip || 'Unknown',
+          userAgent: req.headers['user-agent'] || 'AdminConsole'
+        }, supabaseAdmin)).catch(() => {});
+      }
 
       return res.json({
         success: true,

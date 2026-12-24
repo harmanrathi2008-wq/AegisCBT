@@ -532,6 +532,7 @@ const ReviewSubmission = () => {
 
     const updateRes = await apiClient(`/api/admin/results/${submissionId}`, {
       method: 'PATCH',
+      headers: { 'X-Audit-Reason': 'Manual review mark override and evaluation save' },
       body: JSON.stringify(payload)
     });
 
@@ -638,7 +639,8 @@ const ReviewSubmission = () => {
     setUnpublishing(true);
     try {
       const res = await apiClient(`/api/admin/results/${submissionId}/unpublish`, {
-        method: 'POST'
+        method: 'POST',
+        headers: { 'X-Audit-Reason': 'Submission review manual unpublish' }
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -730,6 +732,11 @@ const ReviewSubmission = () => {
       const newStatus = isBlocking ? 'blocked' : 'submitted';
       const res = await apiClient(`/api/admin/results/${submissionId}`, {
         method: 'PATCH',
+        headers: {
+          'X-Audit-Reason': isBlocking
+            ? 'Revoke candidate scorecard and attempt access'
+            : 'Restore candidate scorecard access'
+        },
         body: JSON.stringify({ status: newStatus })
       });
       if (!res.ok) {

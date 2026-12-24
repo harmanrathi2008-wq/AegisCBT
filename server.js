@@ -1669,15 +1669,25 @@ async function verifyAdminJWT(req, res, next) {
             };
             req.user = adminUser;
             req.role = normalizedRole;
+            let sessionCheckFailed = false;
             if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
               try {
-                const { data: saMeta } = await supabaseAdmin
+                const { data: saMeta, error: saErr } = await supabaseAdmin
                   .from('session_activity')
                   .select('ip_address, user_agent, is_revoked')
                   .eq('refresh_token_hash', tokenHash)
                   .order('created_at', { ascending: false })
                   .limit(1)
                   .maybeSingle();
+                if (saErr) {
+                  sessionCheckFailed = true;
+                  if (process.env.NODE_ENV === 'production') {
+                    return res.status(503).json({
+                      error: 'Unable to verify admin session security state. Please retry.',
+                      code: 'ADMIN_SESSION_VERIFICATION_UNAVAILABLE'
+                    });
+                  }
+                }
                 if (saMeta?.is_revoked) {
                   return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
                 }
@@ -1687,15 +1697,25 @@ async function verifyAdminJWT(req, res, next) {
                     return res.status(401).json({ error: 'Admin session origin mismatch detected. Please re-authenticate.', code: 'ADMIN_ORIGIN_MISMATCH' });
                   }
                 }
-              } catch (_) {}
+              } catch (_) {
+                sessionCheckFailed = true;
+                if (process.env.NODE_ENV === 'production') {
+                  return res.status(503).json({
+                    error: 'Unable to verify admin session security state. Please retry.',
+                    code: 'ADMIN_SESSION_VERIFICATION_UNAVAILABLE'
+                  });
+                }
+              }
             }
-            activeAdminSessions.set(tokenHash, {
-              user: adminUser,
-              role: normalizedRole,
-              origIp: clientIpForAdmin,
-              origUa: clientUaForAdmin,
-              expiresAt: Date.now() + 30 * 1000
-            });
+            if (!sessionCheckFailed) {
+              activeAdminSessions.set(tokenHash, {
+                user: adminUser,
+                role: normalizedRole,
+                origIp: clientIpForAdmin,
+                origUa: clientUaForAdmin,
+                expiresAt: Date.now() + 30 * 1000
+              });
+            }
           return next();
         }
       } catch (jwtVerifyErr) {
@@ -3477,7 +3497,7 @@ outboundWebhookManager.setPersistenceAdapter({
       url: row.url,
       hostname: row.hostname,
       events: Array.isArray(row.events) ? row.events : [],
-      secret: decryptData(row.secret_encrypted, 'session'),
+      secret: decryptData(row.secret_encrypted, 'session', row.id ? { aad: `outbound_webhook_endpoints:secret_encrypted:${String(row.id)}` } : {}),
       enabled: row.enabled !== false,
       createdAt: row.created_at
     }));
@@ -3492,7 +3512,7 @@ outboundWebhookManager.setPersistenceAdapter({
         url: record.url,
         hostname: record.hostname,
         events: record.events,
-        secret_encrypted: encryptData(record.secret, 'session'),
+        secret_encrypted: encryptData(record.secret, 'session', record?.id ? { aad: `outbound_webhook_endpoints:secret_encrypted:${String(record.id)}` } : {}),
         enabled: record.enabled,
         created_by: createdBy || null,
         updated_at: new Date().toISOString()
@@ -3722,15 +3742,26 @@ function requireAuditReason(req, res, next) {
   next();
 }
 
-// Student Data Symmetric Encryption/Decryption Helpers
-export function decryptStudent(student) {
+// Student Data Symmetric Encryption/Decryption Helpers (v2 AES-256-GCM AAD bound per student/field)
+const getStudentFieldAad = (studentId, field) => (
+  studentId ? `students:${field}:${String(studentId).trim()}` : ''
+);
+
+export function decryptStudent(student, fallbackStudentId = null) {
   if (!student) return null;
+  const sid = student.id || student.user_id || fallbackStudentId || null;
   try {
     return {
       ...student,
-      date_of_birth: student.date_of_birth ? decryptData(student.date_of_birth, 'student') : '',
-      email: student.email ? decryptData(student.email, 'student') : '',
-      phone: student.phone ? decryptData(student.phone, 'student') : ''
+      date_of_birth: student.date_of_birth
+        ? decryptData(student.date_of_birth, 'student', sid ? { aad: getStudentFieldAad(sid, 'dob') } : {})
+        : '',
+      email: student.email
+        ? decryptData(student.email, 'student', sid ? { aad: getStudentFieldAad(sid, 'email') } : {})
+        : '',
+      phone: student.phone
+        ? decryptData(student.phone, 'student', sid ? { aad: getStudentFieldAad(sid, 'phone') } : {})
+        : ''
     };
   } catch (err) {
     console.error('Error decrypting student record:', err.message);
@@ -3740,21 +3771,22 @@ export function decryptStudent(student) {
 
 function encryptStudent(student) {
   if (!student) return null;
+  const sid = student.id || student.user_id || null;
   // Note: students.date_of_birth is typed as DATE in PostgreSQL.
   // PostgreSQL DATE columns reject AES-256 ciphertext (v1:...), so keep date_of_birth in valid ISO YYYY-MM-DD format.
   let cleanDob = student.date_of_birth || null;
   if (cleanDob && typeof cleanDob === 'string') {
     if (cleanDob.includes('T')) cleanDob = cleanDob.split('T')[0];
     if (/^v\d+:/.test(cleanDob)) {
-      try { cleanDob = decryptData(cleanDob, 'student'); } catch (_) { cleanDob = null; }
+      try { cleanDob = decryptData(cleanDob, 'student', sid ? { aad: getStudentFieldAad(sid, 'dob') } : {}); } catch (_) { cleanDob = null; }
     }
   }
 
   const result = {
     ...student,
     date_of_birth: cleanDob,
-    email: student.email ? encryptData(student.email, 'student') : '',
-    phone: student.phone ? encryptData(student.phone, 'student') : ''
+    email: student.email ? encryptData(student.email, 'student', sid ? { aad: getStudentFieldAad(sid, 'email') } : {}) : '',
+    phone: student.phone ? encryptData(student.phone, 'student', sid ? { aad: getStudentFieldAad(sid, 'phone') } : {}) : ''
   };
   // Only include address/parent_pin if they were provided (not in current schema)
   delete result.address;
@@ -3878,7 +3910,7 @@ function sanitizeDecryptedStudent(rawStudent, originalAppNo = null) {
   const dec = decryptStudent(rawStudent);
   if (dec && dec.email && typeof dec.email === 'string' && dec.email.includes(':') && dec.email.startsWith('v')) {
     try {
-      const dEmail = decryptData(dec.email, 'student');
+      const dEmail = decryptData(dec.email, 'student', dec.id ? { aad: getStudentFieldAad(dec.id, 'email') } : {});
       if (dEmail && dEmail.includes('@')) dec.email = dEmail.trim();
     } catch (_) {}
   }
@@ -3961,7 +3993,7 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
       const dec = sanitizeDecryptedStudent(cachedRow, originalAppNo);
       let sEmail = dec.email || '';
       if (/^v\d+:/.test(sEmail)) {
-        try { sEmail = decryptData(sEmail, 'student'); } catch (_) {}
+        try { sEmail = decryptData(sEmail, 'student', dec.id ? { aad: getStudentFieldAad(dec.id, 'email') } : {}); } catch (_) {}
       }
       if (sEmail && sEmail.toLowerCase() === cleanEmail) {
         dec.email = sEmail;
@@ -6015,7 +6047,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
   let targetEmail = student.email || '';
   if (targetEmail && typeof targetEmail === 'string' && targetEmail.includes(':')) {
     try {
-      targetEmail = decryptData(targetEmail, 'student');
+      targetEmail = decryptData(targetEmail, 'student', student?.id ? { aad: getStudentFieldAad(student.id, 'email') } : {});
     } catch (decErr) {
       console.warn('[Student OTP] Decrypt email warning:', decErr.message);
     }
@@ -6258,7 +6290,7 @@ app.post('/api/verify-otp', verifyOtpRoleAwareLimiter, validateVerifyOtp, async 
             if (st._originalApplicationNo) siblingKeys.add(String(st._originalApplicationNo).trim().toLowerCase());
             let stEmail = st.email || '';
             if (stEmail && typeof stEmail === 'string' && stEmail.includes(':')) {
-              try { stEmail = decryptData(stEmail, 'student'); } catch (_) {}
+              try { stEmail = decryptData(stEmail, 'student', st?.id ? { aad: getStudentFieldAad(st.id, 'email') } : {}); } catch (_) {}
             }
             if (stEmail && stEmail.includes('@')) siblingKeys.add(String(stEmail).trim().toLowerCase());
           }
@@ -6316,7 +6348,7 @@ app.post('/api/verify-otp', verifyOtpRoleAwareLimiter, validateVerifyOtp, async 
 
       let targetEmail = student.email || '';
       if (targetEmail && typeof targetEmail === 'string' && targetEmail.includes(':') && targetEmail.startsWith('v')) {
-        try { targetEmail = decryptData(targetEmail, 'student'); } catch (_) {}
+        try { targetEmail = decryptData(targetEmail, 'student', student?.id ? { aad: getStudentFieldAad(student.id, 'email') } : {}); } catch (_) {}
       }
 
       stored = {
@@ -7590,7 +7622,7 @@ app.post('/api/send-result-published-email', verifyAdminJWT, async (req, res) =>
         total_score,
         total_marks,
         percentage,
-        students ( full_name, email, application_id ),
+        students ( id, full_name, email, application_id ),
         exams ( title, subject )
       `)
       .eq('id', submissionId)
@@ -7600,8 +7632,9 @@ app.post('/api/send-result-published-email', verifyAdminJWT, async (req, res) =>
       return res.status(404).json({ error: 'Exam submission record not found.' });
     }
 
-    const studentName = submission.students?.full_name || 'Candidate';
-    const studentEmail = submission.students?.email;
+    const decryptedSubStudent = submission.students ? decryptStudent(submission.students) : null;
+    const studentName = decryptedSubStudent?.full_name || submission.students?.full_name || 'Candidate';
+    const studentEmail = decryptedSubStudent?.email || submission.students?.email;
     const examTitle = submission.exams?.title || 'Examination';
     const score = submission.total_score || 0;
     const total = submission.total_marks || 0;
@@ -12063,7 +12096,11 @@ app.post('/api/student/profile/update', verifyUserJWT, async (req, res) => {
 
   try {
     const updates = {};
-    if (req.body.phone !== undefined) updates.phone = req.body.phone ? encryptData(req.body.phone, 'student') : '';
+    if (req.body.phone !== undefined) {
+      updates.phone = req.body.phone
+        ? encryptData(req.body.phone, 'student', { aad: getStudentFieldAad(studentId, 'phone') })
+        : '';
+    }
     // Category changes are restricted to administrators (merit/reservation integrity)
     if (req.body.category !== undefined && isCallerAdmin) updates.category = req.body.category;
 
@@ -14439,7 +14476,9 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
         priorUserId = priorRow.user_id;
       }
       if (priorRow?.email) {
-        priorEmail = /^v\d+:/.test(priorRow.email) ? decryptData(priorRow.email, 'student') : priorRow.email;
+        priorEmail = /^v\d+:/.test(priorRow.email)
+          ? decryptData(priorRow.email, 'student', { aad: getStudentFieldAad(id, 'email') })
+          : priorRow.email;
       }
     } catch (_) {}
     
@@ -14460,9 +14499,11 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
       if (!isSafeEmailFormat(newPlainEmail)) {
         return res.status(400).json({ error: 'Invalid candidate email address format.' });
       }
-      encryptedUpdates.email = encryptData(newPlainEmail, 'student');
+      encryptedUpdates.email = encryptData(newPlainEmail, 'student', { aad: getStudentFieldAad(id, 'email') });
     }
-    if (encryptedUpdates.phone) encryptedUpdates.phone = encryptData(String(encryptedUpdates.phone).trim(), 'student');
+    if (encryptedUpdates.phone) {
+      encryptedUpdates.phone = encryptData(String(encryptedUpdates.phone).trim(), 'student', { aad: getStudentFieldAad(id, 'phone') });
+    }
 
     const { error } = await supabaseAdmin
       .from('students')
@@ -14544,7 +14585,9 @@ app.delete('/api/admin/students/:id', verifyAdminJWT, requireSuperAdmin, require
         .maybeSingle();
       existingRow = data || null;
       if (existingRow?.email) {
-        deletedEmail = /^v\d+:/.test(existingRow.email) ? decryptData(existingRow.email, 'student') : existingRow.email;
+        deletedEmail = /^v\d+:/.test(existingRow.email)
+          ? decryptData(existingRow.email, 'student', { aad: getStudentFieldAad(id, 'email') })
+          : existingRow.email;
       }
     } catch (_) {}
 
@@ -16912,7 +16955,7 @@ app.get('/api/admin/results', verifyAdminJWT, async (req, res) => {
   try {
     const { data, error } = await supabaseAdmin
       .from('exam_results')
-      .select('id, student_id, exam_id, status, total_score, total_marks, percentage, submitted_at, published_at, started_at, attempt_number, created_at, students(full_name, application_id, email, phone, category), exams(title, subject, duration_minutes, correct_marks, negative_marks)')
+      .select('id, student_id, exam_id, status, total_score, total_marks, percentage, submitted_at, published_at, started_at, attempt_number, created_at, students(id, full_name, application_id, email, phone, category), exams(title, subject, duration_minutes, correct_marks, negative_marks)')
       .order('submitted_at', { ascending: false, nullsFirst: false })
       .limit(250);
 
@@ -17044,6 +17087,22 @@ app.get('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) => 
 });
 
 // Admin Update Result Marks / Overrides / Metrics Endpoint
+const DESTRUCTIVE_OR_SCORE_RESULT_KEYS = new Set([
+  'total_score',
+  'score',
+  'total_marks',
+  'percentage',
+  'rank',
+  'percentile',
+  'correct_count',
+  'wrong_count',
+  'unattempted_count',
+  'marks_adjustments',
+  'subjective_scores',
+  'status',
+  'published_at'
+]);
+
 app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) => {
   const submissionId = String(req.params.submissionId || '').trim();
   if (!UUID_RE.test(submissionId)) {
@@ -17052,6 +17111,25 @@ app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) =
   const validation = sanitizeExamResultUpdatePayload(req.body || {}, { forcePublish: false });
   if (!validation.valid) {
     return res.status(400).json({ error: validation.error });
+  }
+  const mutatedKeys = Object.keys(validation.payload);
+  const touchesSensitiveResultFields = mutatedKeys.some((k) => DESTRUCTIVE_OR_SCORE_RESULT_KEYS.has(k));
+  if (touchesSensitiveResultFields) {
+    if (!isSuperAdminRole(req.role)) {
+      return res.status(403).json({
+        error: 'Access Denied: Only super_admin can alter exam scores, marks overrides, or result status.',
+        code: 'SUPERADMIN_REQUIRED_FOR_RESULT_MUTATION'
+      });
+    }
+    const rawReason = req.headers['x-audit-reason'] || req.body?.reason || req.body?.reasonCode || '';
+    const cleanReason = String(rawReason).replace(/[\r\n\t]+/g, ' ').trim();
+    if (cleanReason.length < 6 || cleanReason.length > 300) {
+      return res.status(400).json({
+        error: 'Audit reason code is required (6-300 characters) for score or result status changes.',
+        code: 'AUDIT_REASON_REQUIRED'
+      });
+    }
+    req.auditReason = cleanReason;
   }
   try {
     const sanitized = {
@@ -17107,7 +17185,7 @@ app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) =
     if (updateErr) throw updateErr;
     if (!updatedSub) return res.status(404).json({ error: 'Submission record not found.' });
 
-    await logSecurityEvent('RESULT_UPDATED', `Admin updated result ${submissionId}`, req.user?.id, req).catch(() => {});
+    await logSecurityEvent('RESULT_UPDATED', `Admin updated result ${submissionId}${req.auditReason ? ` [reason: ${req.auditReason}]` : ''}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, submission: updatedSub });
   } catch (err) {
     console.error('[Admin Update Result API] Error:', err.message);
@@ -17125,6 +17203,13 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
   const validation = sanitizeExamResultUpdatePayload(req.body || {}, { forcePublish: true });
   if (!validation.valid) {
     return res.status(400).json({ error: validation.error });
+  }
+  const scoreOverrideKeys = Object.keys(validation.payload).filter((k) => k !== 'status' && k !== 'published_at');
+  if (scoreOverrideKeys.length > 0 && !isSuperAdminRole(req.role)) {
+    return res.status(403).json({
+      error: 'Access Denied: Only super_admin can supply manual score overrides when publishing.',
+      code: 'SUPERADMIN_REQUIRED_FOR_RESULT_MUTATION'
+    });
   }
   try {
     const { data: targetSub, error: targetFetchErr } = await supabaseAdmin
@@ -17231,8 +17316,8 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
   }
 });
 
-// Admin Unpublish Result Endpoint
-app.post('/api/admin/results/:submissionId/unpublish', verifyAdminJWT, async (req, res) => {
+// Admin Unpublish Result Endpoint (SuperAdmin + Audit Reason required)
+app.post('/api/admin/results/:submissionId/unpublish', verifyAdminJWT, requireSuperAdmin, requireAuditReason, async (req, res) => {
   const submissionId = String(req.params.submissionId || '').trim();
   if (!UUID_RE.test(submissionId)) {
     return res.status(400).json({ error: 'Invalid submissionId format.' });
@@ -17248,6 +17333,7 @@ app.post('/api/admin/results/:submissionId/unpublish', verifyAdminJWT, async (re
     if (updateErr) throw updateErr;
     if (!updatedSub) return res.status(404).json({ error: 'Submission record not found.' });
 
+    await logSecurityEvent('RESULT_UNPUBLISHED', `Superadmin unpublished result ${submissionId} [reason: ${req.auditReason}]`, req.user?.id, req).catch(() => {});
     res.json({ success: true, submission: updatedSub });
   } catch (err) {
     console.error('[Admin Unpublish Result API] Error:', err.message);
@@ -22290,7 +22376,8 @@ app.post('/api/send-scorecard-email', verifyUserJWT, async (req, res) => {
     // Resolve recipient email (decrypting encrypted student email if stored encrypted)
     let recipientEmail = decryptedStudent.email || result.student?.email || '';
     if (recipientEmail && typeof recipientEmail === 'string' && recipientEmail.includes(':')) {
-      try { recipientEmail = decryptData(recipientEmail, 'student'); } catch (_) {}
+      const rSid = decryptedStudent.id || result.student?.id || result.student_id || null;
+      try { recipientEmail = decryptData(recipientEmail, 'student', rSid ? { aad: getStudentFieldAad(rSid, 'email') } : {}); } catch (_) {}
     }
 
     let emailQueued = false;
@@ -22352,7 +22439,7 @@ app.get('/api/scorecard/public-verify', authLimiter, async (req, res) => {
     // Fetch narrow result, candidate, exam, and enrolled batch metadata (zero PII over-fetching)
     const { data: resultData, error: rErr } = await supabaseAdmin
       .from('exam_results')
-      .select('id, student_id, status, created_at, total_marks, total_score, score, percentage, percentile, rank, accuracy, correct_count, wrong_count, proctoring_score, subject_breakdown, student:students(full_name, application_id, application_no, date_of_birth, dob, category, class_name), exam:exams(title, passing_marks)')
+      .select('id, student_id, status, created_at, total_marks, total_score, score, percentage, percentile, rank, accuracy, correct_count, wrong_count, proctoring_score, subject_breakdown, student:students(id, full_name, application_id, application_no, date_of_birth, dob, category, class_name), exam:exams(title, passing_marks)')
       .eq('id', tokenRecord.result_id)
       .single();
 

@@ -961,3 +961,71 @@ test('AUDIT-L10-001..004 & AUDIT-L11-001..003 Regressions: AI fail-closed harden
   const { sanitizeSvgContent } = await import('../src/lib/svgSanitizer.js');
   assert.equal(sanitizeSvgContent('<svg onload="alert(1)"><text>Hello</text></svg>'), '');
 });
+
+test('RESIDUAL-01..06 Regressions: AAD callers, fail-closed verifyAdminJWT, result BFLA, override-removal audit, SQL search_path & empty-events JSON', async () => {
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const aiRoutesSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/aiRoutes.js'), 'utf8');
+  const m54Src = fs.readFileSync(path.join(ROOT, 'supabase/migrations/54_consent_ledger.sql'), 'utf8');
+
+  // RESIDUAL-01: Every encryptData() caller in server.js binds deterministic AAD, and decryptStudent enforces matching student AAD
+  const encryptCalls = [...serverSrc.matchAll(/encryptData\(([^;]+)\)/g)].map((m) => m[1]);
+  assert.ok(encryptCalls.length >= 5);
+  for (const args of encryptCalls) {
+    assert.ok(args.includes('aad:'), `encryptData call must pass { aad }: encryptData(${args})`);
+  }
+  assert.ok(serverSrc.includes('getStudentFieldAad(sid, \'email\')') || serverSrc.includes("getStudentFieldAad(sid, 'email')"));
+  assert.ok(serverSrc.includes("outbound_webhook_endpoints:secret_encrypted:"));
+
+  const cryptoSvc = await import('../services/cryptoService.js');
+  const encEmail = cryptoSvc.encryptData('alice@aegis.test', 'student', { aad: 'students:email:stu-100' });
+  assert.equal(cryptoSvc.decryptData(encEmail, 'student', { aad: 'students:email:stu-100' }), 'alice@aegis.test');
+  assert.throws(() => cryptoSvc.decryptData(encEmail, 'student', { aad: 'students:email:stu-999' }), /Decryption failed/);
+
+  // RESIDUAL-02: verifyAdminJWT checks saErr & fails closed (503) in production without caching activeAdminSessions
+  const adminJwtSlice = serverSrc.slice(serverSrc.indexOf('async function verifyAdminJWT'), serverSrc.indexOf('async function verifyUserJWT'));
+  assert.ok(adminJwtSlice.includes('const { data: saMeta, error: saErr } = await supabaseAdmin'));
+  assert.ok(adminJwtSlice.includes("code: 'ADMIN_SESSION_VERIFICATION_UNAVAILABLE'"));
+  assert.ok(adminJwtSlice.includes('if (!sessionCheckFailed) {'));
+
+  // RESIDUAL-03: PATCH/publish score mutations and /unpublish enforce super_admin + audit reason
+  assert.ok(serverSrc.includes('const DESTRUCTIVE_OR_SCORE_RESULT_KEYS = new Set(['));
+  assert.ok(serverSrc.includes("code: 'SUPERADMIN_REQUIRED_FOR_RESULT_MUTATION'"));
+  assert.match(serverSrc, /app\.post\('\/api\/admin\/results\/:submissionId\/unpublish',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireAuditReason,/);
+
+  // RESIDUAL-04: Removing a student AI quota override emits AI_STUDENT_QUOTA_OVERRIDE_REMOVED before returning 200
+  const ovIdx = aiRoutesSrc.indexOf("router.post('/admin/quotas/override'");
+  const ovSlice = aiRoutesSrc.slice(ovIdx, ovIdx + 2400);
+  assert.ok(ovSlice.includes("eventType: 'AI_STUDENT_QUOTA_OVERRIDE_REMOVED'"));
+
+  // RESIDUAL-05: Migration 54 trigger function pins search_path and revokes EXECUTE from PUBLIC, anon, authenticated
+  assert.ok(m54Src.includes('SET search_path = public, pg_temp'));
+  assert.ok(m54Src.includes('REVOKE ALL ON FUNCTION public.prevent_candidate_consent_mutation() FROM PUBLIC, anon, authenticated'));
+
+  // RESIDUAL-06: generateProctoringReport produces strictly valid JSON ("events": []) when events is empty
+  const { default: aiService } = await import('../backend/app/services/ai/aiService.js');
+  const origCallGroq = aiService._callGroqChatModel;
+  const origActiveModels = aiService.activeChatModels;
+  let capturedUserPrompt = '';
+  try {
+    aiService.activeChatModels = ['mock-json-model'];
+    aiService._callGroqChatModel = async (_model, messages) => {
+      capturedUserPrompt = String(messages?.[1]?.content || '');
+      return 'Summary for [CANDIDATE]: zero events.';
+    };
+    const emptyRes = await aiService.generateProctoringReport({
+      studentName: 'Test Candidate',
+      examTitle: 'Physics Final',
+      riskScore: 0,
+      riskLevel: 'LOW',
+      events: []
+    });
+    assert.equal(emptyRes.success, true);
+    const jsonMatch = capturedUserPrompt.match(/\{[\s\S]*\}/);
+    assert.ok(jsonMatch, 'Prompt must embed a JSON telemetry block');
+    const parsedPromptJson = JSON.parse(jsonMatch[0]);
+    assert.deepEqual(parsedPromptJson.events, []);
+  } finally {
+    aiService._callGroqChatModel = origCallGroq;
+    aiService.activeChatModels = origActiveModels;
+  }
+});

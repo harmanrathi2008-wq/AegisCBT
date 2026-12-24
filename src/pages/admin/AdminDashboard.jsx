@@ -3403,7 +3403,8 @@ HRTA AEGIS`);
     setPublishingId(resultId);
     try {
       const res = await apiClient(`/api/admin/results/${resultId}/unpublish`, {
-        method: 'POST'
+        method: 'POST',
+        headers: { 'X-Audit-Reason': 'Admin dashboard manual result unpublish' }
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));

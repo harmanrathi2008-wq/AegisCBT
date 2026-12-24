@@ -35,11 +35,14 @@ CREATE INDEX IF NOT EXISTS idx_candidate_consents_notice_version
 CREATE OR REPLACE FUNCTION public.prevent_candidate_consent_mutation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, pg_temp
 AS $$
 BEGIN
   RAISE EXCEPTION 'candidate_consents is an append-only immutable consent ledger (operation blocked: %)', TG_OP;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.prevent_candidate_consent_mutation() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_candidate_consents_no_update_delete ON public.candidate_consents;
 CREATE TRIGGER trg_candidate_consents_no_update_delete

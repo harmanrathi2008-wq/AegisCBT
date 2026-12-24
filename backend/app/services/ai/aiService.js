@@ -768,7 +768,7 @@ Strict Identity & Security Guidelines:
 
     const eventsSummary = sanitizedEvents.length > 0
       ? JSON.stringify(sanitizedEvents, null, 2)
-      : 'No flagged events recorded during this session.';
+      : '[]';
 
     const reportPrompt = `Generate a professional exam integrity report for an educational administrator based ONLY on the structured JSON telemetry payload below. Refer to the examinee strictly as [CANDIDATE].
 
