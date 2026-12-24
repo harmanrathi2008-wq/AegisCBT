@@ -13,6 +13,7 @@ import {
   distributedDel,
   setBoundedMapEntry
 } from './distributedStore.js';
+import { sanitizeForLog } from './securityUtils.js';
 
 const MAX_FALLBACK_BUCKETS = 100_000;
 const MAX_LOCKOUT_ENTRIES = 100_000;
@@ -78,7 +79,7 @@ export async function checkRateLimit({ key, maxPoints, windowSeconds, supabaseAd
         };
       }
     } catch (rpcErr) {
-      console.warn('[DurableRateLimiter] RPC failed, using memory fallback:', String(key), rpcErr.message);
+      console.warn('[DurableRateLimiter] RPC failed, using memory fallback:', sanitizeForLog(key, 160), sanitizeForLog(rpcErr?.message, 200));
     }
   }
 

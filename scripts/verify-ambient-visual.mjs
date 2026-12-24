@@ -4,10 +4,12 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const output = path.resolve(process.argv[2] || path.join(tmpdir(), 'aegis-ambient-qa'));
+const output = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : await mkdtemp(path.join(tmpdir(), 'aegis-ambient-qa-'));
 const chrome = process.env.CHROME_PATH || path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe');
 const profile = await mkdtemp(path.join(tmpdir(), 'aegis-ambient-chrome-'));
-await mkdir(output, { recursive: true });
+await mkdir(output, { recursive: true, mode: 0o700 });
 const child = spawn(chrome, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   '--no-first-run', '--no-default-browser-check', '--disable-background-networking', 'about:blank'
@@ -76,7 +78,7 @@ try {
   }
   async function screenshot(name) {
     const { data } = await page('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-    await writeFile(path.join(output, `${name}.png`), Buffer.from(data, 'base64'));
+    await writeFile(path.join(output, `${name}.png`), Buffer.from(data, 'base64'), { mode: 0o600 });
   }
   await viewport(1440, 900);
   await navigate('http://127.0.0.1:4173/');

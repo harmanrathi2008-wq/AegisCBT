@@ -286,7 +286,7 @@ const calculateCompleteSubjectStats = (questionsList, submission, exam) => {
   if (Array.isArray(questionsList) && questionsList.length > 0) {
     questionsList.forEach(q => {
       const rawTopic = (q.topic || exam?.subject || 'General').trim();
-      let subject = 'General';
+      let subject;
       const lower = rawTopic.toLowerCase();
       if (lower.includes('phys')) subject = 'Physics';
       else if (lower.includes('chem')) subject = 'Chemistry';

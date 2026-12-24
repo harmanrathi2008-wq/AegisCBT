@@ -20,7 +20,7 @@ const anomalyStats = {
 function extractInspectableBodySnippet(body) {
   if (!body || typeof body !== 'object') return '';
   if (Buffer.isBuffer(body)) return body.toString('utf8').slice(0, 4096);
-  const safeFields = Object.create(null);
+  const safeFields = new Map();
   for (const [k, v] of Object.entries(body)) {
     if (
       k === '__proto__' ||
@@ -39,15 +39,10 @@ function extractInspectableBodySnippet(body) {
     if (typeof v === 'string' && (v.startsWith('data:image/') || v.startsWith('data:application/pdf'))) {
       continue;
     }
-    Object.defineProperty(safeFields, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true
-    });
+    safeFields.set(k, v);
   }
   try {
-    return JSON.stringify(safeFields).slice(0, 4096);
+    return JSON.stringify(Object.fromEntries(safeFields)).slice(0, 4096);
   } catch (_) {
     return '';
   }

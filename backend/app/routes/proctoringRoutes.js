@@ -72,20 +72,6 @@ function consumeWebhookReplayKeyOnce(replayKey, nowMs = Date.now()) {
   return true;
 }
 
-function consumeLegacySignatureOnce(sigKey) {
-  const now = Date.now();
-  if (consumedLegacySignatures.size >= MAX_PROCTORING_REPLAY_KEYS && !consumedLegacySignatures.has(sigKey)) {
-    for (const [k, exp] of consumedLegacySignatures.entries()) {
-      if (now >= exp) consumedLegacySignatures.delete(k);
-    }
-  }
-  const existing = consumedLegacySignatures.get(sigKey);
-  if (existing && now < existing) return false;
-  if (!existing && consumedLegacySignatures.size >= MAX_PROCTORING_REPLAY_KEYS) return false;
-  consumedLegacySignatures.set(sigKey, now + LEGACY_SIG_TTL_MS);
-  return true;
-}
-
 function getClientIp(req) {
   return String(req?.realIp || req?.ip || req?.socket?.remoteAddress || 'Unknown').replace(/^::ffff:/, '').trim();
 }

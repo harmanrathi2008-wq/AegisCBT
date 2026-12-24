@@ -87,22 +87,13 @@ export function isOwnedAiAttachmentPublicId(publicId, studentIds = []) {
  */
 const UNSAFE_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-function setSafeOwnProperty(target, key, value) {
-  if (!key || UNSAFE_PROP_KEYS.has(key)) return;
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true
-  });
-}
-
 export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAnswers = {}) {
   const safeDb = dbAnswers && typeof dbAnswers === 'object' ? dbAnswers : {};
   const safeIncoming = incomingAnswers && typeof incomingAnswers === 'object' ? incomingAnswers : {};
-  const merged = {};
+  const mergedMap = new Map();
   for (const [dbKey, dbVal] of Object.entries(safeDb)) {
-    setSafeOwnProperty(merged, dbKey, dbVal);
+    if (!dbKey || UNSAFE_PROP_KEYS.has(dbKey)) continue;
+    mergedMap.set(dbKey, dbVal);
   }
 
   for (const [qid, incomingVal] of Object.entries(safeIncoming)) {
@@ -134,7 +125,7 @@ export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAns
         : (typeof incomingVal === 'string' ? incomingVal : (existingVal?.text || ''));
 
       // Authoritative server-side uploaded images ONLY — never accept arbitrary image URLs from draft/submit JSON
-      setSafeOwnProperty(merged, qid, {
+      mergedMap.set(qid, {
         ...(isExistingSubj ? existingVal : {}),
         ...(isIncomingSubj ? incomingVal : {}),
         type: 'subjective',
@@ -142,11 +133,11 @@ export function mergeExamAnswersPreservingSubjective(dbAnswers = {}, incomingAns
         images: existingImages
       });
     } else {
-      setSafeOwnProperty(merged, qid, incomingVal);
+      mergedMap.set(qid, incomingVal);
     }
   }
 
-  return merged;
+  return Object.fromEntries(mergedMap);
 }
 
 /**
@@ -373,12 +364,12 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     if (updates.marks_adjustments === null) {
       sanitized.marks_adjustments = null;
     } else {
-      const safeAdj = {};
+      const safeAdjMap = new Map();
       for (const [k, v] of Object.entries(updates.marks_adjustments)) {
         if (!k || UNSAFE_PROP_KEYS.has(k)) continue;
-        setSafeOwnProperty(safeAdj, k, v);
+        safeAdjMap.set(k, v);
       }
-      sanitized.marks_adjustments = safeAdj;
+      sanitized.marks_adjustments = Object.fromEntries(safeAdjMap);
     }
   }
 
@@ -392,7 +383,7 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     if (updates.subjective_scores === null) {
       sanitized.subjective_scores = null;
     } else {
-      const cleanSubj = {};
+      const cleanSubjMap = new Map();
       for (const [qKey, rawScore] of Object.entries(updates.subjective_scores)) {
         if (!qKey || qKey.length > 128 || UNSAFE_PROP_KEYS.has(qKey)) continue;
         if (rawScore === undefined || rawScore === null || rawScore === '') continue;
@@ -400,9 +391,9 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
         if (!Number.isFinite(num) || num < -1000 || num > 1000) {
           return { valid: false, error: `Invalid subjective score for question ${qKey}.` };
         }
-        setSafeOwnProperty(cleanSubj, qKey, Math.round(num * 100) / 100);
+        cleanSubjMap.set(qKey, Math.round(num * 100) / 100);
       }
-      sanitized.subjective_scores = cleanSubj;
+      sanitized.subjective_scores = Object.fromEntries(cleanSubjMap);
     }
   }
 

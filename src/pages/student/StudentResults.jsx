@@ -180,7 +180,7 @@ const StudentResults = () => {
     qList.forEach(q => {
       // Group subjects (Physics, Chemistry, Mathematics, Other)
       const rawTopic = q.topic || resultObj.exams?.subject || 'Other';
-      let subject = 'Other';
+      let subject;
       if (rawTopic.toLowerCase().includes('phys')) subject = 'Physics';
       else if (rawTopic.toLowerCase().includes('chem')) subject = 'Chemistry';
       else if (rawTopic.toLowerCase().includes('math')) subject = 'Mathematics';
@@ -488,7 +488,7 @@ const StudentResults = () => {
       qList.forEach(q => {
         // Group subjects (Physics, Chemistry, Mathematics, Other)
         const rawTopic = q.topic || selectedResult.exams?.subject || 'Other';
-        let subject = 'Other';
+        let subject;
         if (rawTopic.toLowerCase().includes('phys')) subject = 'Physics';
         else if (rawTopic.toLowerCase().includes('chem')) subject = 'Chemistry';
         else if (rawTopic.toLowerCase().includes('math')) subject = 'Mathematics';

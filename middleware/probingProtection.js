@@ -6,7 +6,7 @@
 
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { extractRealClientIp } from './blockManager.js';
-import { normalizeCanonicalUrlPath, isProbingAttemptPath } from '../services/securityUtils.js';
+import { normalizeCanonicalUrlPath, isProbingAttemptPath, sanitizeForLog } from '../services/securityUtils.js';
 
 // Reconnaissance probing routes live in services/securityUtils.js (`PROBING_PATHS`)
 
@@ -22,9 +22,9 @@ export function probingProtectionMiddleware(req, res, next) {
 
   if (isProbingAttempt) {
     const clientIp = req.realIp || extractRealClientIp(req) || 'unknown';
-    const safeMethod = String(req.method || 'GET').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 12);
-    const safeOrigUrl = String(req.originalUrl || path || '/').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 200);
-    console.warn(`[Probing Blocked] Automated scanner path detected from IP ${clientIp}: ${safeMethod} ${safeOrigUrl}`);
+    const safeMethod = sanitizeForLog(req.method || 'GET', 12);
+    const safeOrigUrl = sanitizeForLog(req.originalUrl || path || '/', 200);
+    console.warn(`[Probing Blocked] Automated scanner path detected from IP ${sanitizeForLog(clientIp, 64)}: ${safeMethod} ${safeOrigUrl}`);
     pushSecurityEvent({
       severity: 'high',
       alert_type: 'PROBING_ATTEMPT',

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
+import { normalizeCanonicalUrlPath, sanitizeForLog } from '../services/securityUtils.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -63,7 +63,7 @@ export function verifyCloudflareSecret(req, res, next) {
 
   // 6. Strict production token verification (fail closed — forged cf-ray/cf-connecting-ip headers cannot bypass)
   if (!expectedSecret) {
-    console.error(`[EdgeShield] BLOCKED request to ${path} — CLOUDFLARE_SECRET_TOKEN is not configured in production.`);
+    console.error(`[EdgeShield] BLOCKED request to ${sanitizeForLog(path, 200)} — CLOUDFLARE_SECRET_TOKEN is not configured in production.`);
     return res.status(403).json({ error: 'Direct origin access forbidden: Edge security policy not satisfied.' });
   }
 
@@ -80,7 +80,7 @@ export function verifyCloudflareSecret(req, res, next) {
     }
   }
 
-  console.warn(`[EdgeShield] BLOCKED direct-to-origin or invalid edge secret attempt on ${path}`);
+  console.warn(`[EdgeShield] BLOCKED direct-to-origin or invalid edge secret attempt on ${sanitizeForLog(path, 200)}`);
   return res.status(403).json({ error: 'Direct origin access forbidden: Missing or invalid edge security token.' });
 }
 

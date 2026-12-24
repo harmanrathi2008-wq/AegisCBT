@@ -114,7 +114,7 @@ const VerifyScorecardSearch = () => {
 
     questions.forEach(q => {
       const rawTopic = q.topic || result.exams?.subject || 'General';
-      let subject = 'General';
+      let subject;
       if (rawTopic.toLowerCase().includes('phys')) subject = 'Physics';
       else if (rawTopic.toLowerCase().includes('chem')) subject = 'Chemistry';
       else if (rawTopic.toLowerCase().includes('math')) subject = 'Mathematics';

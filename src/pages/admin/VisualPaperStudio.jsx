@@ -4,9 +4,9 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   FileText, Upload, Check, ChevronLeft, ChevronRight, Crop, Layers,
-  Save, Eye, ArrowLeft, RefreshCw, Plus, CheckCircle,
-  HelpCircle, Trash2, Sliders, AlertCircle, FileUp, Hash, Split,
-  FolderMinus, FolderPlus, X
+  Save, ArrowLeft, RefreshCw, CheckCircle,
+  Sliders, FileUp, Hash, Split,
+  FolderMinus
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getAuthToken } from '../../lib/authToken';

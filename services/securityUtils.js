@@ -1038,6 +1038,21 @@ const EMAIL_FORBIDDEN_CONTAINER_TAGS = new Set([
 ]);
 const EMAIL_URL_ATTRS = new Set(['href', 'src', 'action', 'background']);
 
+export function sanitizeForLog(value, maxLen = 200) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  let out = '';
+  const limit = Math.max(1, Math.min(2000, Number(maxLen) || 200));
+  for (let i = 0; i < str.length && out.length < limit; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      continue;
+    }
+    out += str[i];
+  }
+  return out;
+}
+
 export function sanitizeEmailHtmlBody(html) {
   if (!html || typeof html !== 'string') return '';
   return runLinearTagSanitizer(html, {

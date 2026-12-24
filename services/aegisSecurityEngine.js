@@ -186,7 +186,7 @@ export async function recordAegisFailure({ ip, deviceFingerprint, identifier, st
   const isProbation = currentStrikes >= 1;
 
   // Increment attempts
-  let currentAttempts = 1;
+  let currentAttempts;
   const redisIncr = await runRedisCommand('INCR', [attemptKey]);
   if (typeof redisIncr === 'number') {
     currentAttempts = redisIncr;

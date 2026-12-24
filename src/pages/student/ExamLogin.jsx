@@ -74,9 +74,8 @@ export default function ExamLogin() {
         }
 
         // Self-healing fallback: if studentSessionToken is missing, attempt to recover from Supabase session
-        let token = sessionStorage.getItem("studentSessionToken") || '';
-        if (!token) {
-          token = await getAuthToken();
+        if (!sessionStorage.getItem("studentSessionToken")) {
+          await getAuthToken();
         }
 
         const isRawUuid = (val) => {

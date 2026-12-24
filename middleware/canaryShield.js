@@ -11,7 +11,7 @@ import crypto from 'crypto';
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { banIpAddress, extractRealClientIp } from './blockManager.js';
 import { buildForbiddenHtmlPage } from './errorTemplates.js';
-import { normalizeCanonicalUrlPath, matchCanaryTrapPath } from '../services/securityUtils.js';
+import { normalizeCanonicalUrlPath, matchCanaryTrapPath, sanitizeForLog } from '../services/securityUtils.js';
 
 // Decoy Honeypot Routes live in services/securityUtils.js (`CANARY_TRAP_PATHS`)
 
@@ -92,7 +92,7 @@ export function hrtaCanaryTrapMiddleware(req, res, next) {
   if (matchedCanary) {
     const clientIp = req.realIp || extractRealClientIp(req) || 'unknown';
 
-    console.warn(`[HRTA Shield Canary Trap] Honeypot hit! IP: ${clientIp} Path: ${reqPath}`);
+    console.warn(`[HRTA Shield Canary Trap] Honeypot hit! IP: ${sanitizeForLog(clientIp, 64)} Path: ${sanitizeForLog(reqPath, 200)}`);
 
     pushSecurityEvent({
       severity: 'critical',
@@ -130,8 +130,8 @@ export function hrtaCanaryTrapMiddleware(req, res, next) {
     const isRogue = ROGUE_SCRAPER_PATTERNS.test(ua) || !ua;
 
     if (isRogue) {
-      const safeUa = String(ua || '').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 80);
-      console.warn(`[HRTA AI Labyrinth] Rogue scraper trapped! IP: ${clientIp} UA: ${safeUa}`);
+      const safeUa = sanitizeForLog(ua, 80);
+      console.warn(`[HRTA AI Labyrinth] Rogue scraper trapped! IP: ${sanitizeForLog(clientIp, 64)} UA: ${safeUa}`);
       pushSecurityEvent({
         severity: 'medium',
         alert_type: 'AI_LABYRINTH_TRAP',

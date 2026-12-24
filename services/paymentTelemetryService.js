@@ -95,19 +95,17 @@ export function redactWebhookPayload(value, depth = 0) {
     return value.slice(0, 50).map((item) => redactWebhookPayload(item, depth + 1));
   }
   if (typeof value === 'object') {
-    const out = {};
+    const outMap = new Map();
     for (const [key, val] of Object.entries(value)) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      Object.defineProperty(out, key, {
-        value: SENSITIVE_KEY_PATTERN.test(key)
+      outMap.set(
+        key,
+        SENSITIVE_KEY_PATTERN.test(key)
           ? (val ? '[REDACTED]' : null)
-          : redactWebhookPayload(val, depth + 1),
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+          : redactWebhookPayload(val, depth + 1)
+      );
     }
-    return out;
+    return Object.fromEntries(outMap);
   }
   return String(value);
 }

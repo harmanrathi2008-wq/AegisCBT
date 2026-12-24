@@ -33,7 +33,7 @@
 // that do NOT route through Cloudflare but must always respond with 200.
 import crypto from 'crypto';
 import net from 'net';
-import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
+import { normalizeCanonicalUrlPath, sanitizeForLog } from '../services/securityUtils.js';
 
 const EXEMPT_PING_PATHS = [
   '/api/health',
@@ -179,7 +179,7 @@ export function cloudflareHeaderShield(req, res, next) {
     return next();
   }
 
-  console.warn(`[CloudflareShield] Spoofed Cloudflare headers or direct-to-origin attempt blocked from ${peerIp} targeting ${path}`);
+  console.warn(`[CloudflareShield] Spoofed Cloudflare headers or direct-to-origin attempt blocked from ${sanitizeForLog(peerIp, 64)} targeting ${sanitizeForLog(path, 200)}`);
   return res.status(403).json({
     error: 'Direct origin access forbidden: Connecting client failed Cloudflare Edge verification.'
   });

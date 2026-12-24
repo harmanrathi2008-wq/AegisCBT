@@ -254,8 +254,8 @@ function extractTelemetryCredentials(req, streamType) {
   const signature = String(body.signature || headers['x-proctoring-signature'] || '').trim() || null;
   const eventNonce = String(body.eventNonce || headers['x-proctoring-event-nonce'] || '').trim() || null;
 
-  let eventType = 'TELEMETRY_HEARTBEAT';
-  let metadata = {};
+  let eventType;
+  let metadata;
 
   if (streamType === 'heartbeat') {
     eventType = 'TELEMETRY_HEARTBEAT';

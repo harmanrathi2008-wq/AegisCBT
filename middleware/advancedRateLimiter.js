@@ -7,6 +7,7 @@ import {
   distributedIncrWithWindow,
   executeRedisPipeline
 } from '../services/distributedStore.js';
+import { sanitizeForLog } from '../services/securityUtils.js';
 
 const MAX_RATE_LIMIT_CACHE_ENTRIES = 100_000;
 
@@ -207,7 +208,7 @@ export function advancedRateLimiter(options = {}) {
     }
 
     if (limitBreached) {
-      console.warn(`[Rate Limiter Breach] Rate limit breached on key: ${breachedKey}`);
+      console.warn(`[Rate Limiter Breach] Rate limit breached on key: ${sanitizeForLog(breachedKey, 160)}`);
       return res.status(429).json({
         error: 'Too many requests. Access temporarily blocked.',
         resetTime: new Date(now + blockDurationMs).toISOString()

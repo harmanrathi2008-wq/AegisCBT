@@ -207,7 +207,8 @@ import {
   sanitizeExamSessionForCandidate,
   trimTrailingSlashes,
   isSafeEmailFormat,
-  normalizeCanonicalUrlPath
+  normalizeCanonicalUrlPath,
+  sanitizeForLog
 } from './services/securityUtils.js';
 import {
   BoundedMap,
@@ -237,7 +238,7 @@ const originalError = console.error;
 function redactSensitiveData(args) {
   return args.map(arg => {
     if (typeof arg === 'string') {
-      return redactSensitiveLogString(arg);
+      return redactSensitiveLogString(arg).replace(/[\r\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
     }
     return arg;
   });
@@ -448,7 +449,7 @@ const PORT = parseInt(
     (process.env.NODE_ENV !== 'production' && process.env.PORT === '8080' ? '3000' : process.env.PORT) ||
     '3000',
   10
-)
+);
 
 // Disable X-Powered-By header to hide Express server identity
 app.disable('x-powered-by');
@@ -524,7 +525,7 @@ const corsOptions = {
     if (isTrustedOrigin(origin)) {
       return callback(null, true);
     }
-    console.warn(`[CORS Blocked] Request from untrusted origin '${origin}' rejected.`);
+    console.warn(`[CORS Blocked] Request from untrusted origin '${sanitizeForLog(origin, 160)}' rejected.`);
     return callback(null, false);
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'],
@@ -665,7 +666,7 @@ app.use((req, res, next) => {
   const isAllowedHost = isTrustedHost(hostHeader);
 
   if (!isAllowedHost) {
-    console.warn(`[Host Lock Rejected] Request with host '${hostHeader}' forbidden.`);
+    console.warn(`[Host Lock Rejected] Request with host '${sanitizeForLog(hostHeader, 120)}' forbidden.`);
     return res.status(403).json({ error: `403 Forbidden — Access Restricted to Configured Domain (${CANONICAL_ROOT_DOMAIN})` });
   }
   next();
@@ -1534,9 +1535,9 @@ async function verifyAdminJWT(req, res, next) {
     console.warn('[verifyAdminJWT] Supabase auth validation error:', authFallbackErr.message);
   }
 
-    // No valid admin token found (fail closed)
-    console.warn('[verifyAdminJWT] Access denied: Invalid or expired admin token');
-    return res.status(401).json({ error: 'Access Denied: Invalid or expired admin token.' });
+  // No valid admin token found (fail closed)
+  console.warn('[verifyAdminJWT] Access denied: Invalid or expired admin token');
+  return res.status(401).json({ error: 'Access Denied: Invalid or expired admin token.' });
   } catch (err) {
     if (err?.status === 503 || err?.message === 'REVOCATION_STORE_UNAVAILABLE') {
       return res.status(503).json({ error: 'Security revocation service temporarily unavailable. Please retry shortly.' });
@@ -2046,6 +2047,8 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
       };
     }
     let parsed;
+    let targetHost = null;
+    let httpProbeUrl = '';
     try {
       const normalizedProtoUrl = rawUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
       parsed = new URL(normalizedProtoUrl);
@@ -3968,10 +3971,10 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
           `smtp:${email}`
         );
         currentTransporterIndex = (idx + 1) % transporters.length;
-        console.log(`[SMTP] Sent successfully via SMTP Relay [${maskEmailStrict(email)}] to ${maskEmailStrict(safeTo)}`);
+        console.log(`[SMTP] Sent successfully via SMTP Relay [${maskEmailStrict(email)}] to ${sanitizeForLog(maskEmailStrict(safeTo), 120)}`);
         return { success: true, provider: 'smtp_relay', email };
       } catch (err) {
-        console.warn(`[SMTP] SMTP Relay [${maskEmailStrict(email)}] failed: ${err.message}`);
+        console.warn(`[SMTP] SMTP Relay [${maskEmailStrict(email)}] failed: ${sanitizeForLog(err?.message, 200)}`);
         lastSmtpError = err;
       }
     }
@@ -4029,7 +4032,7 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
 
       // 1. Attempt sending with requested fromAddress
       try {
-        console.log(`[Resend] Attempting to send to ${maskEmailStrict(safeTo)} via ${label}...`);
+        console.log(`[Resend] Attempting to send to ${sanitizeForLog(maskEmailStrict(safeTo), 120)} via ${sanitizeForLog(label, 64)}...`);
         const response = await externalResilience.resendBreaker.execute(() =>
           client.emails.send({
             from: fromAddress,
@@ -4044,10 +4047,10 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
           throw new Error(response.error.message || `Resend ${label} returned error`);
         }
 
-        console.log(`[Resend] Sent successfully via ${label} to ${maskEmailStrict(safeTo)}`);
+        console.log(`[Resend] Sent successfully via ${sanitizeForLog(label, 64)} to ${sanitizeForLog(maskEmailStrict(safeTo), 120)}`);
         return { success: true, provider: `resend_${label}`, data: response };
       } catch (err) {
-        console.warn(`[Resend] ${label} with custom address failed: ${err.message}`);
+        console.warn(`[Resend] ${sanitizeForLog(label, 64)} with custom address failed: ${sanitizeForLog(err?.message, 200)}`);
         lastResendError = err;
         if (err?.code === 'CIRCUIT_OPEN') break;
 
@@ -4066,11 +4069,11 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
           );
 
           if (!fallbackRes1.error) {
-            console.log(`[Resend Fallback] Sent successfully via ${label} to ${maskEmailStrict(safeTo)}`);
+            console.log(`[Resend Fallback] Sent successfully via ${sanitizeForLog(label, 64)} to ${sanitizeForLog(maskEmailStrict(safeTo), 120)}`);
             return { success: true, provider: `resend_${label}_canonical`, data: fallbackRes1 };
           }
         } catch (fallbackErr1) {
-          console.warn(`[Resend Fallback] ${label} with canonical domain failed: ${fallbackErr1.message}`);
+          console.warn(`[Resend Fallback] ${sanitizeForLog(label, 64)} with canonical domain failed: ${sanitizeForLog(fallbackErr1?.message, 200)}`);
           lastResendError = fallbackErr1;
           if (fallbackErr1?.code === 'CIRCUIT_OPEN') break;
         }
@@ -4691,16 +4694,6 @@ const validateGetUploadUrl = [
   handleValidationErrors
 ];
 
-// Native TOTP MFA Functions using Cryptographically Secure Random Bytes
-function generateBase32Secret() {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let secret = '';
-  for (let i = 0; i < 20; i++) {
-    secret += chars.charAt(crypto.randomInt(0, chars.length));
-  }
-  return secret;
-}
-
 function decodeBase32(charstr) {
   const base32chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -4741,8 +4734,12 @@ function verifyTOTP(token, secret, window = 1) {
       if (exp <= now) consumedTotpCache.delete(k);
     }
 
-    // Replay attack prevention cache tag (HMAC lookup identifier, never a password hash)
-    const replayKeyId = crypto.createHmac('sha256', 'hrta-totp-replay-cache-v1').update(String(secret)).digest('hex').slice(0, 16);
+    // Replay attack prevention cache tag (keyed HMAC with server secret — never a password hash)
+    const totpReplayHmacKey = deriveScopedHmacKey(
+      getPrimaryJwtSecret(process.env) || process.env.SESSION_SECRET || 'hrta-ephemeral-totp-replay',
+      'TOTP_REPLAY_CACHE_V2'
+    );
+    const replayKeyId = crypto.createHmac('sha256', totpReplayHmacKey).update(String(secret)).digest('hex').slice(0, 16);
     const replayKey = `${replayKeyId}:${cleanToken}`;
     if (consumedTotpCache.has(replayKey) && consumedTotpCache.get(replayKey) > now) {
       console.warn('[TOTP Security] Replay attack blocked: Authenticator code was already consumed.');
@@ -4784,7 +4781,11 @@ async function verifyTotpWithDistributedReplayGuard(token, secret, window = 1) {
   }
   if (isRedisConfigured()) {
     const cleanToken = String(token || '').trim();
-    const replayKeyId = crypto.createHmac('sha256', 'hrta-totp-replay-cache-v1').update(String(secret)).digest('hex').slice(0, 16);
+    const totpReplayHmacKey = deriveScopedHmacKey(
+      getPrimaryJwtSecret(process.env) || process.env.SESSION_SECRET || 'hrta-ephemeral-totp-replay',
+      'TOTP_REPLAY_CACHE_V2'
+    );
+    const replayKeyId = crypto.createHmac('sha256', totpReplayHmacKey).update(String(secret)).digest('hex').slice(0, 16);
     const replayHash = crypto.createHash('sha256').update(`${replayKeyId}:${cleanToken}`).digest('hex');
     const ttlSec = Math.max(60, (window + 1) * 30);
     const dist = await getDistributedStoreModule().catch(() => null);
@@ -5079,10 +5080,10 @@ app.post('/api/setup-mfa', adminAuthLimiter, (req, res) => {
 // ADMIN OTP
 app.post('/api/send-admin-otp', adminAuthLimiter, verifyRecaptchaToken, verifyCaptchaMiddleware, validateEmailInput, async (req, res) => {
   try {
-    const { email } = req.body
+    const { email } = req.body;
 
     if (!email) {
-      return res.status(400).json({ error: 'Email is required' })
+      return res.status(400).json({ error: 'Email is required' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
@@ -5748,7 +5749,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
       type: 'student',
       isOtp: true
     });
-    console.log(`[Student OTP] Verification OTP successfully dispatched for candidate ${student.application_id || cleanAppId}`);
+    console.log(`[Student OTP] Verification OTP successfully dispatched for candidate ${sanitizeForLog(student.application_id || cleanAppId, 80)}`);
   } catch (error) {
     console.error('Failed to send student OTP:', error.message);
     purgeOtpStoreGroup(otpStore, groupKeys[0]);
@@ -5764,7 +5765,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
     message: 'OTP sent successfully',
     maskedEmail
   });
-})
+});
 
 // VERIFY OTP ()
 app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => {
@@ -6106,8 +6107,8 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
     loginLogId: logId,
     sessionToken: sessionToken,
     mfaSetupRequired: false
-  })
-})
+  });
+});
 
 // Duplicate logout handler removed — consolidated into the primary /api/logout, /api/admin/logout, /api/student/logout route above.
 
@@ -6152,7 +6153,7 @@ app.post('/api/session-heartbeat', verifyUserJWT, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: 'Failed to update heartbeat' });
   }
-})
+});
 
 // EXAM LIVENESS MONITOR & HEARTBEAT
 const activeExamSessions = new BoundedMap(200_000);
@@ -6255,18 +6256,18 @@ app.post('/api/upload-image', heavyRequestLimiter, verifyAdminJWT, validateUploa
       folder: 'hrta_questions',
       allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
       upload_preset: process.env.CLOUDINARY_UPLOAD_PRESET
-    })
+    });
 
     res.json({
       url: result.secure_url,
       secure_url: result.secure_url,
       public_id: result.public_id
-    })
+    });
   } catch (error) {
-    console.error('Cloudinary upload error:', error)
-    res.status(500).json({ error: 'Failed to upload image' })
+    console.error('Cloudinary upload error:', error);
+    res.status(500).json({ error: 'Failed to upload image' });
   }
-})
+});
 
 // DELETE IMAGE
 app.post('/api/delete-image', verifyAdminJWT, validateDeleteImage, async (req, res) => {
@@ -6612,7 +6613,7 @@ app.post('/api/get-upload-url', verifyAdminJWT, validateGetUploadUrl, async (req
     console.error('Error generating signed upload URL:', error.message || error);
     res.status(500).json({ error: 'Failed to generate upload URL.' });
   }
-})
+});
 
 // COMPREHENSIVE AUDIT LOGGING
 const MAX_SERVER_AUDIT_QUEUE = 5000;
@@ -6699,7 +6700,7 @@ async function flushServerAuditQueue() {
       if (item._retries <= 3) {
         retryable.push(item);
       } else {
-        console.warn('[Worker] Dropping permanently un-insertable audit log after 3 failed attempts:', String(item.action), item.details);
+        console.warn('[Worker] Dropping permanently un-insertable audit log after 3 failed attempts:', sanitizeForLog(item.action, 80));
       }
     }
     if (retryable.length > 0 && serverAuditQueue.length < MAX_SERVER_AUDIT_QUEUE) {
@@ -6979,7 +6980,7 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       if (parts.length === 0 || parts.length > 32) return null;
       const safeParts = [];
       for (const rawSeg of parts) {
-        let decoded = rawSeg;
+        let decoded;
         try {
           decoded = decodeURIComponent(rawSeg);
         } catch (_) {
@@ -7383,7 +7384,7 @@ app.post('/api/admin/mail/compose', verifyAdminJWT, async (req, res) => {
       return res.status(400).json({ error: 'Maximum 1000 recipients allowed per email dispatch.' });
     }
 
-    console.log(`[Superadmin Mail] Initiating asynchronous email dispatch to ${validRecipients.length} recipient(s). Subject: "${cleanSubject}"`);
+    console.log(`[Superadmin Mail] Initiating asynchronous email dispatch to ${validRecipients.length} recipient(s). Subject: "${sanitizeForLog(cleanSubject, 160)}"`);
 
     // Immediately respond to client to prevent Express / browser 15-second request timeout
     res.json({
@@ -7435,7 +7436,7 @@ app.post('/api/admin/mail/compose', verifyAdminJWT, async (req, res) => {
             }
           } catch (err) {
             failedCount++;
-            console.error(`[Superadmin Mail Error] Failed to send email to ${recipient}:`, err.message);
+            console.error(`[Superadmin Mail Error] Failed to send email to ${sanitizeForLog(recipient, 160)}:`, sanitizeForLog(err?.message, 200));
             logsToInsert.push({
               recipient,
               subject: cleanSubject,
@@ -8003,7 +8004,7 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
     }
 
     if (!resultData) {
-      console.warn(`[Exam Review] Submission result not found for examId [${examId}], resultId [${resultId}], studentId [${resolvedUserId}]`);
+      console.warn(`[Exam Review] Submission result not found for examId [${sanitizeForLog(examId, 64)}], resultId [${sanitizeForLog(resultId, 64)}], studentId [${sanitizeForLog(resolvedUserId, 64)}]`);
       return res.status(404).json({ error: 'Exam submission result not found.' });
     }
     if (resultData.exam_id && String(resultData.exam_id) !== String(examId)) {
@@ -8060,7 +8061,6 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
       if (!isOwner) {
         return res.status(403).json({ error: 'Access Denied: You do not own this exam submission.' });
       }
-      isAuthorized = true;
     }
 
     // 5. ULTRA-SECURE PUBLISH CHECK:
@@ -10570,7 +10570,7 @@ app.post('/api/webrtc-signal/admin-pubkey', verifyAdminJWT, async (req, res) => 
       proctoring_session_version: signaling.proctoring_session_version || 1
     });
 
-    console.log(`[WebRTC E2E] Admin registered ECDH public key for target ${targetStudentId || examSessionId || 'session'}`);
+    console.log(`[WebRTC E2E] Admin registered ECDH public key for target ${sanitizeForLog(targetStudentId || examSessionId || 'session', 80)}`);
     res.json({ ok: true, studentPubkey: signaling.student_pubkey });
   } catch (e) {
     console.error('[WebRTC Admin PubKey] Error:', e.message);
@@ -10723,7 +10723,7 @@ app.post('/api/webrtc-signal/admin-connected', verifyAdminJWT, async (req, res) 
       admin_connected: true
     });
 
-    console.log(`[WebRTC Relay] Admin marked connected for target ${targetStudentId || examSessionId}`);
+    console.log(`[WebRTC Relay] Admin marked connected for target ${sanitizeForLog(targetStudentId || examSessionId, 80)}`);
     res.json({ ok: true });
   } catch (e) {
     console.error('[WebRTC Admin Connected] Error:', e.message);
@@ -10813,7 +10813,7 @@ app.post('/api/webrtc-signal/answer', verifyAdminJWT, async (req, res) => {
       answer
     });
 
-    console.log(`[WebRTC Relay] Admin posted SDP answer for target ${targetStudentId || examSessionId}`);
+    console.log(`[WebRTC Relay] Admin posted SDP answer for target ${sanitizeForLog(targetStudentId || examSessionId, 80)}`);
     res.json({ ok: true });
   } catch (e) {
     console.error('[WebRTC Answer] Error:', e.message);
@@ -13162,13 +13162,11 @@ app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'
         throw err;
       }
 
-      const updatedAnswers = { ...currentAnswers };
-      Object.defineProperty(updatedAnswers, qKey, {
-        value: updatedSubj,
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+      const updatedAnswersMap = new Map(
+        Object.entries(currentAnswers).filter(([k]) => k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype')
+      );
+      updatedAnswersMap.set(qKey, updatedSubj);
+      const updatedAnswers = Object.fromEntries(updatedAnswersMap);
 
       // 7. Write to Supabase database
       const { error: updateErr } = await supabaseAdmin
@@ -13337,20 +13335,19 @@ app.delete('/api/student/exams/:examId/subjective-image', verifyUserJWT, async (
         .filter(img => img.id !== imageId)
         .map((img, idx) => ({ ...img, page_number: idx + 1 }));
 
-      Object.defineProperty(answers, qKey, {
-        value: {
-          ...subj,
-          images: remainingImages,
-          updated_at: new Date().toISOString()
-        },
-        enumerable: true,
-        writable: true,
-        configurable: true
+      const updatedDelAnswersMap = new Map(
+        Object.entries(answers).filter(([k]) => k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype')
+      );
+      updatedDelAnswersMap.set(qKey, {
+        ...subj,
+        images: remainingImages,
+        updated_at: new Date().toISOString()
       });
+      const updatedDelAnswers = Object.fromEntries(updatedDelAnswersMap);
 
       const { data: updatedDraftRows, error: updateErr } = await supabaseAdmin
         .from('exam_results')
-        .update({ answers })
+        .update({ answers: updatedDelAnswers })
         .eq('id', draftId)
         .eq('exam_id', examId)
         .eq('student_id', studentId)
@@ -14207,7 +14204,7 @@ app.post('/api/apply-student', appSubmitLimiter, verifyTurnstileToken, async (re
         isOtp: true
       });
       emailSent = true;
-      console.log(`[Apply Student] Verification OTP dispatched successfully via Resend to ${maskApplicantEmail(applicantEmail)}`);
+      console.log(`[Apply Student] Verification OTP dispatched successfully via Resend to ${sanitizeForLog(maskApplicantEmail(applicantEmail), 120)}`);
     } catch (emailErr) {
       console.error('[Apply Student] Direct Resend dispatch failed:', emailErr.message);
     }
@@ -14707,7 +14704,7 @@ app.post('/api/admin/applications/:id/approve', verifyAdminJWT, requireSuperAdmi
         type: 'student'
       });
       approvalEmailSent = true;
-      console.log(`[Admin Approve] Instant approval email sent to ${maskApplicantEmail(application.email)}`);
+      console.log(`[Admin Approve] Instant approval email sent to ${sanitizeForLog(maskApplicantEmail(application.email), 120)}`);
     } catch (emailErr) {
       console.warn('[Admin Approve] Direct email warning:', emailErr.message);
     }
@@ -14812,7 +14809,7 @@ app.post('/api/admin/applications/:id/reject', verifyAdminJWT, requireSuperAdmin
         type: 'student'
       });
       rejectEmailSent = true;
-      console.log(`[Admin Reject] Rejection email sent to ${maskApplicantEmail(application.email)}`);
+      console.log(`[Admin Reject] Rejection email sent to ${sanitizeForLog(maskApplicantEmail(application.email), 120)}`);
     } catch (emailErr) {
       console.warn('[Admin Reject] Direct email warning:', emailErr.message);
     }
@@ -20433,7 +20430,6 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
     const isAdmin = isAdminRole(req.role);
 
     // 1. STRICT ENROLLMENT & PAYMENT VERIFICATION
-    let enrollment = null;
     if (!isAdmin) {
       const [enrRes, bCheckRes] = await Promise.all([
         fetchStudentBatchEnrollmentRecord(sId, batchId, req.user?.email),
@@ -20470,9 +20466,6 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
             .from('student_batch_enrollments')
             .upsert([{ student_id: sId, batch_id: batchId, status: 'active', access_source: 'free', expires_at: freeExpiresAt }], { onConflict: 'student_id,batch_id' });
         } catch (_) {}
-        enrollment = { id: `auto_${sId}`, batch_id: batchId, student_id: sId, status: 'active', access_source: 'free', expires_at: freeExpiresAt, progress_score: 0 };
-      } else {
-        enrollment = enrData;
       }
     }
 
@@ -21749,7 +21742,7 @@ async function gracefulShutdown(signal) {
   try {
     // Stop new traffic first, then let in-flight HTTP handlers enqueue their final
     // audit/security records before draining those queues.
-    let closeServer = Promise.resolve();
+    let closeServer;
     if (server && typeof server.close === 'function') {
       closeServer = new Promise((resolve) => server.close(() => resolve()));
       let closeTimer;

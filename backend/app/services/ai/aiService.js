@@ -3,6 +3,7 @@ import config from '../../config/index.js';
 import { externalResilience, withTimeout } from '../../../../services/resilienceService.js';
 import { distributedGetJson, distributedSetJson } from '../../../../services/distributedStore.js';
 import { validateSafeCloudinaryUrl } from '../../../../services/securityHardeningHelpers.js';
+import { sanitizeForLog } from '../../../../services/securityUtils.js';
 
 /**
  * HRTA AI Service — Groq-Only Multi-Model Fallback Architecture
@@ -615,7 +616,7 @@ Strict Identity & Security Guidelines:
       };
     }
 
-    console.log(`[HRTA AI] Request type: ${normalizedImages.length > 0 ? 'vision-chat' : 'chat'} | Subject: ${subject} | Candidate pool (${candidatePool.length}): ${candidatePool.slice(0, 4).join(', ')}...`);
+    console.log(`[HRTA AI] Request type: ${normalizedImages.length > 0 ? 'vision-chat' : 'chat'} | Subject: ${sanitizeForLog(subject, 80)} | Candidate pool (${candidatePool.length}): ${candidatePool.slice(0, 4).join(', ')}...`);
 
     // Sequential fallback loop across candidate pool (Stops IMMEDIATELY on first success)
     for (let i = 0; i < candidatePool.length; i++) {

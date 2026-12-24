@@ -799,7 +799,6 @@ export default function ExamInterface() {
       let studentRes = null;
       let examRes = null;
       let questionsRes = [];
-      let fetchedData = null;
 
       try {
         purgeLegacyPlaintextExamCaches();
@@ -924,7 +923,6 @@ export default function ExamInterface() {
             startTime: sessionStorage.getItem(`exam_start_time_${examId}`) || Date.now().toString()
           })
         });
-        fetchedData = [...preflightData, draftData];
         const currentDraft = draftData.draft || null;
         if (!currentDraft?.id) {
           throw new Error(draftData.error || 'Unable to start or resume server exam draft.');
@@ -1006,13 +1004,10 @@ export default function ExamInterface() {
         // Only use the server draft plus the authenticated AES-GCM offline queue.
         // Legacy localStorage/sessionStorage answer caches are ignored and purged.
         const queuedOfflineDraft = currentDraft?.id ? await getQueuedOfflineDraft(examId, currentDraft.id) : null;
-        let loadedResponses = {
+        const loadedResponses = {
           ...(currentDraft?.answers || {}),
           ...(queuedOfflineDraft?.answers || {})
         };
-        if (!loadedResponses || typeof loadedResponses !== 'object') {
-          loadedResponses = {};
-        }
 
         if (currentDraft && currentDraft.question_statuses) {
           setTimeSpent(prev => ({ ...currentDraft.question_statuses, ...prev }));
@@ -1020,16 +1015,13 @@ export default function ExamInterface() {
 
         setResponses(loadedResponses);
         setCommittedResponses(loadedResponses);
-        let loadedStatus = {};
+        const loadedStatus = {};
         questionsRes.forEach((q) => {
           const hasAns = loadedResponses[q.id] !== undefined && loadedResponses[q.id] !== null && loadedResponses[q.id] !== "";
           loadedStatus[q.id] = hasAns ? "answered" : "notVisited";
         });
         if (questionsRes.length > 0 && loadedStatus[questionsRes[0].id] === "notVisited") {
           loadedStatus[questionsRes[0].id] = "notAnswered";
-        }
-        if (!loadedStatus || typeof loadedStatus !== 'object') {
-          loadedStatus = {};
         }
 
         setStatus(loadedStatus);

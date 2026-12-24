@@ -1610,7 +1610,6 @@ router.post('/chat', async (req, res) => {
 
     // Process AI Response (GUARANTEED: NEVER reaches LLM if limit exceeded or unreserved)
     let result;
-    let reservationReleased = false;
     let releaseOutcome = null;
     try {
       result = await aiService.chat({
@@ -1620,7 +1619,6 @@ router.post('/chat', async (req, res) => {
       });
     } catch (llmErr) {
       if (studentId && !isAdmin && reservation) {
-        reservationReleased = true;
         await releaseReservation(
           studentId,
           false,
@@ -1639,7 +1637,7 @@ router.post('/chat', async (req, res) => {
 
     // Deduct quota ONLY when LLM returned an actual answer (never charge students on provider errors)
     const llmSucceeded = Boolean(result && result.success && result.message);
-    if (studentId && !isAdmin && reservation && !reservationReleased) {
+    if (studentId && !isAdmin && reservation) {
       releaseOutcome = await releaseReservation(
         studentId,
         llmSucceeded,
@@ -1831,7 +1829,6 @@ async function handleDoubtSolverRequest(req, res) {
     }
 
     let result;
-    let reservationReleased = false;
     let releaseOutcome = null;
     try {
       result = await aiService.solveDoubt({
@@ -1842,7 +1839,6 @@ async function handleDoubtSolverRequest(req, res) {
       });
     } catch (llmErr) {
       if (studentId && !isAdmin && reservation) {
-        reservationReleased = true;
         await releaseReservation(
           studentId,
           false,
@@ -1859,8 +1855,9 @@ async function handleDoubtSolverRequest(req, res) {
       throw llmErr;
     }
 
+    // Check if the request actually succeeded before releasing reservation
     const llmSucceeded = Boolean(result && result.success && result.solution);
-    if (studentId && !isAdmin && reservation && !reservationReleased) {
+    if (studentId && !isAdmin && reservation) {
       releaseOutcome = await releaseReservation(
         studentId,
         llmSucceeded,

@@ -23,24 +23,43 @@ function decodeBasicEntitiesForSchemeCheck(value) {
     .toLowerCase();
 }
 
+const ALLOWED_URI_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:']);
+
 export function isUnsafeUriAttributeValue(rawValue, { allowProtocolRelative = false, fragmentOnly = false } = {}) {
+  const trimmedRaw = String(rawValue || '').trim();
   const normalized = decodeBasicEntitiesForSchemeCheck(rawValue);
   if (!normalized) return false;
   if (fragmentOnly) {
-    return !String(rawValue || '').trim().startsWith('#');
+    return !trimmedRaw.startsWith('#');
   }
   if (
     normalized.startsWith('javascript:') ||
     normalized.startsWith('vbscript:') ||
-    normalized.startsWith('data:text/html') ||
-    normalized.startsWith('data:image/svg+xml')
+    normalized.startsWith('data:')
   ) {
     return true;
   }
   if (!allowProtocolRelative) {
-    const trimmed = String(rawValue || '').trim();
-    if (trimmed.startsWith('//') || trimmed.startsWith('/\\') || normalized.startsWith('//') || normalized.startsWith('/\\')) {
+    if (trimmedRaw.startsWith('//') || trimmedRaw.startsWith('/\\') || normalized.startsWith('//') || normalized.startsWith('/\\')) {
       return true;
+    }
+  }
+  // Strict scheme allowlisting: reject any explicit URI scheme outside http:, https:, mailto:, tel:
+  const colonIdx = normalized.indexOf(':');
+  if (colonIdx > 0) {
+    const slashIdx = normalized.indexOf('/');
+    const queryIdx = normalized.indexOf('?');
+    const hashIdx = normalized.indexOf('#');
+    const firstDelim = Math.min(
+      slashIdx === -1 ? Infinity : slashIdx,
+      queryIdx === -1 ? Infinity : queryIdx,
+      hashIdx === -1 ? Infinity : hashIdx
+    );
+    if (colonIdx < firstDelim) {
+      const scheme = normalized.slice(0, colonIdx + 1);
+      if (!ALLOWED_URI_SCHEMES.has(scheme)) {
+        return true;
+      }
     }
   }
   return false;

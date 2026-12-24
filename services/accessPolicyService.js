@@ -10,6 +10,7 @@ import {
   distributedDel,
   isRedisConfigured
 } from './distributedStore.js';
+import { sanitizeForLog } from './securityUtils.js';
 
 const DEFAULT_GLOBAL_POLICY = {
   ai_chat_enabled: true,
@@ -308,7 +309,7 @@ export async function getEffectivePolicyForStudent(studentId, supabaseAdmin, { b
           batchPolicy = resolveMultiBatchPolicy(batchList);
         }
       } catch (err) {
-        console.warn('[AccessPolicy] Error resolving policy for student:', String(studentId), err.message);
+        console.warn('[AccessPolicy] Error resolving policy for student:', sanitizeForLog(studentId, 100), sanitizeForLog(err?.message, 200));
       }
     }
 

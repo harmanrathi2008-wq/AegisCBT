@@ -145,16 +145,12 @@ export function parseAndValidateStudentsCsv(csvText) {
 
   dataRows.forEach((cols, idx) => {
     const lineNum = idx + 2;
-    const obj = Object.create(null);
+    const rowMap = new Map();
     headers.forEach((h, cIdx) => {
       if (!h || h === '__proto__' || h === 'constructor' || h === 'prototype') return;
-      Object.defineProperty(obj, h, {
-        value: cols[cIdx] ?? '',
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+      rowMap.set(h, cols[cIdx] ?? '');
     });
+    const obj = Object.fromEntries(rowMap);
 
     const fullName = sanitizeImportCell(obj.full_name || obj.name || '', { maxLen: 120 });
     const applicationId = sanitizeImportCell(obj.application_id || obj.roll_no || obj.student_id || '', { maxLen: 64 }).toUpperCase();
@@ -235,16 +231,12 @@ export function parseAndValidateQuestionsCsv(csvText) {
 
   dataRows.forEach((cols, idx) => {
     const lineNum = idx + 2;
-    const obj = Object.create(null);
+    const rowMap = new Map();
     headers.forEach((h, cIdx) => {
       if (!h || h === '__proto__' || h === 'constructor' || h === 'prototype') return;
-      Object.defineProperty(obj, h, {
-        value: cols[cIdx] ?? '',
-        enumerable: true,
-        writable: true,
-        configurable: true
-      });
+      rowMap.set(h, cols[cIdx] ?? '');
     });
+    const obj = Object.fromEntries(rowMap);
 
     // Preserve LaTeX math expressions while stripping script/HTML tags
     const questionText = sanitizeImportCell(obj.question_text || obj.question || '', { maxLen: 2000, blockFormulaPrefix: false });

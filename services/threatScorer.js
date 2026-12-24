@@ -58,7 +58,7 @@ export function scoreThreatEvent(event) {
   // Clamp threat score between 0 and 100
   threatScore = Math.max(0, Math.min(100, threatScore));
 
-  let severity = 'medium';
+  let severity;
   if (threatScore >= 85) severity = 'critical';
   else if (threatScore >= 70) severity = 'high';
   else if (threatScore >= 40) severity = 'medium';

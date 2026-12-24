@@ -5,7 +5,7 @@
  */
 
 import { buildForbiddenHtmlPage } from './errorTemplates.js';
-import { normalizeCanonicalUrlPath, matchSecurityPathPrefix, PROBING_PATHS } from '../services/securityUtils.js';
+import { normalizeCanonicalUrlPath, matchSecurityPathPrefix, PROBING_PATHS, sanitizeForLog } from '../services/securityUtils.js';
 
 // Probing paths imported from single-source services/securityUtils.js (`PROBING_PATHS`)
 
@@ -29,9 +29,9 @@ export function stealthRouterMiddleware(req, res, next) {
   // 1. Probing paths -> Render 404 HTML Security Gate
   const isProbingPath = path.startsWith('/.env.') || matchSecurityPathPrefix(path, PROBING_PATHS) !== null;
   if (isProbingPath) {
-    const safeMethod = String(req.method || 'GET').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 12);
-    const safeOrigUrl = String(req.originalUrl || path || '/').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 200);
-    console.warn(`[Stealth Router] Probing attempt blocked from IP ${req.realIp || req.ip}: ${safeMethod} ${safeOrigUrl}`);
+    const safeMethod = sanitizeForLog(req.method || 'GET', 12);
+    const safeOrigUrl = sanitizeForLog(req.originalUrl || path || '/', 200);
+    console.warn(`[Stealth Router] Probing attempt blocked from IP ${sanitizeForLog(req.realIp || req.ip, 64)}: ${safeMethod} ${safeOrigUrl}`);
     return res.status(404).type('html').send(buildForbiddenHtmlPage(req, 'Access Restricted by Edge Security Policy'));
   }
 
@@ -54,8 +54,8 @@ export function stealthRouterMiddleware(req, res, next) {
     path !== '/hrta-bimi-logo.svg' &&
     !isConfiguredGoogleVerificationPath
   ) {
-    const safeMethod = String(req.method || 'GET').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 12);
-    console.warn(`[Stealth Router] Direct browser tab navigation to API path blocked from IP ${req.realIp || req.ip}: ${safeMethod} ${path}`);
+    const safeMethod = sanitizeForLog(req.method || 'GET', 12);
+    console.warn(`[Stealth Router] Direct browser tab navigation to API path blocked from IP ${sanitizeForLog(req.realIp || req.ip, 64)}: ${safeMethod} ${sanitizeForLog(path, 200)}`);
     return res.status(404).type('html').send(buildForbiddenHtmlPage(req, 'Access Restricted by Edge Security Policy'));
   }
 
@@ -115,7 +115,7 @@ export function stealthRouterMiddleware(req, res, next) {
   );
 
   if (!isPublicAuthRoute && !hasFrontendHeader && path.startsWith('/api')) {
-    console.warn(`[Stealth Router] Unauthenticated direct API call missing client headers from IP ${req.realIp || req.ip}: ${path}`);
+    console.warn(`[Stealth Router] Unauthenticated direct API call missing client headers from IP ${sanitizeForLog(req.realIp || req.ip, 64)}: ${sanitizeForLog(path, 200)}`);
     return res.status(403).json({ error: '403 Forbidden — Direct API access restricted to authorized HRTA client' });
   }
 

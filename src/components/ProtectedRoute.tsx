@@ -133,7 +133,7 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
         } catch (_) {}
         const activeToken = adminToken || studentToken;
 
-        let effectiveRole = '';
+        let effectiveRole;
 
         if (activeToken) {
           const check = validateTokenStructureAndClaims(activeToken, rawRole);
@@ -201,11 +201,11 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
           return;
         }
 
-        if (!backendVerified || !isRoleAllowed(effectiveRole, allowedRoles)) {
+        if (!isRoleAllowed(effectiveRole, allowedRoles)) {
           if (isMounted) {
             setIsAuthorized(false);
             setRedirectPath(
-              backendVerified && effectiveRole
+              effectiveRole
                 ? (isAdminRoleName(effectiveRole) ? '/admin/dashboard' : '/student/dashboard')
                 : '/login'
             );

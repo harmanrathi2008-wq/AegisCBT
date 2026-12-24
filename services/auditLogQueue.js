@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { signLogEntry, computeAuditEntryHash } from './cryptoService.js';
 import { acquireDistributedLease, releaseDistributedLease, isRedisConfigured } from './distributedStore.js';
 import { sendPinnedWebhookJson } from './outboundWebhookService.js';
+import { sanitizeForLog } from './securityUtils.js';
 
 const MAX_AUDIT_QUEUE_SIZE = 50_000;
 const MAX_AUDIT_BATCH_SIZE = 50;
@@ -167,7 +168,7 @@ class AuditLogQueue {
         } catch (err) {
           if (attempt === 2) {
             this.wormFailedCount++;
-            console.error('[Audit WORM] Checkpoint delivery failed after retries:', err.message);
+            console.error('[Audit WORM] Checkpoint delivery failed after retries:', sanitizeForLog(err?.message, 300));
             const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
             this.wormPending.push(...records.slice(0, room));
             return;
@@ -214,7 +215,6 @@ class AuditLogQueue {
         const head = await this.getLatestHeadFromDb();
         this.latestSignature = head.signature;
         this.latestHash = head.entryHash;
-        headCreatedAtMs = head.createdAt ? Date.parse(head.createdAt) || 0 : 0;
       }
       let appendSucceeded = false;
       let appendError = null;

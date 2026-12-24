@@ -265,17 +265,14 @@ export function logTelemetryConsole() {
 
 // Master Route Telemetry Dispatcher called on route change
 export function recordRouteTelemetry(pathname) {
-  const isPrivate = pathname.startsWith('/admin') || pathname.startsWith('/student');
-
   if (!isHandshakeComplete) {
-    initializeSovereignTrackingSession(pathname).then(data => {
-      const trace = data?.trackingId || getOrCreateTraceId();
-      logTelemetryConsole(pathname, trace, isPrivate);
+    initializeSovereignTrackingSession(pathname).then(() => {
+      logTelemetryConsole();
     });
   } else {
     const trace = getOrCreateTraceId();
     syncUrlTraceParam(trace);
-    logTelemetryConsole(pathname, trace, isPrivate);
+    logTelemetryConsole();
     sendRouteHeartbeat(pathname);
   }
 }

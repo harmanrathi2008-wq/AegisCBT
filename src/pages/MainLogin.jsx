@@ -7,20 +7,6 @@ import AegisCrystalStage from '../components/AegisCrystalStage';
 import AmbientLightField from '../components/AmbientLightField';
 import '../styles/landing.css';
 
-const HRTACosmicBackground = React.memo(() => {
-  return (
-    <div aria-hidden="true" className="aegis-login-backdrop fixed inset-0 w-full h-full pointer-events-none z-0 overflow-hidden select-none bg-[#090B10]">
-      <div
-        className="absolute -top-24 left-1/2 -translate-x-1/2 w-[min(960px,92vw)] h-[360px] rounded-full blur-[110px]"
-        style={{
-          background:
-            'radial-gradient(ellipse at 50% 35%, rgba(59, 130, 246, 0.14) 0%, rgba(37, 99, 235, 0.06) 55%, transparent 80%)',
-        }}
-      />
-    </div>
-  );
-});
-
 const LOGIN_SESSION_KEYS = [
   'role',
   'userId',
