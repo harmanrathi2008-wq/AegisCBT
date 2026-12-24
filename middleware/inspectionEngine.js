@@ -460,10 +460,9 @@ function inspectExemptedFieldsForXssAndProto(value, depth = 0) {
     // Scope exemption to mathematical formula dictionaries in exam answers, free-text CS/code doubts in AI chat,
     // student academic notes/messages, and educator rich-text/question authoring fields.
     const isExamSubmission = (
-      cleanPath.includes('/submit-exam') ||
-      cleanPath.includes('/save-draft') ||
-      /^\/api\/student\/exams\/[^/]+\/draft$/.test(cleanPath) ||
-      cleanPath.startsWith('/api/student/exams/')
+      cleanPath === '/api/submit-exam' ||
+      cleanPath.endsWith('/save-draft') ||
+      /^\/api\/student\/exams\/[^/]+\/draft$/.test(cleanPath)
     );
     const isAiDoubtChat = (
       cleanPath.startsWith('/api/ai/chat') ||

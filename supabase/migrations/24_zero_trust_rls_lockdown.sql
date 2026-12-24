@@ -21,6 +21,15 @@ CREATE TABLE IF NOT EXISTS public.study_materials (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Ensure columns exist when study_materials was pre-created by 05_hrta_shield_schema.sql
+ALTER TABLE IF EXISTS public.study_materials
+  ADD COLUMN IF NOT EXISTS batch_id UUID REFERENCES public.batches(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS file_name TEXT,
+  ADD COLUMN IF NOT EXISTS file_size BIGINT DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS mime_type TEXT DEFAULT 'application/pdf',
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'published',
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS idx_study_materials_batch ON public.study_materials(batch_id);
 CREATE INDEX IF NOT EXISTS idx_study_materials_status ON public.study_materials(status);
 

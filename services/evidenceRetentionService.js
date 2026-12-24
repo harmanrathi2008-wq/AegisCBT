@@ -16,6 +16,13 @@ let evidencePurgeTimer = null;
 /**
  * Parses internal `storage://<bucket>/<path>` and Supabase `/storage/v1/object/...` URLs.
  */
+function isSafeStorageSegmentPath(value) {
+  if (!value || typeof value !== 'string') return false;
+  const clean = value.replace(/\\/g, '/').trim();
+  if (!clean || clean.startsWith('/')) return false;
+  return !clean.split('/').some((seg) => seg === '..' || seg === '.');
+}
+
 export function parseStorageObjectRef(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
@@ -27,6 +34,9 @@ export function parseStorageObjectRef(rawUrl) {
     if (slashIdx <= 0) return null;
     const bucket = rest.slice(0, slashIdx).trim();
     const objectPath = rest.slice(slashIdx + 1).trim();
+    if (!isSafeStorageSegmentPath(bucket) || !isSafeStorageSegmentPath(objectPath) || bucket.includes('/')) {
+      return null;
+    }
     return bucket && objectPath ? { bucket, objectPath } : null;
   }
 
@@ -36,15 +46,21 @@ export function parseStorageObjectRef(rawUrl) {
     if (!match) return null;
     const bucket = decodeURIComponent(match[1] || '').trim();
     const objectPath = decodeURIComponent(match[2] || '').trim();
+    if (!isSafeStorageSegmentPath(bucket) || !isSafeStorageSegmentPath(objectPath) || bucket.includes('/')) {
+      return null;
+    }
     return bucket && objectPath ? { bucket, objectPath } : null;
   } catch (_) {
     return null;
   }
 }
 
+const RETENTION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function isMissingSchemaOrColumn(err) {
   if (!err) return false;
   if (isMissingPaymentSchemaError(err)) return true;
+  if (String(err.code || '') === '22P02') return true;
   const msg = String(err.message || '').toLowerCase();
   return msg.includes('column') && msg.includes('does not exist');
 }
@@ -192,12 +208,13 @@ export async function destroyMediaAssets({
   };
 }
 
-async function fetchExpiredRows({ db, table, selectCols, filterFn, dryRun }) {
+async function fetchExpiredRows({ db, table, selectCols, filterFn, dryRun, maxRows = 1000 }) {
   try {
     if (dryRun) {
-      const { data, count, error } = await filterFn(
-        db.from(table).select(selectCols, { count: 'exact' })
-      );
+      const baseQuery = db.from(table).select(selectCols, { count: 'exact' });
+      const filteredQuery = filterFn(baseQuery);
+      const boundedQuery = typeof filteredQuery?.limit === 'function' ? filteredQuery.limit(maxRows) : filteredQuery;
+      const { data, count, error } = await boundedQuery;
       if (error) {
         if (isMissingSchemaOrColumn(error)) return { skipped: true, rows: [], count: 0 };
         throw error;
@@ -206,7 +223,10 @@ async function fetchExpiredRows({ db, table, selectCols, filterFn, dryRun }) {
       return { skipped: false, rows, count: typeof count === 'number' ? count : rows.length };
     }
 
-    const { data, error } = await filterFn(db.from(table).select(selectCols));
+    const baseQuery = db.from(table).select(selectCols);
+    const filteredQuery = filterFn(baseQuery);
+    const boundedQuery = typeof filteredQuery?.limit === 'function' ? filteredQuery.limit(maxRows) : filteredQuery;
+    const { data, error } = await boundedQuery;
     if (error) {
       if (isMissingSchemaOrColumn(error)) return { skipped: true, rows: [], count: 0 };
       throw error;
@@ -410,6 +430,8 @@ export async function purgeStudentMediaAndRecords({
   const candidateIds = Array.from(
     new Set([cleanId, ...aliasIds, studentRow?.id, studentRow?.user_id, studentRow?.application_id, studentRow?.roll_no].filter(Boolean).map(String))
   );
+  const uuidCandidateIds = candidateIds.filter((id) => RETENTION_UUID_RE.test(id));
+  const queryTargetIds = uuidCandidateIds.length > 0 ? uuidCandidateIds : candidateIds;
   const mediaUrls = new Set();
   const cloudinaryPublicIds = new Map();
 
@@ -417,31 +439,31 @@ export async function purgeStudentMediaAndRecords({
     if (studentRow?.[field]) mediaUrls.add(String(studentRow[field]));
   }
 
-  if (db && !db.isStub) {
+  if (db && !db.isStub && queryTargetIds.length > 0) {
     const safeQueries = [
       async () => {
-        const { data } = await db.from('proctor_snapshots').select('id, snapshot_url').in('student_id', candidateIds);
+        const { data } = await db.from('proctor_snapshots').select('id, snapshot_url').in('student_id', queryTargetIds);
         for (const r of data || []) if (r?.snapshot_url) mediaUrls.add(String(r.snapshot_url));
         if (data?.length) {
           await db.from('proctor_snapshots').delete().in('id', data.map((r) => r.id));
         }
       },
       async () => {
-        const { data } = await db.from('proctor_face_snapshots').select('id, snapshot_url').in('student_id', candidateIds);
+        const { data } = await db.from('proctor_face_snapshots').select('id, snapshot_url').in('student_id', queryTargetIds);
         for (const r of data || []) if (r?.snapshot_url) mediaUrls.add(String(r.snapshot_url));
         if (data?.length) {
           await db.from('proctor_face_snapshots').delete().in('id', data.map((r) => r.id));
         }
       },
       async () => {
-        const { data } = await db.from('proctoring_evidence').select('id, file_url').in('student_id', candidateIds);
+        const { data } = await db.from('proctoring_evidence').select('id, file_url').in('student_id', queryTargetIds);
         for (const r of data || []) if (r?.file_url) mediaUrls.add(String(r.file_url));
         if (data?.length) {
           await db.from('proctoring_evidence').delete().in('id', data.map((r) => r.id));
         }
       },
       async () => {
-        const { data } = await db.from('exam_results').select('face_snapshot_url, answers').in('student_id', candidateIds);
+        const { data } = await db.from('exam_results').select('face_snapshot_url, answers').in('student_id', queryTargetIds);
         for (const r of data || []) {
           if (r?.face_snapshot_url) mediaUrls.add(String(r.face_snapshot_url));
           collectImageRefsFromAnswerPayload(r?.answers, cloudinaryPublicIds, mediaUrls);

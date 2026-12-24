@@ -192,8 +192,11 @@ export function decryptData(encryptedData, category) {
 
 function decryptRaw(ciphertextHex, key, ivHex, authTagHex) {
   try {
-    const iv = Buffer.from(ivHex, 'hex');
-    const authTag = Buffer.from(authTagHex, 'hex');
+    const iv = Buffer.from(String(ivHex || ''), 'hex');
+    const authTag = Buffer.from(String(authTagHex || ''), 'hex');
+    if (iv.length !== 12 || authTag.length !== 16) {
+      return null;
+    }
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     decipher.setAuthTag(authTag);
     

@@ -370,6 +370,7 @@ export function createAdminTelemetryRoutes(deps) {
       const dbAvailable = Boolean(supabaseAdmin && !supabaseAdmin.isStub);
       let databaseTables = [];
       let storageBuckets = [];
+      let supabaseBucketsError = null;
 
       if (dbAvailable) {
         databaseTables = await Promise.all(
@@ -403,6 +404,7 @@ export function createAdminTelemetryRoutes(deps) {
             'Supabase listBuckets timed out'
           );
           if (bErr) {
+            supabaseBucketsError = bErr.message || 'Unable to list Supabase storage buckets';
             console.warn('[AdminTelemetry] Unable to list Supabase storage buckets:', bErr.message);
           } else {
             const safeBuckets = Array.isArray(buckets) ? buckets.slice(0, 12) : [];
@@ -434,6 +436,7 @@ export function createAdminTelemetryRoutes(deps) {
             );
           }
         } catch (err) {
+          supabaseBucketsError = err?.message || 'Storage bucket inspection failed';
           console.warn('[AdminTelemetry] Storage bucket inspection failed:', err.message);
         }
       }

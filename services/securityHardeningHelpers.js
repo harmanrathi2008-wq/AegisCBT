@@ -1217,6 +1217,7 @@ export async function signSubjectiveAnswersMedia(answers, signOpts = {}) {
   let mutated = false;
   const cloned = { ...answers };
   for (const [qKey, val] of Object.entries(answers)) {
+    if (!qKey || UNSAFE_PROP_KEYS.has(qKey)) continue;
     if (!val || typeof val !== 'object' || !Array.isArray(val.images) || val.images.length === 0) continue;
     const signedImages = await Promise.all(
       val.images.map(async (img) => {

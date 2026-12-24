@@ -610,7 +610,8 @@ export function createProctoringNonceValidatorMiddleware({
       }
 
       // Strict default: reject any non-admin telemetry stream missing cryptographic nonce + sequence
-      const bypassAllowed = (allowAdminBypass && isAdmin) || (streamType === 'event' && requireNonceMode === 'false');
+      const isProdEnv = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+      const bypassAllowed = (allowAdminBypass && isAdmin) || (!isProdEnv && streamType === 'event' && requireNonceMode === 'false');
       if (!bypassAllowed) {
         guard.recordMissingNonceRejection();
         emitNonceSecurityAlert(req, {

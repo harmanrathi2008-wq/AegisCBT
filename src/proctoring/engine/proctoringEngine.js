@@ -344,10 +344,10 @@ export class ProctoringEngine {
       const sessionToken = sessionStorage.getItem('examSessionToken') || '';
       let resolvedStudentId = this.studentId || sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId') || 'candidate';
 
-      // If sessionToken is a 4-part signed token, ensure resolvedStudentId matches the token signature
+      // If sessionToken is a 4- or 5-part signed token, ensure resolvedStudentId matches the token signature
       if (sessionToken && sessionToken.includes('.')) {
         const tokenParts = sessionToken.split('.');
-        if (tokenParts.length === 4 && tokenParts[1]) {
+        if ((tokenParts.length === 4 || tokenParts.length === 5) && tokenParts[1]) {
           resolvedStudentId = tokenParts[1];
         }
       }
@@ -474,7 +474,7 @@ export class ProctoringEngine {
       let resolvedStudentId = this.studentId || sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId') || 'candidate';
       if (sessionToken && sessionToken.includes('.')) {
         const tokenParts = sessionToken.split('.');
-        if (tokenParts.length === 4 && tokenParts[1]) {
+        if ((tokenParts.length === 4 || tokenParts.length === 5) && tokenParts[1]) {
           resolvedStudentId = tokenParts[1];
         }
       }

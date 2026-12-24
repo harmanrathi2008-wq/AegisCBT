@@ -41,10 +41,10 @@ export function sanitizeString(str, key = '') {
 
   const clean = str.includes('\0') ? str.replace(/\0/g, '') : str;
 
-  // Skip verified binary data URIs and raw raster media payloads to prevent corruption
+  // Skip verified binary data URIs and validated raw Base64 raster media payloads only
   if (
     SAFE_BINARY_DATA_URI_RE.test(clean) ||
-    (BINARY_PAYLOAD_KEYS.has(key) && !/[<>]/.test(clean) && !/(?:javascript|vbscript)\s*:/i.test(clean))
+    (BINARY_PAYLOAD_KEYS.has(key) && /^[A-Za-z0-9+/=_\s-]+$/.test(clean) && !/(?:javascript|vbscript|data)\s*:/i.test(clean))
   ) {
     return clean;
   }
@@ -68,7 +68,7 @@ export function sanitizeString(str, key = '') {
       .replace(/(^|[^a-z-])on([a-z]{2,20})\s*=/gi, '$1data-blocked-on$2=')
       .replace(/(^|(?<![a-z-]))javascript\s*:/gi, 'no-javascript:')
       .replace(/(^|(?<![a-z-]))vbscript\s*:/gi, 'no-vbscript:')
-      .replace(/data\s*:\s*text\/html/gi, 'data:text/plain');
+      .replace(/data\s*:\s*(?:text\/html|image\/svg\+xml)/gi, 'data:text/plain');
     passes += 1;
   } while (out !== prev && passes < 32);
   return out;

@@ -127,11 +127,24 @@ export async function aiAnomalyShieldMiddleware(req, res, next) {
         path.startsWith('/api/webrtc') ||
         path.startsWith('/api/subjective-paper/')
       );
+      const isStructurallyValidExamToken = (tok) => {
+        const raw = String(tok || '').trim();
+        if (!raw || raw.length > 512) return false;
+        const parts = raw.split('.');
+        if (parts.length !== 4 && parts.length !== 5) return false;
+        const [eId, sId, tsStr, p4, p5] = parts;
+        const nonce = parts.length === 5 ? p4 : null;
+        const sig = parts.length === 5 ? p5 : p4;
+        if (!eId || !sId || (parts.length === 5 && !nonce)) return false;
+        if (!/^[a-f0-9]{16,128}$/i.test(sig || '')) return false;
+        const ts = Number(tsStr);
+        return Number.isFinite(ts) && ts > 0;
+      };
       const hasActiveExamSessionToken = Boolean(
         req.user?.tokenType === 'exam_session' ||
-        String(req.headers['x-exam-session-token'] || '').trim().length >= 20 ||
-        String(req.body?.examSessionToken || '').trim().length >= 20 ||
-        String(req.cookies?.hrta_exam_session_token || '').trim().length >= 20
+        isStructurallyValidExamToken(req.headers['x-exam-session-token']) ||
+        isStructurallyValidExamToken(req.body?.examSessionToken) ||
+        isStructurallyValidExamToken(req.cookies?.hrta_exam_session_token)
       );
       const allowExamPassThrough = isExamDeliveryPath && hasActiveExamSessionToken;
 

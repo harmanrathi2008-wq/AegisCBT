@@ -317,13 +317,21 @@ export function inspectAndRedactOutboundPayload(
 
     const cleaned = {};
     for (const [k, v] of Object.entries(node)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+        continue;
+      }
       const lowerK = String(k).toLowerCase();
       if (SENSITIVE_FIELD_KEYS.has(lowerK)) {
         strippedCount += 1;
         findings.push(`SENSITIVE_FIELD_${lowerK.toUpperCase()}`);
         continue;
       }
-      cleaned[k] = walk(v, currentDepth + 1);
+      Object.defineProperty(cleaned, k, {
+        value: walk(v, currentDepth + 1),
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
     }
     return cleaned;
   };

@@ -538,5 +538,46 @@ const SUBJECTIVE_SECRET = process.env.JWT_SECRET || process.env.SUPER_ADMIN_SECR
   2. When `scripts/setup-db.js --apply` runs on a fresh database in `ci.yml`, `24_zero_trust_rls_lockdown.sql` runs `CREATE TABLE IF NOT EXISTS public.study_materials (...)` (no-op because `05_` created it), then immediately executes `CREATE INDEX IF NOT EXISTS idx_study_materials_batch ON public.study_materials(batch_id);` and `idx_study_materials_status` on `status` — failing under `ON_ERROR_STOP=1` with `column "batch_id" does not exist`.
   3. Even past migration `24`, `37_hardened_zero_trust_rls.sql` references `study_materials.is_public`, `study_materials.batch_id`, `study_materials.target_student_id`, and `admins.user_id` before any `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` creates them, and creates policies without `DROP POLICY IF EXISTS` for idempotency.
 - **Potential Impact:** Clean self-host PostgreSQL installs (`npm run setup:db -- --apply`) and GitHub Actions `AegisCBT CI` fail during Step #10 before reaching migrations `38..53`.
-- **Recommended Remediation:** Add idempotent `ALTER TABLE IF EXISTS public.study_materials ADD COLUMN IF NOT EXISTS ...` statements before creating indexes in `24_` and before creating policies in `37_`, add `ALTER TABLE IF EXISTS public.admins ADD COLUMN IF NOT EXISTS user_id UUID;` + `DROP POLICY IF EXISTS` guards in `37_`, and check `id = auth.uid() OR user_id = auth.uid()` in `37_`.
+- **Recommended Remediation:** Add idempotent `ALTER TABLE IF EXISTS public.study_materials ADD COLUMN IF NOT EXISTS ...` statements before creating indexes in `24_` and before creating policies in `37_`, use canonical `admins.id = auth.uid()` + `DROP POLICY IF EXISTS` guards in `37_` (aligned with migration `49_`), and check `task_shares.target_student_id` existence safely.
 - **Verification Procedure:** Dry-run / apply full `05..53` sequence on clean PostgreSQL (or SQL schema dependency test) verifying zero missing-column errors and idempotency.
+
+---
+
+## 4. Phase 5 Remediation & Verification Ledger (Applied on `audit/full-repo-line-by-line`)
+
+All confirmed high/medium/functional defects above (`AEGIS-001..AEGIS-032`, excluding informational `AEGIS-010` / out-of-band notes) have been remediated cleanly in-place with zero CodeQL suppression comments and preserving all RFC-mandated cryptography (`verifyTOTP` & `generateCoturnRestCredentials` HMAC-SHA1) and API contracts:
+
+- `server.js`:
+  - `AEGIS-001`: `/api/system/report-error` now uses verified optional auth (`resolveOptionalTelemetryAuth`) and sanitizes all CR/LF/control fields via `sanitizeForLog`.
+  - `AEGIS-002`: `verifyCandidateTokenForPreParse` checks `revokedTokenCache` and rejects short-lived `mfa_temp`/`scorecard` JWTs; `requirePreParseAdminOrSessionHint` limits the unauthenticated `/api/apply-student` 15 MB parser exception strictly to `normPath === '/api/apply-student'`.
+  - `AEGIS-003`: Resend canonical fallback forwards `resendAttachments`.
+  - `AEGIS-004`: `/api/delete-image` validates `public_id` format/traversal, enforces super-admin for protected evidence prefixes (`proctor_snapshots/`, `hrta_subjective_uploads/`, `face_verification/`), and logs deletion via `logSecurityEvent`.
+  - `AEGIS-005`: `/api/audit-log` and `/api/audit-log/batch` enforce authoritative `req.user` display names, `sanitizeForLog` actions, and bounded `MAX_SERVER_AUDIT_QUEUE_DEPTH` (`10,000`) backpressure.
+  - `AEGIS-006`: `/api/admin-message` dispatches in bounded concurrent chunks of `10` so 500-recipient dispatches stay inside the `25s` Express timeout.
+  - `AEGIS-007`: `/api/submit-exam` risk scoring bounds `audit_logs` queries to `.limit(500)` and scopes `details.exam_id`.
+  - `AEGIS-009`: `/api/student/upload-face-snapshot` validates `UUID_RE` on `examId`.
+  - `AEGIS-011`: `isExamSessionTokenRevoked` checks `revokedTokenCache`, logs Redis errors, and fails closed in production when `isRedisConfigured()`.
+  - `AEGIS-012`: `/api/student/exams/:examId/verify-exam-login` validates `UUID_RE`, filters `candidateIds` to UUIDs, and fails closed (`503`) if `blockedRes.error` is set.
+  - `AEGIS-013`: `/api/student/exams/:examId/draft` checks `closeDraftErr` instead of swallowing expired auto-close failures.
+  - `AEGIS-014` & `AEGIS-015`: `verifySubjectiveToken` enforces numeric non-expired `exp` and structural claims (`eid`, `sid`, `qid`, `jti`); `/api/student/exams/subjective-revoke-token` passes `UUID_RE`-validated `attempt_id` (`null` fallback instead of `'unknown'`) and throws on DB `upsert` error.
+  - `AEGIS-016`: Admin student create/update validates image URLs via `sanitizeHttpUrl`.
+  - `AEGIS-017` & `AEGIS-018`: Suspend/ban endpoints validate UUIDs, selectively evict user entries instead of flushing global `sessionResolutionCache`/`validTokenNegCache`, and add `logSecurityEvent`; secondary admin endpoints add `UUID_RE`, `.limit(200)`, `decryptStudent`, and destructive audit events.
+  - `AEGIS-019`: `/api/telemetry/beacon` validates `perf`, `connection`, and `pixelRatio` bounds.
+- `middleware/`:
+  - `aiAnomalyShield.js` (`AEGIS-021`): Requires 4/5-part dotted token structure with numeric `ts > 0` and 16–128 hex signature instead of raw `.length >= 20`.
+  - `dlpEgressShield.js` (`AEGIS-022`): Skips `__proto__`, `constructor`, `prototype` and uses `Object.defineProperty`.
+  - `inputSanitizer.js` (`AEGIS-023`): Restricts raw `BINARY_PAYLOAD_KEYS` pass-through to strict Base64 payloads and neutralizes `data:image/svg+xml`.
+  - `inspectionEngine.js` (`AEGIS-024`): Restricts `isExamSubmission` field exemption to `/api/submit-exam`, `*/save-draft`, and `^/api/student/exams/[^/]+/draft$`.
+  - `proctoringNonceMiddleware.js` (`AEGIS-025`): Disables `REQUIRE_TELEMETRY_NONCE=false` bypass when `NODE_ENV=production`.
+  - `rateLimiters.js` (`AEGIS-026`): Removes `apiLimiter` skip exemption on `/api/student/exams/:examId/verify-exam-login`.
+- `services/` & `backend/`:
+  - `cryptoService.js` (`AEGIS-027`): Enforces 12-byte GCM IV and 16-byte authTag lengths in `decryptRaw`.
+  - `evidenceRetentionService.js` (`AEGIS-028`): Adds `.limit(1000)` to `fetchExpiredRows`, rejects `..`/`.` traversal in `parseStorageObjectRef`, and filters `candidateIds` to UUIDs in UUID-typed evidence queries.
+  - `soarEngine.js` (`AEGIS-029`): Uses DNS-pinned `sendPinnedWebhookJson` instead of unpinned `fetch`.
+  - `securityHardeningHelpers.js` (`AEGIS-030`): Guards `UNSAFE_PROP_KEYS` inside `signSubjectiveAnswersMedia`.
+  - `backend/app/routes/adminTelemetryRoutes.js` (`AEGIS-031`): Declares and populates `supabaseBucketsError`.
+- `supabase/migrations/` & `src/`:
+  - `24_zero_trust_rls_lockdown.sql` & `37_hardened_zero_trust_rls.sql` (`AEGIS-032` CI fix): Idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `DROP POLICY IF EXISTS`, and `admins.id = auth.uid()`.
+  - `src/components/ProtectedRoute.tsx` & `src/proctoring/engine/proctoringEngine.js`: Accept both 4-part and 5-part `examSessionToken` formats.
+- `tests/security-audit-remediation-regressions.test.js`: Added regression tests for `AEGIS-021..AEGIS-032`.
+

@@ -145,7 +145,7 @@ export function isExamOrTelemetryRoute(req) {
 
   return (
     url.startsWith('/api/telemetry') ||
-    (url.startsWith('/api/student/exams/') && url !== '/api/student/exams/subjective-upload') ||
+    (url.startsWith('/api/student/exams/') && url !== '/api/student/exams/subjective-upload' && !url.endsWith('/verify-exam-login')) ||
     url === '/api/student/dashboard-data' ||
     url.startsWith('/api/student/batches/') ||
     url.startsWith('/api/exams/') ||

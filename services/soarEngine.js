@@ -9,7 +9,7 @@
 import { scoreThreatEvent } from './threatScorer.js';
 import { BoundedTtlCache, distributedIncrWithWindow, isRedisConfigured } from './distributedStore.js';
 import { escapeHtml } from './securityUtils.js';
-import { isPrivateOrReservedIp, validateWebhookUrl, verifyWebhookDnsSafety } from './outboundWebhookService.js';
+import { isPrivateOrReservedIp, sendPinnedWebhookJson, validateWebhookUrl } from './outboundWebhookService.js';
 
 const MAX_RECENT_PLAYBOOKS = 40;
 const alertCooldownCache = new BoundedTtlCache({ maxEntries: 5000, defaultTtlMs: 10 * 60 * 1000 });
@@ -82,22 +82,14 @@ async function dispatchWebhookAlert(scored) {
     return false;
   }
 
-  const dnsSafe = await verifyWebhookDnsSafety(urlCheck.hostname);
-  if (!dnsSafe) {
-    soarTelemetry.webhookAlertsFailed += 1;
-    soarTelemetry.lastError = 'webhook_ssrf:private_or_unresolvable_dns';
-    return false;
-  }
-
   const dedupeKey = `webhook:${scored.alert_type}:${scored.ip_address}`;
   if (alertCooldownCache.has(dedupeKey)) return false;
   alertCooldownCache.set(dedupeKey, true);
 
   try {
-    const resp = await fetch(urlCheck.normalizedUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    await sendPinnedWebhookJson(
+      urlCheck.normalizedUrl,
+      {
         source: 'HRTA_AEGIS_SOAR',
         severity: scored.severity,
         threat_score: scored.threat_score,
@@ -106,17 +98,12 @@ async function dispatchWebhookAlert(scored) {
         ip_address: scored.ip_address,
         description: scored.description,
         timestamp: scored.created_at
-      }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(4000)
-    });
-    if (resp && resp.ok) {
-      soarTelemetry.webhookAlertsSent += 1;
-      return true;
-    }
-    soarTelemetry.webhookAlertsFailed += 1;
-    soarTelemetry.lastError = `webhook_http_${resp?.status || 'err'}`;
-    return false;
+      },
+      {},
+      { timeoutMs: 4000 }
+    );
+    soarTelemetry.webhookAlertsSent += 1;
+    return true;
   } catch (err) {
     soarTelemetry.webhookAlertsFailed += 1;
     soarTelemetry.lastError = `webhook:${err?.message || 'failed'}`;

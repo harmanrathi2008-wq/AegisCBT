@@ -881,22 +881,24 @@ app.post(
   ...inlinePreParserSanitizers,
   async (req, res) => {
     try {
-      const { error, errorInfo, studentId, studentName, url, userAgent } = req.body || {};
+      const { error, errorInfo, url, userAgent } = req.body || {};
       const clientIp = req.realIp || extractRealClientIp(req) || 'Unknown';
+      const verifiedAuth = await resolveOptionalTelemetryAuth(req).catch(() => null);
+      const cleanErr = sanitizeForLog(String(error || 'Unknown Error'), 200);
 
       pushSecurityEvent({
         severity: 'low',
         _soarHandled: true,
         alert_type: 'CLIENT_UI_CRASH_REPORTED',
-        description: `Client UI Error: ${String(error || 'Unknown Error').slice(0, 200)}`,
+        description: `Client UI Error: ${cleanErr}`,
         ip_address: clientIp,
         metadata: {
-          error: String(error || '').slice(0, 500),
-          componentStack: String(errorInfo || '').slice(0, 1000),
-          studentId: String(studentId || 'N/A').slice(0, 100),
-          studentName: String(studentName || 'Candidate').slice(0, 100),
-          url: String(url || '').slice(0, 300),
-          userAgent: String(userAgent || req.headers['user-agent'] || '').slice(0, 200),
+          error: sanitizeForLog(String(error || ''), 500),
+          componentStack: sanitizeForLog(String(errorInfo || ''), 1000),
+          studentId: verifiedAuth?.userId || null,
+          studentName: verifiedAuth?.candidateName || 'Unauthenticated/Anonymous',
+          url: sanitizeForLog(String(url || ''), 300),
+          userAgent: sanitizeForLog(String(userAgent || req.headers['user-agent'] || ''), 200),
           reportedAt: new Date().toISOString()
         }
       });
@@ -957,11 +959,14 @@ const verifyCandidateTokenForPreParse = async (req) => {
 
   for (const tok of candidates) {
     if (tok.length > 4096) continue;
+    const tokHash = crypto.createHash('sha256').update(tok).digest('hex');
+    if (revokedTokenCache.has(tokHash)) continue;
     // 1. Verify HS256 JWT signature (3-part token)
     if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok)) {
       for (const secret of jwtSecrets) {
         try {
-          jwt.verify(tok, secret, { algorithms: ['HS256'] });
+          const decoded = jwt.verify(tok, secret, { algorithms: ['HS256'] });
+          if (decoded?.purpose === 'mfa_temp' || decoded?.purpose === 'scorecard') continue;
           return true;
         } catch (_) {}
       }
@@ -977,7 +982,6 @@ const verifyCandidateTokenForPreParse = async (req) => {
     }
     // 3. For opaque CSPRNG hex session tokens, confirm presence in cache or active DB sessions
     if (/^[a-f0-9]{64,128}$/i.test(tok)) {
-      const tokHash = crypto.createHash('sha256').update(tok).digest('hex');
       if (activeAdminSessions.has(tok) || activeAdminSessions.has(tokHash) || sessionResolutionCache.get(tokHash)) {
         return true;
       }
@@ -1025,8 +1029,8 @@ const requirePreParseUploadCredential = async (req, res, next) => {
 
 const requirePreParseAdminOrSessionHint = async (req, res, next) => {
   const normPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '');
-  // /api/apply-student is public candidate registration (needs 15MB before session exists)
-  if (normPath.startsWith('/api/apply-student')) {
+  // /api/apply-student exact route is public candidate registration (needs 15MB before session exists)
+  if (normPath === '/api/apply-student') {
     return next();
   }
   if (!(await verifyCandidateTokenForPreParse(req))) {
@@ -4272,14 +4276,15 @@ async function sendEmail({ to, subject, html, text = '', fromName = 'HRTA', type
         // 2. Fallback: Retry using verified canonical domain
         try {
           const verifiedCanonicalFrom = `${fromName} <${CANONICAL_NOTIFICATIONS_EMAIL}>`;
-          console.log(`[Resend Fallback] Retrying via ${label} using canonical domain...`);
+          console.log(`[Resend Fallback] Retrying via ${sanitizeForLog(label, 64)} using canonical domain...`);
           const fallbackRes1 = await externalResilience.resendBreaker.execute(() =>
             client.emails.send({
               from: verifiedCanonicalFrom,
               to: safeTo,
               subject,
               html: finalHtml,
-              ...(text ? { text } : {})
+              ...(text ? { text } : {}),
+              ...(resendAttachments.length ? { attachments: resendAttachments } : {})
             })
           );
 
@@ -6488,18 +6493,31 @@ app.post('/api/upload-image', heavyRequestLimiter, verifyAdminJWT, validateUploa
 
 // DELETE IMAGE
 app.post('/api/delete-image', verifyAdminJWT, validateDeleteImage, async (req, res) => {
-  const { public_id } = req.body
+  const cleanPublicId = String(req.body?.public_id || '').trim();
 
-  if (!public_id) {
-    return res.status(400).json({ error: 'Public ID is required' })
+  if (
+    !cleanPublicId ||
+    cleanPublicId.length > 260 ||
+    cleanPublicId.startsWith('/') ||
+    cleanPublicId.includes('..') ||
+    cleanPublicId.includes('\0') ||
+    !/^[a-zA-Z0-9_.\-/]+$/.test(cleanPublicId)
+  ) {
+    return res.status(400).json({ error: 'Valid Public ID is required' });
+  }
+
+  const protectedPrefixes = ['proctor_snapshots/', 'hrta_subjective_uploads/', 'face_verification/'];
+  if (protectedPrefixes.some((p) => cleanPublicId.startsWith(p)) && !isSuperAdminRole(req.role)) {
+    return res.status(403).json({ error: 'Super-admin privileges required to delete protected evidence assets.' });
   }
 
   try {
-    await cloudinary.uploader.destroy(public_id)
-    res.json({ message: 'Image deleted successfully' })
+    await cloudinary.uploader.destroy(cleanPublicId);
+    await logSecurityEvent('CLOUDINARY_IMAGE_DELETED', `Admin deleted Cloudinary asset ${cleanPublicId}`, req.user?.id, req).catch(() => {});
+    res.json({ message: 'Image deleted successfully' });
   } catch (error) {
-    console.error('Cloudinary delete error:', error)
-    res.status(500).json({ error: 'Failed to delete image' })
+    console.error('Cloudinary delete error:', error);
+    res.status(500).json({ error: 'Failed to delete image' });
   }
 });
 
@@ -6934,17 +6952,22 @@ const auditFlushTimer = setInterval(() => {
 }, 2000);
 if (typeof auditFlushTimer.unref === 'function') auditFlushTimer.unref();
 
+const MAX_SERVER_AUDIT_QUEUE_DEPTH = 10000;
+
 app.post('/api/audit-log', verifyUserJWT, validateAuditLog, async (req, res) => {
   try {
-    const { action, details, displayName } = req.body;
+    const { action, details } = req.body;
     if (!action) {
       return res.status(400).json({ error: 'Action is required' });
     }
+    if (serverAuditQueue.length >= MAX_SERVER_AUDIT_QUEUE_DEPTH) {
+      return res.status(503).json({ error: 'Audit queue busy, please retry.' });
+    }
 
-    // Enforce server-authoritative identity & role
+    // Enforce server-authoritative identity & role (ignore caller-supplied displayName)
     const userId = req.user?.id || 'Unknown';
     const userRole = req.role || 'student';
-    const name = displayName || req.user?.name || req.user?.email || 'Student';
+    const name = sanitizeForLog(req.user?.name || req.user?.email || (userRole === 'student' ? 'Student' : 'Admin'), 120);
 
     const ip = req.realIp || extractRealClientIp(req) || 'Unknown';
 
@@ -6961,7 +6984,7 @@ app.post('/api/audit-log', verifyUserJWT, validateAuditLog, async (req, res) => 
       userId,
       userRole,
       displayName: name,
-      action: String(action).substring(0, 120),
+      action: sanitizeForLog(String(action), 120),
       details: sanitizedDetails,
       ip
     });
@@ -6979,16 +7002,20 @@ app.post('/api/audit-log/batch', verifyUserJWT, async (req, res) => {
     if (!events || !Array.isArray(events)) {
       return res.status(400).json({ error: 'Array of events is required.' });
     }
+    if (serverAuditQueue.length >= MAX_SERVER_AUDIT_QUEUE_DEPTH) {
+      return res.status(503).json({ error: 'Audit queue busy, please retry.' });
+    }
 
     // Limit batch size to max 50 items
     const limitedEvents = events.slice(0, 50);
 
     const userId = req.user?.id || 'Unknown';
     const userRole = req.role || 'student';
+    const authoritativeName = sanitizeForLog(req.user?.name || req.user?.email || (userRole === 'student' ? 'Student' : 'Admin'), 120);
     const ip = req.realIp || extractRealClientIp(req) || 'Unknown';
 
     limitedEvents.forEach(ev => {
-      if (ev && ev.action) {
+      if (ev && ev.action && serverAuditQueue.length < MAX_SERVER_AUDIT_QUEUE_DEPTH) {
         let sanitizedDetails = ev.details;
         if (typeof ev.details === 'object' && ev.details !== null) {
           const detailsStr = JSON.stringify(ev.details);
@@ -7000,8 +7027,8 @@ app.post('/api/audit-log/batch', verifyUserJWT, async (req, res) => {
         serverAuditQueue.push({
           userId,
           userRole,
-          displayName: ev.display_name || req.user?.name || req.user?.email || 'Student',
-          action: String(ev.action).substring(0, 120),
+          displayName: authoritativeName,
+          action: sanitizeForLog(String(ev.action), 120),
           details: sanitizedDetails,
           ip
         });
@@ -8766,9 +8793,7 @@ app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
     const results = [];
     const errors = [];
 
-    for (const student of students) {
-      if (!student.email) { errors.push(`${student.full_name}: no email`); continue; }
-
+    const buildAdminHtmlBody = (student) => {
       // Build sanitized HTML email (escape all dynamic text and enforce https:// URLs)
       const safePdfUrl = sanitizeHttpUrl(pdfUrl, '');
       const safePdfFileName = escapeHtml(pdfFileName || 'Document.pdf');
@@ -8806,7 +8831,7 @@ app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
           <p style="margin: 0; color: #cfd8dc; font-size: 14px; line-height: 1.8; white-space: pre-line;">${safeMessage}</p>
         </div>` : '';
 
-      const htmlBody = `
+      return `
       <!DOCTYPE html>
       <html>
       <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -8844,22 +8869,33 @@ app.post('/api/admin-message', verifyAdminJWT, async (req, res) => {
         </div>
       </body>
       </html>`;
+    };
 
-      try {
-        await sendEmail({
-          to: student.email,
-          subject: `[HRTA] ${cleanSubject}`,
-          html: htmlBody,
-          fromName: 'HRTA Notifications',
-          isOtp: false
-        });
-        results.push(student.full_name);
-      } catch (e) {
-        errors.push(`${student.full_name}: ${e.message}`);
+    // Dispatch in bounded concurrent batches of 10 so up to 500 recipients stay inside the Express request timeout
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < students.length; i += BATCH_SIZE) {
+      const chunk = students.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(chunk.map(async (student) => {
+        if (!student?.email) {
+          errors.push(`${student?.full_name || 'Candidate'}: no email`);
+          return;
+        }
+        try {
+          await sendEmail({
+            to: student.email,
+            subject: `[HRTA] ${cleanSubject}`,
+            html: buildAdminHtmlBody(student),
+            fromName: 'HRTA Notifications',
+            isOtp: false
+          });
+          results.push(student.full_name);
+        } catch (e) {
+          errors.push(`${student.full_name}: ${e.message}`);
+        }
+      }));
+      if (i + BATCH_SIZE < students.length) {
+        await new Promise((r) => setTimeout(r, 50));
       }
-
-      // Small delay to avoid rate limiting
-      if (students.length > 1) await new Promise(r => setTimeout(r, 200));
     }
 
     res.json({
@@ -9295,12 +9331,15 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
     try {
       const { data: examLogs, error: logErr } = await supabaseAdmin
         .from('audit_logs')
-        .select('action')
+        .select('action, details')
         .eq('user_id', authoritativeStudentId)
-        .gte('created_at', draft.started_at);
+        .gte('created_at', draft.started_at)
+        .limit(500);
       
       if (!logErr && examLogs) {
         const filteredLogs = examLogs.filter(log => {
+          const logExamId = log?.details?.exam_id;
+          if (logExamId && String(logExamId) !== String(draft.exam_id)) return false;
           return [
             'TAB_SWITCH_OR_FOCUS_LOST',
             'SECURITY_KEY_INTERCEPT',
@@ -10339,8 +10378,8 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
     const studentId = req.user?.id || req.user?.sub;
     const { examId, imageData, partialExamToken: bodyPartialToken } = req.body || {};
 
-    if (!studentId || !examId || !imageData) {
-      return res.status(400).json({ error: 'Missing required parameters: examId or imageData.' });
+    if (!studentId || !examId || !imageData || !UUID_RE.test(String(examId).trim())) {
+      return res.status(400).json({ error: 'Missing or invalid parameters: valid examId UUID and imageData are required.' });
     }
 
     // 1. Verify student enrollment/authorization for this exam
@@ -11751,10 +11790,14 @@ async function isExamSessionTokenRevoked(token, examId, studentId) {
   const parts = token.split('.');
   const tokenTs = (parts.length === 4 || parts.length === 5) ? parseInt(parts[2], 10) : 0;
   if (!Number.isFinite(tokenTs) || tokenTs <= 0) return true;
+  const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+  if (revokedTokenCache.has(tokenHash)) return true;
   try {
-    const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
     const singleRevoked = await distributedGet(`revoked:exam_sess_tok:${tokenHash}`);
-    if (singleRevoked) return true;
+    if (singleRevoked) {
+      revokedTokenCache.add(tokenHash, 24 * 60 * 60 * 1000);
+      return true;
+    }
     const cutoffRaw = await distributedGet(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
     if (cutoffRaw) {
       const cutoffMs = Number(cutoffRaw);
@@ -11762,7 +11805,12 @@ async function isExamSessionTokenRevoked(token, examId, studentId) {
         return true;
       }
     }
-  } catch (_) {}
+  } catch (err) {
+    console.warn('[ExamSessionRevocation] Distributed check failed:', sanitizeForLog(err?.message || 'error', 160));
+    if (process.env.NODE_ENV === 'production' && isRedisConfigured()) {
+      return true; // Fail closed in production when revocation store errors
+    }
+  }
   return false;
 }
 
@@ -11940,6 +11988,9 @@ app.get('/api/student/exams/:examId/access-status', verifyUserJWT, async (req, r
 
 app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (req, res) => {
   const { examId } = req.params;
+  if (!examId || !UUID_RE.test(String(examId).trim())) {
+    return res.status(400).json({ error: 'Valid examId UUID is required.' });
+  }
   const studentId = req.user?.id;
   const userEmail = req.user?.email;
   // Never trust client-supplied directAccess flag — compute exclusively from authoritative DB tables
@@ -12047,12 +12098,18 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     if (student.application_id) candidateIds.push(student.application_id);
     if (student.roll_no) candidateIds.push(student.roll_no);
     if (studentId && !candidateIds.includes(studentId)) candidateIds.push(studentId);
+    const uuidCandidateIds = Array.from(new Set(candidateIds.map((v) => String(v || '').trim()).filter((v) => UUID_RE.test(v))));
+    const queryStudentIds = uuidCandidateIds.length > 0 ? uuidCandidateIds : candidateIds;
 
     const [blockedRes, assignmentRes, lateReqRes] = await Promise.all([
-      supabaseAdmin.from('exam_results').select('status').in('student_id', candidateIds).eq('exam_id', examId).eq('status', 'blocked').limit(1),
-      supabaseAdmin.from('personal_assignments').select('*').in('student_id', candidateIds).eq('exam_id', examId).eq('status', 'active').maybeSingle(),
-      supabaseAdmin.from('exam_late_requests').select('*').in('student_id', candidateIds).eq('exam_id', examId).maybeSingle()
+      supabaseAdmin.from('exam_results').select('status').in('student_id', queryStudentIds).eq('exam_id', examId).eq('status', 'blocked').limit(1),
+      supabaseAdmin.from('personal_assignments').select('*').in('student_id', queryStudentIds).eq('exam_id', examId).eq('status', 'active').maybeSingle(),
+      supabaseAdmin.from('exam_late_requests').select('*').in('student_id', queryStudentIds).eq('exam_id', examId).maybeSingle()
     ]);
+
+    if (blockedRes.error) {
+      return res.status(503).json({ error: 'Unable to verify exam access eligibility right now. Please retry.' });
+    }
 
     if (student.status === 'disabled') {
       return res.status(403).json({ error: 'Account disabled. Please contact administrator.' });
@@ -12376,7 +12433,7 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
               questionStatuses: existingDraft.question_statuses || {}
             });
 
-            await supabaseAdmin
+            const { error: closeDraftErr } = await supabaseAdmin
               .from('exam_results')
               .update({
                 status: 'submitted',
@@ -12392,6 +12449,9 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
               .eq('id', existingDraft.id)
               .eq('exam_id', examId)
               .eq('student_id', studentId);
+            if (closeDraftErr) {
+              throw closeDraftErr;
+            }
 
             const revokedAtMs = Date.now();
             const sKeys = Array.from(new Set([existingDraft.student_id, studentId].filter(Boolean).map((v) => String(v).trim().toLowerCase())));
@@ -12412,7 +12472,10 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
                 distributedSet(`revoked:exam_sess_before:${examId}:${sKey}`, String(revokedAtMs), 86400)
               )
             ]);
-          } catch (_) {}
+          } catch (closeErr) {
+            console.error('[Draft Auto-Close Error]:', sanitizeForLog(closeErr?.message || 'close failed', 200));
+            return res.status(503).json({ error: 'Unable to finalize expired exam attempt. Please retry.' });
+          }
           effectiveSubmittedCount += 1;
           attemptNumber = effectiveSubmittedCount + 1;
         }
@@ -12966,8 +13029,16 @@ function verifySubjectiveToken(token) {
     if (payload.purpose !== 'subjective_upload') {
       return null;
     }
-    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
-      return null; // Expired
+    if (
+      typeof payload.exp !== 'number' ||
+      !Number.isFinite(payload.exp) ||
+      payload.exp < Math.floor(Date.now() / 1000) ||
+      !payload.eid ||
+      !payload.sid ||
+      !payload.qid ||
+      !payload.jti
+    ) {
+      return null; // Missing or expired claim
     }
     return payload;
   } catch (e) {
@@ -13080,18 +13151,20 @@ app.post('/api/student/exams/subjective-revoke-token', verifyUserJWT, async (req
   }
 
   try {
-    await supabaseAdmin
+    const cleanAttemptId = (draftId && UUID_RE.test(String(draftId).trim())) ? String(draftId).trim() : null;
+    const { error: revErr } = await supabaseAdmin
       .from('subjective_session_revocations')
       .upsert([
         {
           jti: cleanJti,
-          attempt_id: draftId || 'unknown',
+          attempt_id: cleanAttemptId,
           exam_id: (examId && UUID_RE.test(String(examId).trim())) ? String(examId).trim() : null,
           student_id: req.user.id,
           revoked_at: new Date().toISOString(),
           expires_at: new Date(Date.now() + 3600000).toISOString()
         }
       ], { onConflict: 'jti' });
+    if (revErr) throw revErr;
 
     res.json({ ok: true, message: 'Session authorization revoked successfully.' });
   } catch (err) {
@@ -13686,7 +13759,15 @@ app.post('/api/admin/students', verifyAdminJWT, async (req, res) => {
     const safeInput = {};
     for (const field of allowedCreateFields) {
       if (rawStudent[field] !== undefined) {
-        safeInput[field] = rawStudent[field];
+        if ((field === 'photo_url' || field === 'profile_photo_url' || field === 'snapshot_url') && rawStudent[field]) {
+          const safeUrl = sanitizeHttpUrl(String(rawStudent[field]).trim(), '');
+          if (!safeUrl) {
+            return res.status(400).json({ error: `Invalid URL scheme in ${field}.` });
+          }
+          safeInput[field] = safeUrl;
+        } else {
+          safeInput[field] = rawStudent[field];
+        }
       }
     }
 
@@ -13791,7 +13872,15 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
     const encryptedUpdates = {};
     for (const field of allowedFields) {
       if (rawUpdates[field] !== undefined) {
-        encryptedUpdates[field] = rawUpdates[field];
+        if ((field === 'profile_photo_url' || field === 'snapshot_url') && rawUpdates[field]) {
+          const safeUrl = sanitizeHttpUrl(String(rawUpdates[field]).trim(), '');
+          if (!safeUrl) {
+            return res.status(400).json({ error: `Invalid URL scheme in ${field}.` });
+          }
+          encryptedUpdates[field] = safeUrl;
+        } else {
+          encryptedUpdates[field] = rawUpdates[field];
+        }
       }
     }
 
@@ -16070,8 +16159,8 @@ app.get('/api/admin/dashboard-stats', verifyAdminJWT, async (req, res) => {
       supabaseAdmin.from('exam_results').select('*', { count: 'exact', head: true }),
       supabaseAdmin.from('exam_results').select('*', { count: 'exact', head: true }).eq('status', 'submitted'),
       supabaseAdmin.from('exam_results').select('id, student_id, exam_id, status, total_score, total_marks, percentage, submitted_at, started_at, attempt_number, students(full_name, application_id), exams(title, subject)').eq('status', 'submitted').order('submitted_at', { ascending: false, nullsFirst: false }).limit(20),
-      supabaseAdmin.from('exam_results').select('id, status, student_id, exam_id, started_at, students(id, full_name, application_id), exams(id, title, subject)').eq('status', 'in_progress').order('started_at', { ascending: false }),
-      supabaseAdmin.from('exam_sessions').select('id, status, student_id, exam_id, created_at, students(id, full_name, application_id), exams(id, title, subject)').eq('status', 'active').order('created_at', { ascending: false })
+      supabaseAdmin.from('exam_results').select('id, status, student_id, exam_id, started_at, students(id, full_name, application_id), exams(id, title, subject)').eq('status', 'in_progress').order('started_at', { ascending: false }).limit(200),
+      supabaseAdmin.from('exam_sessions').select('id, status, student_id, exam_id, created_at, students(id, full_name, application_id), exams(id, title, subject)').eq('status', 'active').order('created_at', { ascending: false }).limit(200)
     ]);
 
     // Merge active candidates across exam_results (in_progress) and exam_sessions (active WebRTC)
@@ -16124,6 +16213,9 @@ app.get('/api/admin/exams', verifyAdminJWT, async (req, res) => {
 // Admin Single Exam Detail Endpoint
 app.get('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
   const { id } = req.params;
+  if (!UUID_RE.test(String(id || '').trim())) {
+    return res.status(400).json({ success: false, error: 'Valid exam UUID is required.' });
+  }
   try {
     const { data: exam, error } = await supabaseAdmin
       .from('exams')
@@ -16145,6 +16237,9 @@ app.get('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
 // Admin Update Exam Endpoint
 app.put('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
   const { id } = req.params;
+  if (!UUID_RE.test(String(id || '').trim())) {
+    return res.status(400).json({ error: 'Valid exam UUID is required.' });
+  }
   try {
     const allowedFields = [
       'title', 'description', 'subject', 'duration_minutes', 'exam_type',
@@ -16698,6 +16793,7 @@ app.delete('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) 
 
     if (deleteErr) throw deleteErr;
 
+    await logSecurityEvent('ADMIN_RESULT_DELETED', `Admin deleted exam_results row ${submissionId}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, message: 'Submission reset successfully.' });
   } catch (err) {
     console.error('[Admin Delete Result API] Error:', err.message);
@@ -16733,6 +16829,7 @@ app.post('/api/admin/results/:submissionId/reset', verifyAdminJWT, async (req, r
 
     if (deleteErr) throw deleteErr;
 
+    await logSecurityEvent('ADMIN_RESULT_RESET', `Admin reset exam_results row ${submissionId}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, message: 'Submission reset successfully.' });
   } catch (err) {
     console.error('[Admin Reset Result API] Error:', err.message);
@@ -16873,10 +16970,15 @@ app.get('/api/admin/proctor-locks', verifyAdminJWT, async (req, res) => {
         students ( full_name, application_id ),
         exams ( title )
       `)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(200);
 
     if (error) throw error;
-    res.json({ success: true, locks: data || [] });
+    const decryptedLocks = (data || []).map((row) => ({
+      ...row,
+      students: row.students ? decryptStudent(row.students) : row.students
+    }));
+    res.json({ success: true, locks: decryptedLocks });
   } catch (err) {
     console.error('[Admin Proctor Locks API] Error:', err.message);
     console.error('[Fetch Proctor Locks Error]:', err.message);
@@ -16901,6 +17003,7 @@ app.post('/api/admin/proctor-locks/approve', verifyAdminJWT, async (req, res) =>
       .eq('exam_id', examId);
 
     if (error) throw error;
+    await logSecurityEvent('PROCTOR_LOCK_APPROVED', `Admin approved proctor unlock for student ${studentId} on exam ${examId}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, message: 'Proctor unlock request approved successfully.' });
   } catch (err) {
     console.error('[Admin Proctor Lock Approve API] Error:', err.message);
@@ -17062,9 +17165,14 @@ app.get('/api/admin/personal-assignments', verifyAdminJWT, async (req, res) => {
     const { data, error } = await supabaseAdmin
       .from('personal_assignments')
       .select('*, exams(title, subject), students(full_name, application_id)')
-      .order('assigned_at', { ascending: false });
+      .order('assigned_at', { ascending: false })
+      .limit(200);
     if (error) throw error;
-    res.json({ success: true, assignments: data || [] });
+    const decrypted = (data || []).map((row) => ({
+      ...row,
+      students: row.students ? decryptStudent(row.students) : row.students
+    }));
+    res.json({ success: true, assignments: decrypted });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load personal assignments.' });
   }
@@ -17798,7 +17906,10 @@ app.get('/api/public/published-exams', async (req, res) => {
 
 // Admin Candidate Suspend Status Endpoint
 app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => {
-  const { id } = req.params;
+  const id = String(req.params.id || '').trim();
+  if (!UUID_RE.test(id)) {
+    return res.status(400).json({ error: 'Valid student UUID is required.' });
+  }
   const { is_suspended } = req.body;
   try {
     const { error } = await supabaseAdmin
@@ -17808,15 +17919,28 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
 
     if (error) throw error;
 
+    const evictUserSessionCaches = (targetUid) => {
+      for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
+        const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
+        if (uid && String(uid) === targetUid) {
+          sessionResolutionCache.delete(key);
+        }
+      }
+      for (const [key, neg] of validTokenNegCache.cache?.entries?.() || []) {
+        if (String(key).includes(targetUid) || String(neg?.value || '') === targetUid) {
+          validTokenNegCache.delete(key);
+        }
+      }
+    };
+
     if (is_suspended) {
       studentStatusCache.set(id, { blocked: true }, 86400 * 1000);
-      revokedUsersCache.add(String(id), 7 * 24 * 60 * 60 * 1000);
+      revokedUsersCache.add(id, 7 * 24 * 60 * 60 * 1000);
       if (isRedisConfigured()) {
         distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch(() => {});
         distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch(() => {});
       }
-      sessionResolutionCache.clear();
-      validTokenNegCache.clear();
+      evictUserSessionCaches(id);
       try {
         await supabaseAdmin
           .from('exam_sessions')
@@ -17849,10 +17973,10 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
       if (isRedisConfigured()) {
         distributedDel(`student:blocked:${id}`).catch(() => {});
       }
-      sessionResolutionCache.clear();
-      validTokenNegCache.clear();
+      evictUserSessionCaches(id);
     }
 
+    await logSecurityEvent('STUDENT_SUSPENSION_UPDATED', `Admin set is_suspended=${Boolean(is_suspended)} for student ${id}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, is_suspended: !!is_suspended });
   } catch (err) {
     res.status(500).json({ error: 'Failed to update student suspension status' });
@@ -17861,7 +17985,10 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
 
 // Admin Candidate Ban Status Endpoint
 app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
-  const { id } = req.params;
+  const id = String(req.params.id || '').trim();
+  if (!UUID_RE.test(id)) {
+    return res.status(400).json({ error: 'Valid student UUID is required.' });
+  }
   const { is_banned } = req.body;
   try {
     const { error } = await supabaseAdmin
@@ -17871,15 +17998,28 @@ app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async
 
     if (error) throw error;
 
+    const evictUserSessionCaches = (targetUid) => {
+      for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
+        const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
+        if (uid && String(uid) === targetUid) {
+          sessionResolutionCache.delete(key);
+        }
+      }
+      for (const [key, neg] of validTokenNegCache.cache?.entries?.() || []) {
+        if (String(key).includes(targetUid) || String(neg?.value || '') === targetUid) {
+          validTokenNegCache.delete(key);
+        }
+      }
+    };
+
     if (is_banned) {
       studentStatusCache.set(id, { blocked: true }, 86400 * 1000);
-      revokedUsersCache.add(String(id), 7 * 24 * 60 * 60 * 1000);
+      revokedUsersCache.add(id, 7 * 24 * 60 * 60 * 1000);
       if (isRedisConfigured()) {
         distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch(() => {});
         distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch(() => {});
       }
-      sessionResolutionCache.clear();
-      validTokenNegCache.clear();
+      evictUserSessionCaches(id);
       try {
         await supabaseAdmin
           .from('exam_sessions')
@@ -17912,10 +18052,10 @@ app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async
       if (isRedisConfigured()) {
         distributedDel(`student:blocked:${id}`).catch(() => {});
       }
-      sessionResolutionCache.clear();
-      validTokenNegCache.clear();
+      evictUserSessionCaches(id);
     }
 
+    await logSecurityEvent('STUDENT_BAN_UPDATED', `Super-admin set is_banned=${Boolean(is_banned)} for student ${id}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, is_banned: !!is_banned });
   } catch (err) {
     res.status(500).json({ error: 'Failed to update student ban status' });
@@ -17965,6 +18105,9 @@ app.post('/api/admin/exams', verifyAdminJWT, async (req, res) => {
 // Admin Toggle Exam Status Endpoint (strict status allowlist)
 app.patch('/api/admin/exams/:id/status', verifyAdminJWT, async (req, res) => {
   const { id } = req.params;
+  if (!UUID_RE.test(String(id || '').trim())) {
+    return res.status(400).json({ error: 'Valid exam UUID is required.' });
+  }
   const normalizedStatus = String(req.body?.status || '').trim().toLowerCase();
   const ALLOWED_EXAM_STATUSES = new Set(['draft', 'published', 'archived', 'closed', 'scheduled']);
   if (!ALLOWED_EXAM_STATUSES.has(normalizedStatus)) {
@@ -17989,6 +18132,9 @@ app.patch('/api/admin/exams/:id/status', verifyAdminJWT, async (req, res) => {
 // Admin Delete Exam Endpoint
 app.delete('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
   const { id } = req.params;
+  if (!UUID_RE.test(String(id || '').trim())) {
+    return res.status(400).json({ error: 'Valid exam UUID is required.' });
+  }
   try {
     const { error } = await supabaseAdmin
       .from('exams')
@@ -17998,6 +18144,7 @@ app.delete('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
     if (error) throw error;
     invalidateExamAccessCaches(id);
     await invalidateExamReadCaches(id);
+    await logSecurityEvent('ADMIN_EXAM_DELETED', `Admin deleted exam ${id}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, message: 'Exam deleted successfully' });
   } catch (err) {
     console.error('[Admin Delete Exam Error]:', err.message);
@@ -18008,6 +18155,9 @@ app.delete('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
 // Admin Duplicate Exam Endpoint
 app.post('/api/admin/exams/:id/duplicate', verifyAdminJWT, async (req, res) => {
   const { id } = req.params;
+  if (!UUID_RE.test(String(id || '').trim())) {
+    return res.status(400).json({ error: 'Valid exam UUID is required.' });
+  }
   try {
     const { data: exam, error: fetchErr } = await supabaseAdmin
       .from('exams')
@@ -19124,6 +19274,16 @@ app.all('/api/telemetry/beacon', telemetryLimiter, async (req, res) => {
     const screenRes = req.body?.screen ? String(req.body.screen).slice(0, 20) : null;
     const userAgent = req.headers['user-agent'] || null;
 
+    const rawPerf = req.body?.perf;
+    const boundedPerf = (typeof rawPerf === 'number' && Number.isFinite(rawPerf) && rawPerf >= 0 && rawPerf <= 120000)
+      ? Math.round(rawPerf)
+      : null;
+    const safeConnection = (typeof req.body?.connection === 'string' && req.body.connection.trim())
+      ? sanitizeForLog(req.body.connection, 32)
+      : 'high-speed';
+    const rawPixelRatio = Number(req.body?.pixelRatio);
+    const safePixelRatio = (Number.isFinite(rawPixelRatio) && rawPixelRatio > 0 && rawPixelRatio <= 10) ? rawPixelRatio : 1;
+
     const entry = {
       traceId,
       route,
@@ -19137,7 +19297,7 @@ app.all('/api/telemetry/beacon', telemetryLimiter, async (req, res) => {
         longitude: geo.longitude
       },
       userRole,
-      perf: req.body?.perf || null
+      perf: boundedPerf
     };
 
     liveTelemetryRingBuffer.push(entry);
@@ -19150,7 +19310,7 @@ app.all('/api/telemetry/beacon', telemetryLimiter, async (req, res) => {
         .from('live_telemetry_events')
         .insert({
           trace_id: traceId,
-          session_id: req.body?.sessionId ? String(req.body.sessionId).slice(0, 64) : null,
+          session_id: req.body?.sessionId ? sanitizeForLog(String(req.body.sessionId), 64) : null,
           user_id: verifiedAuth.userId,
           user_role: userRole,
           route_path: route,
@@ -19163,13 +19323,10 @@ app.all('/api/telemetry/beacon', telemetryLimiter, async (req, res) => {
           screen_res: screenRes,
           user_agent: userAgent,
           device_info: {
-            connection: req.body?.connection || 'high-speed',
-            pixelRatio: req.body?.pixelRatio || 1
+            connection: safeConnection,
+            pixelRatio: safePixelRatio
           },
-          latency_ms: (() => {
-            const perfNum = Number(req.body?.perf);
-            return Number.isFinite(perfNum) && perfNum >= 0 && perfNum <= 120000 ? Math.round(perfNum) : null;
-          })()
+          latency_ms: boundedPerf
         })
         .then(() => {})
         .catch(() => {});

@@ -89,12 +89,13 @@ function validateTokenStructureAndClaims(token: string, rawStorageRole: string):
       return { valid: Boolean(jwtRole), derivedRole: jwtRole };
     }
 
-    // 2. HRTA 4-part exam session token: examId.studentId.timestamp.hmacHex
-    if (parts.length === 4) {
-      const [examId, studentId, ts, sig] = parts;
+    // 2. HRTA 4-part or 5-part exam session token: examId.studentId.timestamp[.nonce].hmacHex
+    if (parts.length === 4 || parts.length === 5) {
+      const [examId, studentId, ts, part4, part5] = parts;
+      const sig = parts.length === 5 ? part5 : part4;
       const parsedTs = Number(ts);
       const isHexSig = /^[a-f0-9]{64}$/i.test(sig || '');
-      if (!examId || !studentId || Number.isNaN(parsedTs) || Date.now() - parsedTs >= 48 * 60 * 60 * 1000 || !isHexSig) {
+      if (!examId || !studentId || Number.isNaN(parsedTs) || Date.now() - parsedTs >= 48 * 60 * 60 * 1000 || !isHexSig || (parts.length === 5 && !part4)) {
         return { valid: false, derivedRole: '' };
       }
       return { valid: true, derivedRole: 'student' };
