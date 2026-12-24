@@ -41,7 +41,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.3.4",
-    "@capacitor/cli": "^8.3.4",
+    "@capacitor/cli": "^9.2.0",
     "@capacitor/core": "^8.3.4",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/plus-jakarta-sans": "^5.3.1",
