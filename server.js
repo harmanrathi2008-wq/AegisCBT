@@ -502,7 +502,8 @@ app.use(cookieParser());
 const hasCrossOriginFrontend = (() => {
   if (String(process.env.CROSS_ORIGIN_COOKIES || '').toLowerCase() === 'true') return true;
   try {
-    const f = process.env.FRONTEND_URL ? new URL(process.env.FRONTEND_URL).origin : '';
+    const fOrigin = (process.env.PRIMARY_DOMAIN || process.env.FRONTEND_URL || '').trim();
+    const f = fOrigin ? new URL(fOrigin).origin : '';
     const a = process.env.API_DOMAIN ? new URL(process.env.API_DOMAIN).origin : '';
     return Boolean(f && a && f !== a);
   } catch (_) {
@@ -517,6 +518,34 @@ const COOKIE_OPTIONS = {
   path: '/',
   maxAge: 24 * 60 * 60 * 1000 // 24 Hours
 };
+
+const CSRF_SEED_COOKIE_OPTIONS = {
+  ...COOKIE_OPTIONS,
+  httpOnly: false
+};
+
+function deriveSessionCsrfSeed(sessionToken) {
+  const clean = String(sessionToken || '').trim();
+  if (!clean) return '';
+  try {
+    const master = String(getPrimaryJwtSecret(process.env) || getExamSessionSigningKey() || 'aegis_csrf_seed_dev').trim();
+    return crypto
+      .createHmac('sha256', deriveScopedHmacKey(master, 'session-csrf-seed'))
+      .update(clean)
+      .digest('hex')
+      .slice(0, 32);
+  } catch (_) {
+    return '';
+  }
+}
+
+function setCsrfSeedCookie(res, sessionToken) {
+  const seed = deriveSessionCsrfSeed(sessionToken);
+  if (seed) {
+    res.cookie('hrta_csrf_seed', seed, CSRF_SEED_COOKIE_OPTIONS);
+  }
+  return seed;
+}
 
 // Global security headers via Helmet
 app.use(configureSecurityHeaders);
@@ -1035,8 +1064,12 @@ const verifyCandidateTokenForPreParse = async (req, { requireAdmin = false } = {
             }
             const uid = String(decoded?.sub || decoded?.id || '').trim();
             if (claimRole === 'authenticated' && uid && supabaseAdmin && !supabaseAdmin.isStub) {
-              const { data: adminRow } = await supabaseAdmin.from('admins').select('id, role, is_active').eq('id', uid).maybeSingle();
-              if (adminRow && adminRow.is_active !== false && isAdminRole(adminRow.role)) {
+              const { data: adminRow, error: adminErr } = await supabaseAdmin
+                .from('admins')
+                .select('id, role, status')
+                .eq('id', uid)
+                .maybeSingle();
+              if (!adminErr && adminRow && String(adminRow.status || 'active').toLowerCase() !== 'disabled' && isAdminRole(adminRow.role)) {
                 return { ok: true };
               }
             }
@@ -1087,14 +1120,24 @@ const verifyCandidateTokenForPreParse = async (req, { requireAdmin = false } = {
       try {
         const { data } = await supabaseAdmin
           .from('session_activity')
-          .select('id, user_id, role, is_revoked, expires_at')
+          .select('id, user_id, is_revoked, expires_at')
           .eq('refresh_token_hash', tokHash)
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
         if (data && !data.is_revoked && (!data.expires_at || new Date(data.expires_at) >= new Date())) {
-          if (!requireAdmin || isAdminRole(data.role)) {
+          if (!requireAdmin) {
             return { ok: true };
+          }
+          if (data.user_id) {
+            const { data: admRow } = await supabaseAdmin
+              .from('admins')
+              .select('id, role, status')
+              .eq('id', data.user_id)
+              .maybeSingle();
+            if (admRow && String(admRow.status || 'active').toLowerCase() !== 'disabled' && isAdminRole(admRow.role)) {
+              return { ok: true };
+            }
           }
           sawForbiddenRole = true;
           continue;
@@ -1187,7 +1230,6 @@ app.use([
   '/api/upload-batch-banner',
   '/api/upload-image',
   '/api/upload-subjective-paper',
-  '/api/subjective-paper',
   '/api/ai',
   '/api/admin/questions',
   '/api/admin/study-materials',
@@ -3265,11 +3307,22 @@ async function verifyUserJWT(req, res, next) {
 
 // Authoritative session verification endpoint for route guards
 app.get('/api/auth/session', verifyUserJWT, (req, res) => {
+  const ambientTok = String(
+    req.cookies?.hrta_session_token ||
+    req.cookies?.adminToken ||
+    req.cookies?.admin_token ||
+    req.cookies?.studentSessionToken ||
+    req.cookies?.sessionToken ||
+    (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '') ||
+    ''
+  ).trim();
+  const csrfSeed = ambientTok ? setCsrfSeedCookie(res, ambientTok) : (req.cookies?.hrta_csrf_seed || '');
   return res.json({
     authenticated: true,
     role: req.role,
     userId: req.user?.id || '',
-    name: req.user?.name || req.user?.full_name || ''
+    name: req.user?.name || req.user?.full_name || '',
+    csrfSeed: csrfSeed || ''
   });
 });
 
@@ -3347,6 +3400,9 @@ function verifyCSRF(req, res, next) {
     req.cookies?.token
   ].filter(Boolean);
   const hasCookieSession = cookieSeedsForCsrf.length > 0;
+  const derivedSeedFromCookies = hasCookieSession
+    ? cookieSeedsForCsrf.map((tok) => deriveSessionCsrfSeed(tok)).filter(Boolean)
+    : [];
 
   // 1. Structurally valid Authorization Bearer header present ONLY when no ambient auth cookie is attached
   if (!hasCookieSession && hasCsrfExemptBearerToken(req)) {
@@ -3364,6 +3420,7 @@ function verifyCSRF(req, res, next) {
     const hasVerifiedTrustedOrigin = Boolean(origin && isTrustedOrigin(origin));
     const candidateSeeds = [
       ...cookieSeedsForCsrf,
+      ...derivedSeedFromCookies,
       ...(isSubjectiveRoute && typeof req.body?.token === 'string' && req.body.token.length >= 20 ? [req.body.token] : []),
       ...(!hasCookieSession && hasVerifiedTrustedOrigin ? [
         req.headers['x-student-id'],
@@ -3539,6 +3596,7 @@ app.use('/api', createAdminExportWebhookImportRoutes({
   pushSecurityEvent,
   auditLogQueue,
   encryptStudent,
+  computeEmailBlindHash,
   provisionOrLinkStudentAuthUser,
   seedStudentEmailBlindIndex,
   invalidateExamReadCaches,
@@ -3566,6 +3624,8 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
     res.clearCookie('sessionToken', { ...COOKIE_OPTIONS, maxAge: 0 });
     res.clearCookie('studentSessionToken', { ...COOKIE_OPTIONS, maxAge: 0 });
     res.clearCookie('hrta_exam_session_token', { ...COOKIE_OPTIONS, maxAge: 0 });
+    res.clearCookie('hrta_partial_exam_token', { ...COOKIE_OPTIONS, maxAge: 0 });
+    res.clearCookie('hrta_csrf_seed', { ...CSRF_SEED_COOKIE_OPTIONS, maxAge: 0 });
   };
 
   try {
@@ -3750,23 +3810,26 @@ const getStudentFieldAad = (studentId, field) => (
 export function decryptStudent(student, fallbackStudentId = null) {
   if (!student) return null;
   const sid = student.id || student.user_id || fallbackStudentId || null;
-  try {
-    return {
-      ...student,
-      date_of_birth: student.date_of_birth
-        ? decryptData(student.date_of_birth, 'student', sid ? { aad: getStudentFieldAad(sid, 'dob') } : {})
-        : '',
-      email: student.email
-        ? decryptData(student.email, 'student', sid ? { aad: getStudentFieldAad(sid, 'email') } : {})
-        : '',
-      phone: student.phone
-        ? decryptData(student.phone, 'student', sid ? { aad: getStudentFieldAad(sid, 'phone') } : {})
-        : ''
-    };
-  } catch (err) {
-    console.error('Error decrypting student record:', err.message);
-    return student;
-  }
+  const safeDecryptField = (rawVal, field) => {
+    if (!rawVal) return '';
+    const strVal = String(rawVal);
+    // Keep plaintext PostgreSQL DATE / unencrypted values intact; only invoke decryptData on cipher envelopes (`v<n>:`)
+    if (!/^v\d+:/.test(strVal)) {
+      return strVal;
+    }
+    try {
+      return decryptData(strVal, 'student', sid ? { aad: getStudentFieldAad(sid, field) } : {});
+    } catch (err) {
+      console.error(`Error decrypting student ${field}:`, err.message);
+      return strVal;
+    }
+  };
+  return {
+    ...student,
+    date_of_birth: safeDecryptField(student.date_of_birth, 'dob'),
+    email: safeDecryptField(student.email, 'email'),
+    phone: safeDecryptField(student.phone, 'phone')
+  };
 }
 
 function encryptStudent(student) {
@@ -5375,6 +5438,10 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
       return res.status(400).json({ error: 'MFA session has already been consumed. Please log in again.' });
     }
     inFlightMfaConsumes.add(mfaConsumeKey);
+    const mfaCleanupTimer = setTimeout(() => {
+      inFlightMfaConsumes.delete(mfaConsumeKey);
+    }, 6 * 60 * 1000);
+    if (typeof mfaCleanupTimer.unref === 'function') mfaCleanupTimer.unref();
     try {
       if (isRedisConfigured()) {
         const dist = await getDistributedStoreModule().catch(() => null);
@@ -5485,6 +5552,7 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
     res.cookie('hrta_session_token', sessionToken, COOKIE_OPTIONS);
     res.cookie('adminToken', sessionToken, COOKIE_OPTIONS);
     res.cookie('admin_token', sessionToken, COOKIE_OPTIONS);
+    setCsrfSeedCookie(res, sessionToken);
 
     res.json({
       message: 'Login successful',
@@ -6523,6 +6591,7 @@ app.post('/api/verify-otp', verifyOtpRoleAwareLimiter, validateVerifyOtp, async 
 
   // Set HttpOnly Cookie for zero-trust session security
   res.cookie('hrta_session_token', sessionToken, COOKIE_OPTIONS);
+  setCsrfSeedCookie(res, sessionToken);
   if (callerIsAdmin) {
     res.cookie('adminToken', sessionToken, COOKIE_OPTIONS);
     res.cookie('admin_token', sessionToken, COOKIE_OPTIONS);
@@ -10415,12 +10484,17 @@ async function resolveVerifiedWebRtcContext(req) {
     ? Math.max(300, Math.min(86400, Math.ceil((Date.parse(activeSess.expires_at) - Date.now()) / 1000) + 900))
     : Math.max(300, Math.min(86400, ((Number(activeDraft?.exams?.duration_minutes) || 60) * 60) + 900));
 
+  let ensuredSessionId = activeSess?.id || null;
+  if (!ensuredSessionId && activeDraft) {
+    const createdSess = await getOrCreateExamSession(tokenExamId, userId).catch(() => null);
+    ensuredSessionId = createdSess?.id || null;
+  }
   return {
     ok: true,
     isAdmin: false,
     userId,
     examId: tokenExamId,
-    examSessionId: activeSess?.id || activeDraft?.id || null,
+    examSessionId: ensuredSessionId,
     ttlSeconds: remSec
   };
 }
@@ -10772,7 +10846,7 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
     // 2. Enforce Stage 1 completion (single-use partialExamToken, existing valid examSessionToken, or approved direct pass)
     let partialTokenHashToConsume = '';
     if (!isAdminRole(req.role)) {
-      const partialToken = String(req.headers['x-partial-exam-token'] || bodyPartialToken || '').trim();
+      const partialToken = String(req.headers['x-partial-exam-token'] || bodyPartialToken || req.cookies?.hrta_partial_exam_token || '').trim();
       const existingExamToken = req.headers['x-exam-session-token'] || '';
 
       let hasValidPartial = verifyPartialExamToken(partialToken, examId, studentId, examSigningKey);
@@ -10967,6 +11041,7 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       .digest('hex');
     const examSessionToken = `${examId}.${studentId}.${finalTimestamp}.${finalNonce}.${finalSig}`;
 
+    res.clearCookie('hrta_partial_exam_token', { ...COOKIE_OPTIONS, maxAge: 0 });
     res.cookie('hrta_exam_session_token', examSessionToken, { ...COOKIE_OPTIONS, maxAge: 8 * 60 * 60 * 1000 });
     res.json({
       success: true,
@@ -11810,6 +11885,7 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     await logSecurityEvent('student_login', `Student ${decryptedStudent.full_name} logged in successfully`, matchedStudent.id, req);
 
     res.cookie('hrta_session_token', rawSessionToken, COOKIE_OPTIONS);
+    setCsrfSeedCookie(res, rawSessionToken);
 
     res.json({ 
       student: sanitizeStudentForCandidate(decryptedStudent), 
@@ -12199,7 +12275,7 @@ async function consumeRetakeGrants({ studentId, examId, userId = null } = {}) {
   if (retakeCandidateIds.length === 0) return;
 
   const nowIso = new Date().toISOString();
-  await Promise.allSettled([
+  const [paRes, lrRes] = await Promise.all([
     supabaseAdmin
       .from('personal_assignments')
       .update({ status: 'completed', updated_at: nowIso })
@@ -12214,6 +12290,9 @@ async function consumeRetakeGrants({ studentId, examId, userId = null } = {}) {
       .eq('status', 'approved')
       .eq('direct_access', true)
   ]);
+  if (paRes?.error || lrRes?.error) {
+    throw new Error(paRes?.error?.message || lrRes?.error?.message || 'Failed to consume retake grant');
+  }
 }
 
 // EXAM TERMINAL SESSION VALIDATION (SEC-05)
@@ -12748,6 +12827,7 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
 
       const partialExamToken = `PARTIAL.${examId}.${student.id || studentId}.${timestamp}.${partialSignature}`;
 
+      res.cookie('hrta_partial_exam_token', partialExamToken, { ...COOKIE_OPTIONS, maxAge: 30 * 60 * 1000 });
       return res.json({
         success: true,
         isPartial: true,
@@ -12813,6 +12893,51 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     console.error('Verify exam login error:', err);
     return res.status(500).json({ error: 'Internal server error during exam login verification.' });
   }
+});
+
+// Scoped Exam Session Rehydration Endpoint (restores IndexedDB offline key material & CSRF seed after F5 reload using HttpOnly cookies)
+app.post('/api/student/exams/:examId/rehydrate-session', verifyUserJWT, async (req, res) => {
+  const { examId } = req.params;
+  if (!UUID_RE.test(String(examId || '').trim())) {
+    return res.status(400).json({ error: 'Invalid examId format.' });
+  }
+  const studentId = req.user?.id || req.user?.sub;
+  if (!studentId) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const cookieExamTok = String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || '').trim();
+  const hasFullExamToken = Boolean(
+    cookieExamTok &&
+    verifyExamSessionToken(cookieExamTok, examId, studentId) &&
+    !(await isExamSessionTokenRevoked(cookieExamTok, examId, studentId).catch(() => true))
+  );
+  const cookiePartialTok = String(req.headers['x-partial-exam-token'] || req.cookies?.hrta_partial_exam_token || '').trim();
+  const examSigningKey = getExamSessionSigningKey();
+  let hasPartialExamToken = Boolean(
+    cookiePartialTok &&
+    examSigningKey &&
+    verifyPartialExamToken(cookiePartialTok, examId, studentId, examSigningKey)
+  );
+  if (hasPartialExamToken) {
+    const pHash = crypto.createHash('sha256').update(`partial:${cookiePartialTok}`).digest('hex');
+    if (revokedTokenCache.has(pHash) || await isTokenRevokedInStore(pHash).catch(() => process.env.NODE_ENV === 'production')) {
+      hasPartialExamToken = false;
+    }
+  }
+  const ambientSessTok = String(req.cookies?.hrta_session_token || req.cookies?.studentSessionToken || req.cookies?.sessionToken || '').trim();
+  const csrfSeed = ambientSessTok ? setCsrfSeedCookie(res, ambientSessTok) : (req.cookies?.hrta_csrf_seed || '');
+  const draftKeyMaterial = (hasFullExamToken && examSigningKey)
+    ? crypto.createHmac('sha256', deriveScopedHmacKey(examSigningKey, 'offline-draft-key'))
+        .update(`${String(examId).trim()}:${String(studentId).trim()}`)
+        .digest('hex')
+    : '';
+  return res.json({
+    success: true,
+    hasActiveExamToken: hasFullExamToken,
+    hasPartialExamToken,
+    draftKeyMaterial,
+    csrfSeed: csrfSeed || ''
+  });
 });
 
 async function serializeExamDraftOp(key, fn) {
@@ -13822,9 +13947,9 @@ app.all(['/api/subjective-paper/session', '/api/student/exams/subjective-session
     const maxImages = question.max_images || 5;
 
     let decryptedStudentName = student?.full_name || 'Candidate';
-    if (decryptedStudentName && typeof decryptedStudentName === 'string' && decryptedStudentName.includes(':')) {
+    if (decryptedStudentName && typeof decryptedStudentName === 'string' && /^v\d+:/.test(decryptedStudentName)) {
       try {
-        decryptedStudentName = decryptData(decryptedStudentName, 'student') || decryptedStudentName;
+        decryptedStudentName = decryptData(decryptedStudentName, 'student', claims.sid ? { aad: getStudentFieldAad(claims.sid, 'full_name') } : {}) || decryptedStudentName;
       } catch (_) {}
     }
 
@@ -16583,11 +16708,13 @@ app.post('/api/student/request-exam-access', verifyUserJWT, async (req, res) => 
       return res.json({ success: true, message: 'Access request already exists for this examination.', request: existing, alreadyExists: true });
     }
 
+    const cleanReason = String(req.body?.reason || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500) || 'Candidate requested exam late entry / direct access';
     const { data, error } = await supabaseAdmin
       .from('exam_late_requests')
       .insert({
         student_id: studentId,
         exam_id: examId,
+        reason: cleanReason,
         status: 'pending',
         created_at: new Date().toISOString()
       })
@@ -17402,7 +17529,7 @@ app.post('/api/admin/results/:submissionId/reset', verifyAdminJWT, requireSuperA
 });
 
 // Admin Toggle Access Endpoint (Revoke / Restore Candidate Scorecard Access)
-app.post('/api/admin/results/:submissionId/toggle-access', verifyAdminJWT, async (req, res) => {
+app.post('/api/admin/results/:submissionId/toggle-access', verifyAdminJWT, requireSuperAdmin, requireAuditReason, async (req, res) => {
   const submissionId = String(req.params.submissionId || '').trim();
   if (!UUID_RE.test(submissionId)) {
     return res.status(400).json({ error: 'Invalid submissionId format.' });
@@ -17583,15 +17710,16 @@ app.post('/api/admin/proctor-locks/reject', verifyAdminJWT, async (req, res) => 
   }
   try {
     if (studentId && examId) {
-      await supabaseAdmin
+      const { error: lockErr } = await supabaseAdmin
         .from('proctor_locks')
         .update({ status: 'rejected', updated_at: new Date().toISOString() })
         .eq('student_id', studentId)
         .eq('exam_id', examId);
+      if (lockErr) throw lockErr;
     }
 
     if (examResultId) {
-      await supabaseAdmin
+      const { error: resErr } = await supabaseAdmin
         .from('exam_results')
         .update({
           status: 'blocked',
@@ -17599,6 +17727,7 @@ app.post('/api/admin/proctor-locks/reject', verifyAdminJWT, async (req, res) => 
           percentage: 0
         })
         .eq('id', examResultId);
+      if (resErr) throw resErr;
     }
 
     res.json({ success: true, message: 'Unlock request rejected and candidate exam result blocked.' });
@@ -17837,6 +17966,14 @@ async function filterAuthorizedExamsForStudent(exams, studentId, enrolledBatchId
       supabaseAdmin.from('exam_assignments').select('exam_id, batch_id, student_id').in('exam_id', examIds),
       supabaseAdmin.from('personal_assignments').select('exam_id, student_id, status').in('exam_id', examIds)
     ]);
+    if (batchAccessRes.error || examAssignRes.error || personalAssignRes.error) {
+      throw new Error(
+        batchAccessRes.error?.message ||
+        examAssignRes.error?.message ||
+        personalAssignRes.error?.message ||
+        'Failed to load exam authorization restrictions'
+      );
+    }
 
     const bMap = new Map();
     for (const row of (batchAccessRes.data || [])) {
@@ -17892,6 +18029,7 @@ async function filterAuthorizedExamsForStudent(exams, studentId, enrolledBatchId
 app.get('/api/student/exams', verifyUserJWT, async (req, res) => {
   try {
     const userId = req.user?.id;
+    const studentAliasIds = userId ? await resolveBatchStudentAliasIds(userId) : [];
     const [data, { data: enrRows }] = await Promise.all([
       studentPublishedCatalogCache.getOrLoad('active_exams', async () => {
         const { data: rows, error } = await supabaseAdmin
@@ -17902,8 +18040,8 @@ app.get('/api/student/exams', verifyUserJWT, async (req, res) => {
         if (error) throw error;
         return rows || [];
       }),
-      userId
-        ? supabaseAdmin.from('student_batch_enrollments').select('batch_id, status, expires_at').eq('student_id', userId)
+      studentAliasIds.length > 0
+        ? supabaseAdmin.from('student_batch_enrollments').select('batch_id, status, expires_at').in('student_id', studentAliasIds)
         : Promise.resolve({ data: [] })
     ]);
     const activeBatchIds = (enrRows || [])
@@ -18199,9 +18337,10 @@ app.post('/api/student/late-requests', verifyUserJWT, async (req, res) => {
       return res.json({ success: true, request: existing, alreadyExists: true });
     }
 
+    const lateReason = String(req.body?.reason || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500) || 'Candidate submitted late attempt request';
     const { data, error } = await supabaseAdmin
       .from('exam_late_requests')
-      .insert({ student_id: userId, exam_id: examId, status: 'pending' })
+      .insert({ student_id: userId, exam_id: examId, reason: lateReason, status: 'pending' })
       .select('id, exam_id, status, created_at')
       .single();
     if (error) throw error;
@@ -21116,6 +21255,7 @@ app.post('/api/admin/exams/:examId/extend-time', verifyAdminJWT, async (req, res
     const history = Array.isArray(existingAccomm.extensionHistory) ? existingAccomm.extensionHistory : [];
     const updatedAdjustments = {
       ...existingAdjustments,
+      risk_version: Number(existingAdjustments.risk_version || 0) + 1,
       accommodations: {
         ...existingAccomm,
         extraTimeMinutes: ext.newTotalExtraMinutes,
@@ -21719,7 +21859,7 @@ app.get('/api/student/batches/:batchId/workspace', verifyUserJWT, async (req, re
           title: batch.title,
           description: batch.description,
           className: batch.class_name,
-          bannerUrl: batch.banner_url,
+          bannerUrl: batch.banner_url || batch.thumbnail_url || '',
           badgeText: batch.badge_text || 'ACTIVE BATCH',
           targetExam: batch.class_name || 'JEE 2027',
           status: batch.status

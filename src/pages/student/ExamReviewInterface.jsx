@@ -231,7 +231,7 @@ export default function ExamReviewInterface() {
   // Loading state
   if (loading) {
     return (
-      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-[#0C0D10] text-white select-none px-4 text-center">
+      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-[#0C0D10] text-white px-4 text-center">
         <div className="w-11 h-11 mb-4 rounded-full border-2 border-white/15 border-t-blue-400 animate-spin" />
         <span className="tracking-wider text-xs font-bold uppercase text-white">Loading Examination Review Terminal...</span>
         <span className="text-xs text-slate-400 mt-1.5 font-mono">Retrieving verified answer keys, timings &amp; derivations</span>
@@ -242,7 +242,7 @@ export default function ExamReviewInterface() {
   // Error state
   if (error || !exam || questions.length === 0) {
     return (
-      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-[#0C0D10] text-white p-6 text-center select-none">
+      <div data-aegis-screen="" className="min-h-screen flex flex-col items-center justify-center bg-[#0C0D10] text-white p-6 text-center">
         <div className="w-full max-w-md bg-[#141518] border border-white/[0.08] rounded-3xl p-8 flex flex-col items-center">
           <div className="w-14 h-14 bg-red-500/10 border border-red-500/25 text-red-400 rounded-2xl flex items-center justify-center mb-4">
             <AlertCircle className="w-7 h-7" />
@@ -303,7 +303,7 @@ export default function ExamReviewInterface() {
   };
 
   return (
-    <div data-aegis-screen="" className="aegis-exam-review h-screen flex flex-col bg-[#0C0D10] text-white font-sans select-none overflow-hidden">
+    <div data-aegis-screen="" className="aegis-exam-review h-screen flex flex-col bg-[#0C0D10] text-white font-sans overflow-hidden">
 
       {/* 1. TOP NAV BAR (Obsidian Distraction-Free Header) */}
       <div className="bg-[#141518] text-white py-2 px-3 md:px-6 flex justify-between items-center gap-2 border-b border-white/[0.08] shrink-0">

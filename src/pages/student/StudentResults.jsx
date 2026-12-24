@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getAuthToken } from '../../lib/authToken';
 import { apiClient, PORTAL_URL } from '../../lib/api';
+import { sanitizeHrefUrl } from '../../lib/urlSafety';
 import { parseNumericalRangeSafe, computeMcqMultiplePartialScore } from '../../lib/examScoringMath';
 import QRCodeGenerator from '../../components/QRCodeGenerator';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -1191,16 +1192,16 @@ const StudentResults = () => {
                                   {studentAnswer.images.map((img, i) => (
                                     <div key={img.id || i} className="bg-[#000000] p-2 rounded-xl border border-white/[0.08] flex flex-col items-center">
                                       <a
-                                        href={img.secure_url}
+                                        href={sanitizeHrefUrl(img.secure_url) || '#'}
                                         target="_blank"
                                         rel="noreferrer"
                                         className="w-full h-24 bg-black rounded-lg overflow-hidden flex items-center justify-center cursor-zoom-in"
                                       >
-                                        <img src={img.secure_url} alt={`Page ${img.page_number}`} className="max-h-full max-w-full object-contain" />
+                                        <img src={sanitizeHrefUrl(img.secure_url) || ''} alt={`Page ${img.page_number}`} className="max-h-full max-w-full object-contain" />
                                       </a>
                                       <div className="w-full flex items-center justify-between mt-1.5 text-[10px]">
                                         <span className="font-semibold text-white">Page {img.page_number}</span>
-                                        <a href={img.secure_url} target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline font-medium">
+                                        <a href={sanitizeHrefUrl(img.secure_url) || '#'} target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline font-medium">
                                           Full Res ↗
                                         </a>
                                       </div>

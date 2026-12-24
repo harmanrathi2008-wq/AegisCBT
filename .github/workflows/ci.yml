@@ -52,7 +52,7 @@ jobs:
       - name: Verify DB migration order (dry-run)
         run: npm run setup:db -- --dry-run
 
-      - name: Apply full migrations (05..53), run diagnostics & verify RPC hardening on PostgreSQL
+      - name: Apply full migrations (05..57), run diagnostics & verify RPC hardening on PostgreSQL
         env:
           PGPASSWORD: aegis-ci-only
           DATABASE_URL: postgresql://postgres:aegis-ci-only@127.0.0.1:5432/aegis_migration_check
@@ -72,6 +72,10 @@ jobs:
           npm run setup:db -- --apply
           psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/52_aegis_resilience_and_audit_v2.sql
           psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/53_revoke_post_06_rpc_exec.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/54_consent_ledger.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/55_drop_unused_face_encoding.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/56_audit_checkpoints_and_otp_cleanup_lockdown.sql
+          psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/migrations/57_deep_audit_schema_rls_and_indexes.sql
           psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 -f supabase/diagnostics/check_schema.sql
           psql -h 127.0.0.1 -U postgres -d aegis_migration_check -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
@@ -84,7 +88,8 @@ jobs:
               'public.clean_expired_security_tokens()',
               'public.redeem_batch_voucher_atomic(uuid)',
               'public.release_batch_voucher_atomic(uuid)',
-              'public.append_signed_audit_batch(jsonb)'
+              'public.append_signed_audit_batch(jsonb)',
+              'public.prevent_candidate_consent_mutation()'
             ] LOOP
               IF has_function_privilege('anon', fn_sig, 'EXECUTE')
                  OR has_function_privilege('authenticated', fn_sig, 'EXECUTE')
@@ -149,7 +154,7 @@ jobs:
 
             -- Negative RLS tests as anon and authenticated roles
             SET LOCAL ROLE anon;
-            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'batch_payment_orders', 'proctor_snapshots'] LOOP
+            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'batch_payment_orders', 'proctor_snapshots', 'candidate_consents'] LOOP
               IF to_regclass('public.' || tbl) IS NULL THEN
                 RAISE EXCEPTION 'Expected hardened table public.% missing after migrations', tbl;
               END IF;
@@ -173,7 +178,7 @@ jobs:
             RESET ROLE;
 
             SET LOCAL ROLE authenticated;
-            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'batch_payment_orders', 'proctor_snapshots'] LOOP
+            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'batch_payment_orders', 'proctor_snapshots', 'candidate_consents'] LOOP
               BEGIN
                 EXECUTE format('SELECT count(*) FROM public.%I', tbl) INTO row_cnt;
                 IF row_cnt > 0 THEN
@@ -190,7 +195,9 @@ jobs:
       - name: Verify all backend & security module syntax
         run: |
           node --check server.js
-          for f in middleware/*.js services/*.js backend/app/routes/*.js; do node --check "$f"; done
+          for f in middleware/*.js services/*.js backend/app/routes/*.js backend/app/config/*.js backend/app/services/*.js backend/app/services/**/*.js; do
+            [ -f "$f" ] && node --check "$f"
+          done
 
       - name: Production dependency vulnerability audit
         run: npm audit --omit=dev --audit-level=critical

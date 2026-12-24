@@ -11,8 +11,8 @@ import {
   Info,
   Check
 } from 'lucide-react';
-import { apiClient } from '../../lib/api';
-import { getInMemoryExamSessionToken, getInMemoryPartialExamToken, setInMemoryAuthTokens } from '../../lib/authToken';
+import { apiClient, API_BASE_URL } from '../../lib/api';
+import { getInMemoryExamSessionToken, getInMemoryPartialExamToken, setInMemoryAuthTokens, rehydrateExamSession } from '../../lib/authToken';
 import { resolveSessionTerminalNodeId } from '../../lib/clientNodeIdentity';
 import { useDynamicTabFavicon } from '../../lib/faviconManager';
 import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
@@ -160,6 +160,9 @@ export default function ExamFaceVerification() {
         }
       })
       .catch(() => {});
+
+    // Hydrate partial/full exam cookies seamlessly after an accidental F5 refresh
+    rehydrateExamSession(examId, API_BASE_URL).catch(() => {});
 
     verifyProctoringPolicy();
 

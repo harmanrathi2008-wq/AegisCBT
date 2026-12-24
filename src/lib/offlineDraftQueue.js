@@ -1,4 +1,4 @@
-import { getInMemoryExamSessionToken } from './authToken.js';
+import { getInMemoryDraftKeyMaterial, getInMemoryExamSessionToken } from './authToken.js';
 
 /**
  * Encrypted, session-bound offline exam drafts.
@@ -89,6 +89,8 @@ function base64ToBytes(value) {
 
 function getExamSessionToken(explicitToken = '') {
   if (explicitToken) return String(explicitToken);
+  const draftKey = getInMemoryDraftKeyMaterial();
+  if (draftKey) return draftKey;
   const memToken = getInMemoryExamSessionToken();
   if (memToken) return memToken;
   try {

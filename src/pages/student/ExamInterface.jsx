@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import QRCode from "qrcode";
 import { supabase } from "../../lib/supabase";
-import { getAuthToken, getInMemoryExamSessionToken, generateDynamicCsrf, clearInMemoryAuthTokens } from "../../lib/authToken";
+import { getAuthToken, getInMemoryExamSessionToken, generateDynamicCsrf, clearInMemoryAuthTokens, getCsrfSeed, rehydrateExamSession } from "../../lib/authToken";
 import { apiClient, API_BASE_URL } from "../../lib/api";
 import { toast } from "sonner";
 import { confirmDialog } from "../../components/ui/ConfirmDialog";
@@ -267,24 +267,25 @@ export default function ExamInterface() {
       return undefined;
     }
 
-    let wasFullscreen = true;
-
-    const checkFullscreen = () => {
+    const detectFullscreenState = () => {
       const hasFsElement = !!(
         document.fullscreenElement ||
         document.webkitFullscreenElement ||
         document.mozFullScreenElement ||
         document.msFullscreenElement
       );
-
-      // Robust secondary detection: screen dimension matching with mobile browser address-bar tolerance
       const isMobileDevice = /android|iphone|ipad|ipod/i.test(navigator.userAgent || '');
       const isDimensionFs = (
         (window.innerWidth >= (window.screen.availWidth - 25) && window.innerHeight >= (window.screen.availHeight - (isMobileDevice ? 100 : 35))) ||
         (window.innerWidth >= (window.screen.width - 35) && window.innerHeight >= (window.screen.height - (isMobileDevice ? 120 : 45)))
       );
+      return hasFsElement || isDimensionFs || (isMobileDevice && document.visibilityState === 'visible');
+    };
 
-      const isFs = hasFsElement || isDimensionFs || (isMobileDevice && document.visibilityState === 'visible');
+    let wasFullscreen = detectFullscreenState();
+
+    const checkFullscreen = () => {
+      const isFs = detectFullscreenState();
       setIsFullscreen(isFs);
 
       // Edge-triggered: fire once per true -> false transition instead of repeating every 1000ms
@@ -522,15 +523,17 @@ export default function ExamInterface() {
     violationQueueRef.current = []; // Clear local queue buffer
 
     try {
-      const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+      const token = sessionTokenRef.current || '';
+      const csrfSeed = token || await getCsrfSeed();
+      const dynamicCsrf = await generateDynamicCsrf(csrfSeed);
       const res = await fetch(`${API_BASE_URL}/api/audit-log/batch`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           'X-HRTA-CSRF': '1',
-          'X-CSRF-Token': generateDynamicCsrf(token)
+          'X-CSRF-Token': dynamicCsrf
         },
         body: JSON.stringify({ events: batch })
       });
@@ -550,15 +553,17 @@ export default function ExamInterface() {
     try {
       const userId = sessionStorage.getItem("userId");
       if (userId) {
-        const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+        const token = sessionTokenRef.current || '';
+        const csrfSeed = token || await getCsrfSeed();
+        const dynamicCsrf = await generateDynamicCsrf(csrfSeed);
         const response = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/lock`, {
           method: 'POST',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
             'X-HRTA-CSRF': '1',
-            'X-CSRF-Token': generateDynamicCsrf(token)
+            'X-CSRF-Token': dynamicCsrf
           },
           body: JSON.stringify({
             draftId: draftId || null,
@@ -803,6 +808,13 @@ export default function ExamInterface() {
           return;
         }
 
+        // Rehydrate HttpOnly cookie session -> scoped IndexedDB offline key material & CSRF seed
+        const rehydrated = await rehydrateExamSession(examId, API_BASE_URL);
+        if (rehydrated?.hasPartialExamToken && !rehydrated?.hasActiveExamToken && !getInMemoryExamSessionToken()) {
+          navigate(`/student/exam/${examId}/verify-face`, { replace: true });
+          return;
+        }
+
         // Multi-strategy token resolution using in-memory vault + HttpOnly cookies
         token = getInMemoryExamSessionToken() || sessionTokenRef.current || '';
         if (!token) {
@@ -813,7 +825,8 @@ export default function ExamInterface() {
           }
         }
         sessionTokenRef.current = token;
-        await updateCsrfToken(token);
+        const seedForCsrf = token || rehydrated?.csrfSeed || await getCsrfSeed();
+        await updateCsrfToken(seedForCsrf);
 
         // Helper: make an authenticated fetch with backoff for transient errors and fail-fast on terminal 4xx responses
         const resilientFetch = async (url, options = {}, retries = 4) => {
@@ -822,11 +835,13 @@ export default function ExamInterface() {
             try {
               const currentToken = sessionTokenRef.current || token;
               const examSessionToken = getInMemoryExamSessionToken();
+              const freshCsrf = await generateDynamicCsrf(currentToken || (await getCsrfSeed()));
               const headers = { 
                 ...options.headers, 
                 ...(currentToken ? { 'Authorization': `Bearer ${currentToken}` } : {}),
                 'x-student-id': userId,
-                'X-CSRF-Token': csrfTokenRef.current,
+                'X-HRTA-CSRF': '1',
+                'X-CSRF-Token': freshCsrf,
                 ...(examSessionToken ? { 'x-exam-session-token': examSessionToken } : {})
               };
               if (options.body) headers['Content-Type'] = headers['Content-Type'] || 'application/json';
@@ -2465,9 +2480,10 @@ export default function ExamInterface() {
     const tick = async () => {
       if (!active || isSubmittedRef.current) return;
       try {
-        const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+        const token = sessionTokenRef.current || '';
         const res = await fetch(`${API_BASE_URL}/api/student/exams/${encodeURIComponent(examId)}/broadcasts`, {
-          headers: { 'Authorization': `Bearer ${token}` }
+          credentials: 'include',
+          headers: token ? { 'Authorization': `Bearer ${token}` } : {}
         });
         const data = await res.json().catch(() => ({}));
         if (active && res.ok && data.success && Array.isArray(data.broadcasts)) {
@@ -2551,11 +2567,15 @@ export default function ExamInterface() {
   // Security Clipboard Violations Hook (copy, cut, paste, contextmenu)
   useEffect(() => {
     const handleCopy = (e) => {
+      const targetTag = String(e.target?.tagName || '').toUpperCase();
+      if (targetTag === 'TEXTAREA' || targetTag === 'INPUT') return;
       e.preventDefault();
       logViolation('COPY_ATTEMPT', { text: window.getSelection()?.toString() || 'Selected Text' });
     };
 
     const handleCut = (e) => {
+      const targetTag = String(e.target?.tagName || '').toUpperCase();
+      if (targetTag === 'TEXTAREA' || targetTag === 'INPUT') return;
       e.preventDefault();
       logViolation('CUT_ATTEMPT', { text: window.getSelection()?.toString() || 'Selected Text' });
     };
@@ -3175,8 +3195,19 @@ export default function ExamInterface() {
                 {uploadedImages.map((img, idx) => (
                   <div key={img.id || idx} className="group relative bg-black/40 border border-white/10 rounded-xl p-2 flex flex-col items-center shadow-sm hover:border-white/30 transition">
                     <div 
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Inspect Page ${img.page_number}`}
                       onClick={() => { setLightboxImage(img.secure_url); setLightboxRotation(0); setLightboxZoom(1); }}
-                      className="relative w-full h-28 bg-black rounded-lg overflow-hidden cursor-pointer flex items-center justify-center"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setLightboxImage(img.secure_url);
+                          setLightboxRotation(0);
+                          setLightboxZoom(1);
+                        }
+                      }}
+                      className="relative w-full h-28 bg-black rounded-lg overflow-hidden cursor-pointer flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-emerald-400"
                     >
                       <img src={img.secure_url} alt={`Page ${img.page_number}`} className="max-h-full max-w-full object-contain" />
                       <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
@@ -3221,8 +3252,8 @@ export default function ExamInterface() {
           </label>
           <div className="relative">
             <input
-              type="number"
-              step={qType === "numerical_decimal" ? "any" : "1"}
+              type="text"
+              inputMode={qType === "numerical_decimal" ? "decimal" : "numeric"}
               className="border border-white/20 bg-[#090D16] text-white font-mono font-bold text-2xl p-4 w-full min-h-[52px] rounded-xl focus:outline-none focus:border-emerald-400/70 transition placeholder:text-slate-500"
               placeholder={qType === "numerical_decimal" ? "e.g. 4.25" : "e.g. 24"}
               value={currentVal}
@@ -3538,7 +3569,7 @@ export default function ExamInterface() {
           onClick={async () => {
             const confirmed = await confirmDialog({
               title: "Exit to Dashboard?",
-              message: "Return to student dashboard? Your current responses will NOT be saved unless submitted.",
+              message: "Return to student dashboard? Auto-saved draft responses remain preserved on your in-progress attempt until submitted or time expires.",
               confirmLabel: "Exit Exam",
               destructive: true,
             });

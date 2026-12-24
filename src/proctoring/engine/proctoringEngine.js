@@ -14,6 +14,7 @@
  */
 
 import { WarningEngine, WarningState } from './warningEngine.js';
+import { getInMemoryExamSessionToken } from '../../lib/authToken.js';
 
 const PROCTOR_SERVICE_URL = (() => {
   const envUrl = (
@@ -341,7 +342,7 @@ export class ProctoringEngine {
       const base64Image = this.canvasEl.toDataURL('image/jpeg', 0.6);
 
       // 3. Resolve session credentials
-      const sessionToken = sessionStorage.getItem('examSessionToken') || '';
+      const sessionToken = getInMemoryExamSessionToken() || sessionStorage.getItem('examSessionToken') || '';
       let resolvedStudentId = this.studentId || sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId') || 'candidate';
 
       // If sessionToken is a 4- or 5-part signed token, ensure resolvedStudentId matches the token signature
@@ -358,6 +359,7 @@ export class ProctoringEngine {
 
       const res = await fetch(`${PROCTOR_SERVICE_URL}/api/v1/proctor/inspect`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'x-student-id': resolvedStudentId,
@@ -470,7 +472,7 @@ export class ProctoringEngine {
       const metrics = typeof audioMetrics === 'object' && audioMetrics !== null
         ? audioMetrics
         : { dbfs: Number(audioMetrics) || -100, normalizedLevel: 0, rms: 0 };
-      const sessionToken = sessionStorage.getItem('examSessionToken') || '';
+      const sessionToken = getInMemoryExamSessionToken() || sessionStorage.getItem('examSessionToken') || '';
       let resolvedStudentId = this.studentId || sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId') || 'candidate';
       if (sessionToken && sessionToken.includes('.')) {
         const tokenParts = sessionToken.split('.');
@@ -481,6 +483,7 @@ export class ProctoringEngine {
 
       await fetch(`${PROCTOR_SERVICE_URL}/api/v1/proctor/audio-inspect`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(sessionToken ? { 'x-exam-session-token': sessionToken } : {})

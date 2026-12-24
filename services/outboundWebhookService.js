@@ -358,25 +358,29 @@ export class OutboundWebhookManager {
       if (!Array.isArray(rows)) return 0;
       let loaded = 0;
       for (const row of rows) {
-        if (!row?.id || !row?.url || !row?.secret) continue;
-        const check = validateWebhookUrl(row.url);
-        if (!check.valid) continue;
-        const filteredEvents = (Array.isArray(row.events) ? row.events : [])
-          .map((e) => String(e).trim())
-          .filter((e) => ALLOWED_WEBHOOK_EVENTS.includes(e));
-        if (filteredEvents.length === 0) continue;
-        this.endpoints.set(String(row.id), {
-          id: String(row.id),
-          name: String(row.name || 'Institutional Webhook').trim().slice(0, 80),
-          url: check.normalizedUrl,
-          hostname: check.hostname,
-          events: filteredEvents,
-          secret: String(row.secret),
-          enabled: row.enabled !== false,
-          createdAt: row.createdAt || new Date().toISOString()
-        });
-        loaded += 1;
-        if (this.endpoints.size >= this.maxEndpoints) break;
+        try {
+          if (!row?.id || !row?.url || !row?.secret) continue;
+          const check = validateWebhookUrl(row.url);
+          if (!check.valid) continue;
+          const filteredEvents = (Array.isArray(row.events) ? row.events : [])
+            .map((e) => String(e).trim())
+            .filter((e) => ALLOWED_WEBHOOK_EVENTS.includes(e));
+          if (filteredEvents.length === 0) continue;
+          this.endpoints.set(String(row.id), {
+            id: String(row.id),
+            name: String(row.name || 'Institutional Webhook').trim().slice(0, 80),
+            url: check.normalizedUrl,
+            hostname: check.hostname,
+            events: filteredEvents,
+            secret: String(row.secret),
+            enabled: row.enabled !== false,
+            createdAt: row.createdAt || new Date().toISOString()
+          });
+          loaded += 1;
+          if (this.endpoints.size >= this.maxEndpoints) break;
+        } catch (rowErr) {
+          console.warn('[OutboundWebhookManager] Skipping corrupted webhook row:', row?.id || 'unknown', rowErr?.message || rowErr);
+        }
       }
       return loaded;
     } catch (err) {

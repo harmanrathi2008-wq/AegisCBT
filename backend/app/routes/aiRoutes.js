@@ -254,11 +254,15 @@ async function dispatchQuotaEmail(req, toEmail, studentName, type, details = {})
   }
 }
 
-function decryptStudentFieldSafe(value) {
+function decryptStudentFieldSafe(value, studentId = null, field = 'email') {
   if (!value || typeof value !== 'string') return value || '';
   if (/^v\d+:/.test(value) || value.includes(':')) {
     try {
-      const dec = decryptData(value, 'student');
+      const dec = decryptData(
+        value,
+        'student',
+        studentId ? { aad: `students:${field}:${String(studentId).trim()}` } : {}
+      );
       if (dec) return dec;
     } catch (_) {}
   }
@@ -307,7 +311,7 @@ async function findStudentByEncryptedEmail(targetEmail, supabaseAdmin) {
         .limit(1)
         .maybeSingle();
       if (!hashErr && hashMatch) {
-        const decEmail = String(decryptStudentFieldSafe(hashMatch?.email) || '').trim().toLowerCase();
+        const decEmail = String(decryptStudentFieldSafe(hashMatch?.email, hashMatch?.id, 'email') || '').trim().toLowerCase();
         if (!decEmail || decEmail === normalized) {
           return hashMatch;
         }
@@ -460,8 +464,8 @@ async function resolveStudentContext(identifier, supabaseAdmin, userEmail = null
       }
     }
 
-    const decryptedEmail = decryptStudentFieldSafe(student.email);
-    const decryptedName = decryptStudentFieldSafe(student.full_name);
+    const decryptedEmail = decryptStudentFieldSafe(student.email, student.id, 'email');
+    const decryptedName = decryptStudentFieldSafe(student.full_name, student.id, 'full_name');
 
     return {
       id: student.id,

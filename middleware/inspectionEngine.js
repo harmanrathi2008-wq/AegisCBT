@@ -85,7 +85,7 @@ function execRegexBounded(regex, text, onSlowRollback = null) {
 export async function syncDynamicWafRules() {
   try {
     const rows = await fetchSecurityRules();
-    if (!Array.isArray(rows)) return 0;
+    if (!Array.isArray(rows)) return dynamicWafRules.length;
     const compiled = [];
     for (const row of rows) {
       const pattern = row?.pattern || row?.regex || row?.rule_pattern;

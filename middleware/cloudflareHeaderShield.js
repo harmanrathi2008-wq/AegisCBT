@@ -37,9 +37,15 @@ import { normalizeCanonicalUrlPath, sanitizeForLog } from '../services/securityU
 
 const EXEMPT_PING_PATHS = [
   '/api/health',
+  '/health',
   '/api/wakeup',
+  '/wakeup',
+  '/api/student/wakeup',
   '/api/keepalive',
-  '/internal/system/ping'
+  '/internal/system/ping',
+  '/.well-known/security.txt',
+  '/robots.txt',
+  '/favicon.ico'
 ];
 
 // Official Cloudflare IPv4 CIDR Ranges

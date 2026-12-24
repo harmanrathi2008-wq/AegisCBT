@@ -11,7 +11,7 @@ let securityClientInstance = null;
 let isIsolatedDatabase = false;
 let securityDbBackoffUntil = 0;
 let lastBackoffLogAt = 0;
-const SECURITY_DB_BACKOFF_MS = 5 * 60 * 1000;
+const SECURITY_DB_BACKOFF_MS = 15 * 1000;
 
 function isValidHttpUrl(raw) {
   if (!raw || /your_|placeholder|YOUR_DOMAIN_HERE/i.test(raw)) return false;
@@ -101,9 +101,9 @@ export function getSecurityDbClient() {
  * Fetches active blocklist entries directly from security.firewall_rules
  */
 export async function fetchSecurityBlocklist() {
-  if (isSecurityDbInBackoff()) return [];
+  if (isSecurityDbInBackoff()) return null;
   const { client } = getSecurityDbClient();
-  if (!client) return [];
+  if (!client) return null;
 
   try {
     const { data, error } = await client
@@ -116,7 +116,7 @@ export async function fetchSecurityBlocklist() {
       if (!recordSecurityDbNetworkFailure('security.firewall_rules', error)) {
         console.warn('[HRTA Shield DB] Failed to query security.firewall_rules:', error.message);
       }
-      return [];
+      return null;
     }
 
     securityDbBackoffUntil = 0;
@@ -125,7 +125,7 @@ export async function fetchSecurityBlocklist() {
     if (!recordSecurityDbNetworkFailure('security.firewall_rules', err)) {
       console.warn('[HRTA Shield DB] Failed to fetch blocklist:', err.message);
     }
-    return [];
+    return null;
   }
 }
 
@@ -133,9 +133,9 @@ export async function fetchSecurityBlocklist() {
  * Fetches dynamic WAF rules from security.waf_rules
  */
 export async function fetchSecurityRules() {
-  if (isSecurityDbInBackoff()) return [];
+  if (isSecurityDbInBackoff()) return null;
   const { client } = getSecurityDbClient();
-  if (!client) return [];
+  if (!client) return null;
 
   try {
     const { data, error } = await client
@@ -148,7 +148,7 @@ export async function fetchSecurityRules() {
       if (!recordSecurityDbNetworkFailure('security.waf_rules', error)) {
         console.warn('[HRTA Shield DB] Failed to query security.waf_rules:', error.message);
       }
-      return [];
+      return null;
     }
 
     securityDbBackoffUntil = 0;
@@ -160,7 +160,7 @@ export async function fetchSecurityRules() {
       console.warn('[HRTA Shield DB] Failed to fetch security rules:', err.message);
     }
   }
-  return [];
+  return null;
 }
 
 /**

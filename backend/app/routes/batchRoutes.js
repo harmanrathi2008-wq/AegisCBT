@@ -228,11 +228,13 @@ export function createBatchRoutes(deps) {
       const generatedJoinCode = resolvedPolicy === 'paid'
         ? null
         : `BATCH-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      const bannerVal = sanitizeHttpUrl(thumbnail_url || process.env.DEFAULT_BATCH_BANNER_URL || '', '');
       const newBatch = {
         title,
         description: description || '',
         class_name,
-        thumbnail_url: sanitizeHttpUrl(thumbnail_url || process.env.DEFAULT_BATCH_BANNER_URL || '', ''),
+        thumbnail_url: bannerVal,
+        banner_url: bannerVal,
         badge_text: badge_text || 'NEW',
         is_free: resolvedIsFree,
         price_paise: cleanPricePaise,
@@ -404,18 +406,19 @@ export function createBatchRoutes(deps) {
         }
         rawEmails = recipient_emails;
       } else {
-        const { data: students } = await supabaseAdmin.from('students').select('email').not('email', 'is', null).limit(1000);
+        const { data: students } = await supabaseAdmin.from('students').select('id, email').not('email', 'is', null).limit(5000);
         if (students) {
-          rawEmails = students.map((s) => s.email).filter(Boolean);
+          rawEmails = students.map((s) => ({ id: s.id, email: s.email })).filter((r) => Boolean(r.email));
         }
       }
 
       const emailSet = new Set();
-      for (const raw of rawEmails) {
-        let resolved = String(raw || '').trim();
+      for (const item of rawEmails) {
+        let resolved = typeof item === 'object' ? String(item.email || '').trim() : String(item || '').trim();
+        const sid = typeof item === 'object' ? item.id : null;
         if (resolved && resolved.includes(':')) {
           try {
-            resolved = decryptData(resolved, 'student');
+            resolved = decryptData(resolved, 'student', sid ? { aad: `students:email:${String(sid)}` } : {});
           } catch (_) {}
         }
         resolved = String(resolved || '').replace(/[\r\n]/g, '').trim().toLowerCase();
@@ -661,7 +664,7 @@ export function createBatchRoutes(deps) {
         .limit(10);
       const enrList = Array.isArray(existingEnrRes?.data) ? existingEnrRes.data : [];
       const priorEnrollment =
-        enrList.find((e) => ['suspended', 'revoked'].includes(String(e.status || '').toLowerCase())) ||
+        enrList.find((e) => ['suspended', 'revoked', 'banned'].includes(String(e.status || '').toLowerCase())) ||
         enrList[0] ||
         null;
 
@@ -791,7 +794,7 @@ export function createBatchRoutes(deps) {
         .limit(10);
       const enrList = Array.isArray(existingEnrRes?.data) ? existingEnrRes.data : [];
       const priorEnrollment =
-        enrList.find((e) => ['suspended', 'revoked'].includes(String(e.status || '').toLowerCase())) ||
+        enrList.find((e) => ['suspended', 'revoked', 'banned'].includes(String(e.status || '').toLowerCase())) ||
         enrList[0] ||
         null;
 

@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import 'katex/dist/katex.min.css';
-import MermaidDiagram from './MermaidDiagram';
+const MermaidDiagram = lazy(() => import('./MermaidDiagram'));
 import PhysicsDiagramRenderer from './PhysicsDiagramRenderer';
 import { Copy, Check } from 'lucide-react';
 import { PrismStarMark } from './ChatHeader';
@@ -141,7 +141,11 @@ function MarkdownKatexRenderer({ content, isTypingActive }) {
             const codeString = String(children).replace(/\n$/, '');
 
             if (lang === 'mermaid') {
-              return <MermaidDiagram chart={codeString} />;
+              return (
+                <Suspense fallback={<div className="text-xs text-slate-400 p-3 font-mono">Rendering diagram…</div>}>
+                  <MermaidDiagram chart={codeString} />
+                </Suspense>
+              );
             }
 
             if (lang === 'physics-diagram') {

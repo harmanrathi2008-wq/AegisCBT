@@ -134,7 +134,8 @@ export default function ResultsManagement() {
 
     try {
       const res = await apiClient(`/api/admin/results/${id}/reset`, {
-        method: 'POST'
+        method: 'POST',
+        headers: { 'X-Audit-Reason': 'Results roster manual attempt reset' }
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -163,6 +164,11 @@ export default function ResultsManagement() {
     try {
       const res = await apiClient(`/api/admin/results/${id}/toggle-access`, {
         method: 'POST',
+        headers: {
+          'X-Audit-Reason': isBlocking
+            ? 'Results roster revoke candidate scorecard access'
+            : 'Results roster restore candidate scorecard access'
+        },
         body: JSON.stringify({ isBlocking })
       });
       if (!res.ok) {

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { getAuthToken } from '../../lib/authToken';
 import { apiClient } from '../../lib/api';
+import { sanitizeHrefUrl } from '../../lib/urlSafety';
 import { parseNumericalRangeSafe, computeMcqMultiplePartialScore } from '../../lib/examScoringMath';
 import { confirmDialog } from '../../components/ui/ConfirmDialog';
 import { toast } from 'sonner';
@@ -1066,7 +1067,7 @@ const ReviewSubmission = () => {
                     )}
                     {ev.snapshotUrl && (
                       <a
-                        href={ev.snapshotUrl}
+                        href={sanitizeHrefUrl(ev.snapshotUrl) || '#'}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-block text-[11px] text-cyan-400 underline hover:text-cyan-300"
@@ -1271,16 +1272,16 @@ const ReviewSubmission = () => {
                           {studentAnswer.images.map((img, idx) => (
                             <div key={img.id || idx} className="bg-[#090D16] p-2 rounded-xl border border-white/[0.08] flex flex-col items-center">
                               <a
-                                href={img.secure_url}
+                                href={sanitizeHrefUrl(img.secure_url) || '#'}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="w-full h-32 bg-black rounded-lg overflow-hidden flex items-center justify-center cursor-zoom-in"
                               >
-                                <img src={img.secure_url} alt={`Page ${img.page_number}`} className="max-h-full max-w-full object-contain" />
+                                <img src={sanitizeHrefUrl(img.secure_url) || ''} alt={`Page ${img.page_number}`} className="max-h-full max-w-full object-contain" />
                               </a>
                               <div className="w-full flex items-center justify-between mt-2 text-xs">
                                 <span className="font-bold text-white">Page {img.page_number}</span>
-                                <a href={img.secure_url} target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline text-[11px] font-semibold">
+                                <a href={sanitizeHrefUrl(img.secure_url) || '#'} target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline text-[11px] font-semibold">
                                   Full Res ↗
                                 </a>
                               </div>

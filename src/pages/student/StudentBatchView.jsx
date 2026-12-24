@@ -16,13 +16,20 @@ export default function StudentBatchView() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const resolveTabFromParam = (rawTab) => {
+    if (!rawTab) return 'exams';
+    if (['exams', 'materials', 'announcements', 'leaderboard', 'ai'].includes(rawTab)) return rawTab;
+    if (rawTab === 'classes' || rawTab === 'assignments') return 'materials';
+    if (rawTab === 'practice') return 'exams';
+    return 'exams';
+  };
   const urlTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState(urlTab && ['exams', 'materials', 'announcements', 'leaderboard', 'ai'].includes(urlTab) ? urlTab : 'exams');
+  const [activeTab, setActiveTab] = useState(resolveTabFromParam(urlTab));
 
   useEffect(() => {
     const currentTab = searchParams.get('tab');
-    if (currentTab && ['exams', 'materials', 'announcements', 'leaderboard', 'ai'].includes(currentTab)) {
-      setActiveTab(currentTab);
+    if (currentTab) {
+      setActiveTab(resolveTabFromParam(currentTab));
     }
   }, [searchParams]);
 

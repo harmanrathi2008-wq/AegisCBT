@@ -183,6 +183,12 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
             return;
           }
           effectiveRole = normalizeRoleName(sessionData.role);
+          try {
+            if (effectiveRole) sessionStorage.setItem('role', effectiveRole);
+            if (sessionData.userId) sessionStorage.setItem('userId', String(sessionData.userId));
+            const { setInMemoryAuthTokens } = await import('../lib/authToken');
+            if (sessionData.csrfSeed) setInMemoryAuthTokens({ csrfSeed: sessionData.csrfSeed });
+          } catch (_) {}
           backendVerified = true;
         } catch (_) {
           // Strict fail-closed: never grant route access when authoritative session check cannot complete

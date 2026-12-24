@@ -7,7 +7,7 @@
 import { v2 as cloudinary } from 'cloudinary';
 import { parseCloudinaryAssetPath } from './securityHardeningHelpers.js';
 import { isMissingPaymentSchemaError } from '../backend/app/services/paymentFlowService.js';
-import { acquireDistributedLease, isBackgroundWorkersEnabled } from './distributedStore.js';
+import { acquireDistributedLease, releaseDistributedLease, isBackgroundWorkersEnabled } from './distributedStore.js';
 
 const DEFAULT_RETENTION_DAYS = 30;
 const DELETE_BATCH_SIZE = 200;
@@ -208,7 +208,7 @@ export async function destroyMediaAssets({
   };
 }
 
-async function fetchExpiredRows({ db, table, selectCols, filterFn, dryRun, maxRows = 1000 }) {
+async function fetchExpiredRows({ db, table, selectCols, filterFn, dryRun, maxRows = 5000 }) {
   try {
     if (dryRun) {
       const baseQuery = db.from(table).select(selectCols, { count: 'exact' });
@@ -223,15 +223,25 @@ async function fetchExpiredRows({ db, table, selectCols, filterFn, dryRun, maxRo
       return { skipped: false, rows, count: typeof count === 'number' ? count : rows.length };
     }
 
-    const baseQuery = db.from(table).select(selectCols);
-    const filteredQuery = filterFn(baseQuery);
-    const boundedQuery = typeof filteredQuery?.limit === 'function' ? filteredQuery.limit(maxRows) : filteredQuery;
-    const { data, error } = await boundedQuery;
-    if (error) {
-      if (isMissingSchemaOrColumn(error)) return { skipped: true, rows: [], count: 0 };
-      throw error;
+    const pageSize = 1000;
+    const rows = [];
+    let offset = 0;
+    while (rows.length < maxRows) {
+      const baseQuery = db.from(table).select(selectCols);
+      const filteredQuery = filterFn(baseQuery);
+      const pageQuery = typeof filteredQuery?.range === 'function'
+        ? filteredQuery.range(offset, offset + pageSize - 1)
+        : (typeof filteredQuery?.limit === 'function' ? filteredQuery.limit(maxRows) : filteredQuery);
+      const { data, error } = await pageQuery;
+      if (error) {
+        if (isMissingSchemaOrColumn(error)) return { skipped: true, rows: [], count: 0 };
+        throw error;
+      }
+      const batch = Array.isArray(data) ? data : [];
+      rows.push(...batch);
+      if (typeof filteredQuery?.range !== 'function' || batch.length < pageSize) break;
+      offset += pageSize;
     }
-    const rows = Array.isArray(data) ? data : [];
     return { skipped: false, rows, count: rows.length };
   } catch (err) {
     if (isMissingSchemaOrColumn(err)) return { skipped: true, rows: [], count: 0 };
@@ -292,17 +302,23 @@ export async function purgeExpiredProctoringEvidence({
     if (row?.file_url) mediaUrlsToDelete.add(String(row.file_url));
   }
 
-  // 2. Gather & delete expired proctoring_events (occurred_at < cutoff)
+  // 2. Gather expired proctoring_events (respecting per-row metadata.retention_expires_at overrides)
   const eventsRes = await fetchExpiredRows({
     db,
     table: 'proctoring_events',
-    selectCols: 'id, metadata',
+    selectCols: 'id, metadata, occurred_at',
     filterFn: (q) => q.lt('occurred_at', cutoffIso),
     dryRun
   });
   if (eventsRes.skipped) tablesSkipped.push('proctoring_events');
+  const eligibleEventRows = [];
   for (const row of eventsRes.rows) {
     const meta = row?.metadata;
+    const explicitExp = meta && typeof meta === 'object' ? meta.retention_expires_at : null;
+    if (explicitExp && Number.isFinite(Date.parse(explicitExp)) && Date.parse(explicitExp) > nowMs) {
+      continue;
+    }
+    eligibleEventRows.push(row);
     if (meta && typeof meta === 'object') {
       const snap = meta.snapshotUrl || meta.snapshot_url || meta.imageUrl || meta.evidenceUrl;
       if (snap && typeof snap === 'string') mediaUrlsToDelete.add(snap);
@@ -344,38 +360,63 @@ export async function purgeExpiredProctoringEvidence({
     }
   }
 
+  const mediaResult = await destroyMediaAssets({
+    urls: Array.from(mediaUrlsToDelete),
+    supabaseAdmin: db,
+    cloudinaryClient,
+    dryRun,
+    logger
+  });
+
+  const failedStorageKeys = new Set(
+    (mediaResult.errors || []).map((entry) => {
+      const parts = String(entry).split(':');
+      return parts.length >= 2 ? parts.slice(1, -1).join(':') : String(entry);
+    }).filter(Boolean)
+  );
+  const canDeleteMediaUrl = (url) => {
+    if (!url || failedStorageKeys.size === 0) return true;
+    for (const key of failedStorageKeys) {
+      if (String(url).includes(key)) return false;
+    }
+    return true;
+  };
+
   const counts = {
-    events: dryRun ? eventsRes.count : 0,
+    events: dryRun ? eligibleEventRows.length : 0,
     evidence: dryRun ? evidenceRes.count : 0,
     snapshots: dryRun ? snapshotsRes.count : 0,
     faceSnapshots: dryRun ? faceSnapshotsRes.count : 0
   };
 
   if (!dryRun) {
-    // Delete evidence first (FK -> proctoring_events), then events & snapshot rows
+    // Delete DB rows ONLY after remote media assets are destroyed (preserving pointers on storage destroy errors)
     counts.evidence = await deleteRowsByIds({
       db,
       table: 'proctoring_evidence',
-      ids: evidenceRes.rows.map((r) => r.id).filter(Boolean)
+      ids: evidenceRes.rows.filter((r) => canDeleteMediaUrl(r?.file_url)).map((r) => r.id).filter(Boolean)
     });
     counts.events = await deleteRowsByIds({
       db,
       table: 'proctoring_events',
-      ids: eventsRes.rows.map((r) => r.id).filter(Boolean)
+      ids: eligibleEventRows
+        .filter((r) => canDeleteMediaUrl(r?.metadata?.snapshotUrl || r?.metadata?.snapshot_url || r?.metadata?.imageUrl || r?.metadata?.evidenceUrl))
+        .map((r) => r.id)
+        .filter(Boolean)
     });
     counts.snapshots = await deleteRowsByIds({
       db,
       table: 'proctor_snapshots',
-      ids: snapshotsRes.rows.map((r) => r.id).filter(Boolean)
+      ids: snapshotsRes.rows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
     });
     counts.faceSnapshots = await deleteRowsByIds({
       db,
       table: 'proctor_face_snapshots',
-      ids: faceSnapshotsRes.rows.map((r) => r.id).filter(Boolean)
+      ids: faceSnapshotsRes.rows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
     });
 
     // Clear stale snapshot references on students and exam_results
-    const uniquePurgedUrls = Array.from(new Set(purgedSnapshotUrls.filter(Boolean)));
+    const uniquePurgedUrls = Array.from(new Set(purgedSnapshotUrls.filter((u) => u && canDeleteMediaUrl(u))));
     for (let i = 0; i < uniquePurgedUrls.length; i += 100) {
       const chunk = uniquePurgedUrls.slice(i, i + 100);
       await Promise.allSettled([
@@ -384,14 +425,6 @@ export async function purgeExpiredProctoringEvidence({
       ]);
     }
   }
-
-  const mediaResult = await destroyMediaAssets({
-    urls: Array.from(mediaUrlsToDelete),
-    supabaseAdmin: db,
-    cloudinaryClient,
-    dryRun,
-    logger
-  });
 
   const purgedCount = counts.events + counts.evidence + counts.snapshots + counts.faceSnapshots;
 
@@ -588,8 +621,9 @@ export function startEvidenceRetentionWorker({
   }
 
   const runCycle = async () => {
+    let hasLease = false;
     try {
-      const hasLease = await acquireDistributedLease('proctoring_evidence_retention_purge', 1800);
+      hasLease = await acquireDistributedLease('proctoring_evidence_retention_purge', 1800);
       if (!hasLease) return null;
       const result = await purgeExpiredProctoringEvidence({ db, cloudinaryClient, logger });
       if (typeof onPurged === 'function') {
@@ -599,6 +633,10 @@ export function startEvidenceRetentionWorker({
     } catch (err) {
       logger.warn?.('[Evidence Retention Worker] Cycle warning:', err?.message || err);
       return null;
+    } finally {
+      if (hasLease) {
+        await releaseDistributedLease('proctoring_evidence_retention_purge').catch(() => {});
+      }
     }
   };
 

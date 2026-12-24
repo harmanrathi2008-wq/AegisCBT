@@ -120,11 +120,13 @@ export function extractRealClientIp(req) {
 export async function syncBlocklistFromDatabase() {
   try {
     const records = await fetchSecurityBlocklist();
+    if (!Array.isArray(records)) {
+      return;
+    }
     const now = Date.now();
     const newCache = new Map();
 
-    if (Array.isArray(records)) {
-      for (const record of records) {
+    for (const record of records) {
         if (!record.ip_address) continue;
 
         // Skip expired temporary blocks
@@ -142,7 +144,6 @@ export async function syncBlocklistFromDatabase() {
           addedAt: Date.now()
         });
       }
-    }
 
     // Replace cache atomically
     ramBlocklistCache.clear();

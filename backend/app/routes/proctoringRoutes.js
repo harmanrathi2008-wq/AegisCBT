@@ -944,8 +944,9 @@ router.get('/report/:examId', async (req, res) => {
     const rawStudent = studentRes.data || { id: studentId, full_name: 'Candidate' };
     let decodedName = rawStudent.full_name || 'Candidate';
     if (typeof decodedName === 'string' && /^v\d+:/.test(decodedName)) {
+      const sid = rawStudent.id || studentId || '';
       try {
-        decodedName = decryptData(decodedName, 'student') || 'Candidate';
+        decodedName = decryptData(decodedName, 'student', sid ? { aad: `students:full_name:${String(sid).trim()}` } : {}) || 'Candidate';
       } catch (_) {
         decodedName = 'Candidate';
       }
@@ -1339,13 +1340,19 @@ router.patch('/events/:eventId/review', async (req, res) => {
 
     const { data: subRows } = await targetQuery;
     if (subRows && subRows[0]) {
+      const curAdj = subRows[0].marks_adjustments || {};
+      const expectedVersion = Number(curAdj.risk_version || 0);
       const nextAdj = {
-        ...(subRows[0].marks_adjustments || {}),
+        ...curAdj,
         ai_risk_score: recalculatedScore,
+        risk_version: expectedVersion + 1,
         last_human_review_at: reviewedAt,
         last_human_reviewer: req.user?.id || 'admin'
       };
-      await db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', subRows[0].id);
+      const { error: revUpdErr } = await db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', subRows[0].id);
+      if (revUpdErr) {
+        return res.status(500).json({ success: false, error: 'Failed to persist recalculated risk score.' });
+      }
     }
 
     enqueueSignedAudit(
@@ -1396,11 +1403,16 @@ router.patch('/accommodations/:examId/:studentId', async (req, res) => {
       .limit(1);
 
     if (rows?.[0]) {
+      const curAdj = rows[0].marks_adjustments || {};
       const nextAdj = {
-        ...(rows[0].marks_adjustments || {}),
+        ...curAdj,
+        risk_version: Number(curAdj.risk_version || 0) + 1,
         accommodations: normalizedAcc
       };
-      await db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', rows[0].id);
+      const { error: accUpdErr } = await db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', rows[0].id);
+      if (accUpdErr) {
+        return res.status(500).json({ success: false, error: 'Failed to persist candidate accommodations.' });
+      }
     }
 
     telemetryLivenessMonitor.setAccommodations({
@@ -1443,8 +1455,8 @@ router.get('/collusion-report/:examId', async (req, res) => {
       db.from('exam_results')
         .select('id, student_id, answers, submitted_at')
         .eq('exam_id', examId)
-        .in('status', ['submitted', 'reviewed', 'published'])
-        .limit(2000)
+        .in('status', ['submitted', 'completed', 'reviewed', 'published'])
+        .limit(5000)
     ]);
 
     const answerKeyByQuestionId = {};

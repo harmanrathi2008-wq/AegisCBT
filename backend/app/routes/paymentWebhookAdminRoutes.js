@@ -110,7 +110,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
     }
     if (supabaseAdmin && !supabaseAdmin.isStub) {
       try {
-        await supabaseAdmin
+        const { error: deliveryErr } = await supabaseAdmin
           .from('payment_webhook_deliveries')
           .insert([{
             ledger_event_id: ledgerEventId,
@@ -131,7 +131,12 @@ export function createPaymentWebhookAdminRoutes(deps) {
             error_reason: errorReason,
             processing_ms: processingMs
           }]);
-      } catch (_) {}
+        if (deliveryErr) {
+          console.warn('[PaymentWebhook] Delivery audit insert failed:', deliveryErr.message);
+        }
+      } catch (err) {
+        console.warn('[PaymentWebhook] Delivery audit insert exception:', err?.message || err);
+      }
     }
   }
 

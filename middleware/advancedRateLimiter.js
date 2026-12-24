@@ -110,7 +110,8 @@ export function advancedRateLimiter(options = {}) {
       if (blockPipe.ok && Array.isArray(blockPipe.results)) {
         for (let i = 0; i < trackingSpecs.length; i++) {
           const { key, limit } = trackingSpecs[i];
-          const blockedUntilStr = blockPipe.results[i]?.result;
+          const rawItem = blockPipe.results[i];
+          const blockedUntilStr = (rawItem && typeof rawItem === 'object' && 'result' in rawItem) ? rawItem.result : rawItem;
           if (blockedUntilStr && Number(blockedUntilStr) > now) {
             const until = Number(blockedUntilStr);
             setBoundedMapEntry(
@@ -142,7 +143,9 @@ export function advancedRateLimiter(options = {}) {
       const incrPipe = await executeRedisPipeline(incrCommands);
       const counts = trackingSpecs.map(({ key, limit }, idx) => {
         if (incrPipe.ok && Array.isArray(incrPipe.results)) {
-          const countVal = Number(incrPipe.results[idx * 2]?.result ?? 1);
+          const rawItem = incrPipe.results[idx * 2];
+          const unpacked = (rawItem && typeof rawItem === 'object' && 'result' in rawItem) ? rawItem.result : rawItem;
+          const countVal = Number(unpacked ?? 1);
           return { key, limit, resCount: { count: countVal, backend: 'redis' } };
         }
         return { key, limit, resCount: { backend: 'redis_unavailable' } };

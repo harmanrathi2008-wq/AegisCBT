@@ -1018,7 +1018,7 @@ export default function StudentDashboard() {
                     type="button"
                     onClick={() => {
                       if (workspace?.todaysMission?.examId) {
-                        navigate(`/exam/${workspace.todaysMission.examId}`);
+                        navigate(`/student/exam/${workspace.todaysMission.examId}/login`);
                       } else {
                         handleNavigateModule('exams');
                       }

@@ -38,7 +38,7 @@ jobs:
         run: npm run build
 
       - name: Package release artifact archive
-        run: tar -czf aegiscbt-release.tar.gz dist/ server.js package.json package-lock.json bom.json
+        run: tar -czf aegiscbt-release.tar.gz dist/ middleware/ services/ backend/ scripts/ public/ supabase/ server.js package.json package-lock.json bom.json
 
       - name: Generate SLSA Build Provenance Attestation
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2

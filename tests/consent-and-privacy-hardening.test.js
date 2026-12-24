@@ -1029,3 +1029,82 @@ test('RESIDUAL-01..06 Regressions: AAD callers, fail-closed verifyAdminJWT, resu
     aiService.activeChatModels = origActiveModels;
   }
 });
+
+test('DEEP-AUDIT-FIXES Regressions: pipeline unwrap, decryptStudent plaintext DOB, reload/CSRF/QR fixes, schema 57 & backup/crypto hardening', async () => {
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const advRateSrc = fs.readFileSync(path.join(ROOT, 'middleware/advancedRateLimiter.js'), 'utf8');
+  const nonceMwSrc = fs.readFileSync(path.join(ROOT, 'middleware/proctoringNonceMiddleware.js'), 'utf8');
+  const cfShieldSrc = fs.readFileSync(path.join(ROOT, 'middleware/cloudflareHeaderShield.js'), 'utf8');
+  const secDbSrc = fs.readFileSync(path.join(ROOT, 'services/securityDbClient.js'), 'utf8');
+  const retSrc = fs.readFileSync(path.join(ROOT, 'services/evidenceRetentionService.js'), 'utf8');
+  const m57Src = fs.readFileSync(path.join(ROOT, 'supabase/migrations/57_deep_audit_schema_rls_and_indexes.sql'), 'utf8');
+  const examUiSrc = fs.readFileSync(path.join(ROOT, 'src/pages/student/ExamInterface.jsx'), 'utf8');
+  const secCenterSrc = fs.readFileSync(path.join(ROOT, 'src/pages/admin/SecurityCommandCenter.jsx'), 'utf8');
+  const stuDashSrc = fs.readFileSync(path.join(ROOT, 'src/pages/student/StudentDashboard.jsx'), 'utf8');
+  const adminDashSrc = fs.readFileSync(path.join(ROOT, 'src/pages/admin/AdminDashboard.jsx'), 'utf8');
+  const viteSrc = fs.readFileSync(path.join(ROOT, 'vite.config.js'), 'utf8');
+
+  // 1. Redis pipeline double-unwrap fixed & header exemptions synced
+  assert.equal(advRateSrc.includes('blockPipe.results[i]?.result'), false);
+  assert.equal(advRateSrc.includes('incrPipe.results[idx * 2]?.result'), false);
+  assert.ok(cfShieldSrc.includes("'/.well-known/security.txt'"));
+  assert.ok(cfShieldSrc.includes("'/api/student/wakeup'"));
+  assert.ok(nonceMwSrc.includes('persisted = await distributedSetJson'));
+
+  // 2. securityDbClient returns null on errors (does not wipe RAM blocklist/WAF) & evidenceRetention destroys media before DB deletes
+  assert.ok(secDbSrc.includes('if (isSecurityDbInBackoff()) return null;'));
+  assert.ok(retSrc.indexOf('destroyMediaAssets(') < retSrc.indexOf("table: 'proctoring_evidence'"));
+  assert.ok(retSrc.includes('releaseDistributedLease'));
+
+  // 3. cryptoService & backupExportService fail-closed invariants (behavioral)
+  const cryptoSvc = await import('../services/cryptoService.js');
+  const badEnvelope = 'v1:0011:abcdef:0022'; // invalid IV & authTag hex lengths (AEGIS-027 returns null cleanly)
+  assert.equal(cryptoSvc.decryptData(badEnvelope, 'student'), null);
+
+  const backupSvc = await import('../services/backupExportService.js');
+  const prevEnv = process.env.NODE_ENV;
+  const prevBackupSecret = process.env.BACKUP_SIGNING_SECRET;
+  const prevAuditSecret = process.env.AUDIT_SECRET;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.BACKUP_SIGNING_SECRET;
+    delete process.env.AUDIT_SECRET;
+    const unsignedBundle = backupSvc.buildInstitutionalBackupBundle({ tables: { students: [] } });
+    const verifyRes = backupSvc.verifyBackupBundle(unsignedBundle);
+    assert.equal(verifyRes.valid, false);
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+    if (prevBackupSecret === undefined) delete process.env.BACKUP_SIGNING_SECRET;
+    else process.env.BACKUP_SIGNING_SECRET = prevBackupSecret;
+    if (prevAuditSecret === undefined) delete process.env.AUDIT_SECRET;
+    else process.env.AUDIT_SECRET = prevAuditSecret;
+  }
+
+  // 4. server.js P0/P1 invariants: decryptStudent plaintext DOB skip, /api/subjective-paper unblocked, admins.status, rehydration, BFLA, fail-closed access filter
+  assert.ok(serverSrc.includes('if (!/^v\\d+:/.test(strVal))'));
+  const preParseBlock = serverSrc.slice(serverSrc.indexOf("app.use([\n  '/api/upload-batch-banner'") !== -1 ? serverSrc.indexOf("app.use([\n  '/api/upload-batch-banner'") : serverSrc.indexOf("'/api/upload-batch-banner'"), serverSrc.indexOf("'/api/apply-student'") + 120);
+  assert.equal(preParseBlock.includes("'/api/subjective-paper',"), false);
+  assert.equal(serverSrc.includes("select('id, role, is_active')"), false);
+  assert.ok(serverSrc.includes("app.post('/api/student/exams/:examId/rehydrate-session'"));
+  assert.ok(serverSrc.includes('deriveSessionCsrfSeed'));
+  assert.ok(serverSrc.includes('res.cookie(\'hrta_partial_exam_token\''));
+  assert.ok(serverSrc.includes('if (batchAccessRes.error || examAssignRes.error || personalAssignRes.error)'));
+  assert.match(serverSrc, /app\.post\('\/api\/admin\/results\/:submissionId\/toggle-access',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireAuditReason,/);
+  assert.ok(serverSrc.includes('if (paRes?.error || lrRes?.error)'));
+
+  // 5. Frontend reload, XSS href, routing, lazy Mermaid, Workbox & SQL Migration 57 invariants
+  assert.equal(secCenterSrc.includes('Bearer ${token}`') && secCenterSrc.includes("sessionStorage.getItem('adminToken')"), false);
+  assert.ok(adminDashSrc.includes("await apiClient('/api/admin/logout', { method: 'POST' })"));
+  assert.ok(adminDashSrc.includes('clearInMemoryAuthTokens()'));
+  assert.ok(examUiSrc.includes('rehydrateExamSession(examId, API_BASE_URL)'));
+  assert.ok(examUiSrc.includes('detectFullscreenState()'));
+  assert.equal(/<input\s+type="number"/i.test(examUiSrc), false);
+  assert.equal(stuDashSrc.includes('navigate(`/exam/${workspace.todaysMission.examId}`)'), false);
+  assert.equal(viteSrc.includes('fonts.googleapis.com'), false);
+  assert.equal(viteSrc.includes('statuses: [0, 200]'), false);
+  assert.ok(m57Src.includes('DROP POLICY IF EXISTS "Students self update access" ON public.students;'));
+  assert.ok(m57Src.includes('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.candidate_consents FROM service_role'));
+  assert.ok(m57Src.includes("'consumed'"));
+  assert.ok(m57Src.includes('ADD COLUMN IF NOT EXISTS subjective_scores'));
+});

@@ -1,4 +1,4 @@
-import { getAuthToken, getInMemoryExamSessionToken, generateDynamicCsrf } from './authToken';
+import { getAuthToken, getInMemoryExamSessionToken, getInMemoryCsrfSeed, generateDynamicCsrf } from './authToken';
 import { sendSequencedProctoringEvent } from './proctoringTelemetryClient';
 
 export const API_BASE_URL = (() => {
@@ -133,12 +133,18 @@ export async function apiClient(endpoint, options = {}) {
     headers.set('x-exam-session-token', examSessionToken);
   }
 
-  // 4. Inject Canonical Dynamic CSRF Token (HRTA_CSRF_V3)
-  const csrfSeed = token || studentId || clientCsrfSeed || 'client_anonymous';
+  // 4. Inject Canonical Dynamic CSRF Token (HRTA_CSRF_V3) & explicit custom CSRF header
+  const csrfSeed = token || getInMemoryCsrfSeed() || studentId || clientCsrfSeed || 'client_anonymous';
   const dynamicCSRF = await generateDynamicCsrf(csrfSeed);
   headers.set('X-CSRF-Token', dynamicCSRF);
+  if (!headers.has('X-HRTA-CSRF')) {
+    headers.set('X-HRTA-CSRF', '1');
+  }
 
-  // Set updated headers back to options
+  // Always include HttpOnly session/exam cookies on apiClient calls
+  if (!options.credentials) {
+    options.credentials = 'include';
+  }
   options.headers = headers;
 
   // 5. Execute fetch

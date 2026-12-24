@@ -13,6 +13,8 @@ import { confirmDialog } from '@/components/ui/ConfirmDialog';
 import SecurityThreatMatrix from '@/components/admin/SecurityThreatMatrix';
 import SystemHealthMonitor from '@/components/admin/SystemHealthMonitor';
 import { formatMinorCurrency } from '@/lib/printableDocument';
+import { apiClient, API_BASE_URL } from '@/lib/api';
+import { getAuthToken } from '@/lib/authToken';
 
 export default function SecurityCommandCenter() {
   const [stats, setStats] = useState(null);
@@ -108,12 +110,13 @@ export default function SecurityCommandCenter() {
     try {
       setDecoding(true);
       setDecodeResult(null);
-      const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('sessionToken') || '';
+      const token = await getAuthToken();
       const res = await fetch(`${API_BASE_URL}/api/forensic/decode-signature`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           'X-HRTA-CSRF': '1'
         },
         body: JSON.stringify({ targetString: decodeInput })
@@ -348,12 +351,13 @@ export default function SecurityCommandCenter() {
     try {
       setAnalyzingImage(true);
       setOpticalDossier(null);
-      const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('sessionToken') || '';
+      const token = await getAuthToken();
       const res = await fetch(`${API_BASE_URL}/api/forensic/decode-image`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           'X-HRTA-CSRF': '1'
         },
         body: JSON.stringify({
@@ -379,13 +383,7 @@ export default function SecurityCommandCenter() {
   const loadForensicRegistry = async () => {
     try {
       setLoadingRegistry(true);
-      const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('sessionToken') || '';
-      const res = await fetch(`${API_BASE_URL}/api/forensic/watermarks`, {
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'X-HRTA-CSRF': '1'
-        }
-      });
+      const res = await apiClient('/api/forensic/watermarks');
       if (res.ok) {
         const data = await res.json();
         setRecentWatermarks(data.watermarks || []);
@@ -463,27 +461,13 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
   }, []);
   const loadSecurityData = async () => {
     try {
-      const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('studentSessionToken') || sessionStorage.getItem('sessionToken');
-      const headers = { 
-        'Authorization': `Bearer ${token}`,
-        'X-HRTA-CSRF': '1'
-      };
-
-      // Fetch telemetry stats from backend API
-      const statsRes = await fetch(`${API_BASE_URL}/api/admin/security/stats`, {
-        headers,
-        credentials: 'include'
-      });
+      const statsRes = await apiClient('/api/admin/security/stats');
       if (statsRes.ok) {
         const statsData = await statsRes.json();
         setStats(statsData);
       }
 
-      // Fetch recent threat events via authenticated backend API (server-side Security DB)
-      const eventsRes = await fetch(`${API_BASE_URL}/api/admin/security/events?limit=100`, {
-        headers,
-        credentials: 'include'
-      });
+      const eventsRes = await apiClient('/api/admin/security/events?limit=100');
       if (eventsRes.ok) {
         const eventsPayload = await eventsRes.json().catch(() => ({}));
         if (Array.isArray(eventsPayload.events)) {
@@ -491,22 +475,14 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
         }
       }
 
-      // Fetch blocklist
-      const blockRes = await fetch(`${API_BASE_URL}/api/admin/security/blocklist`, {
-        headers,
-        credentials: 'include'
-      });
+      const blockRes = await apiClient('/api/admin/security/blocklist');
       if (blockRes.ok) {
         const blockData = await blockRes.json();
         setBlocklist(blockData.blockedIps || []);
       }
-      // Fetch recent payment orders for Executive Payment Governance view
       try {
         setLoadingPaymentOrders(true);
-        const payRes = await fetch(`${API_BASE_URL}/api/admin/payments/orders?limit=25`, {
-          headers,
-          credentials: 'include'
-        });
+        const payRes = await apiClient('/api/admin/payments/orders?limit=25');
         if (payRes.ok) {
           const payData = await payRes.json().catch(() => ({}));
           if (Array.isArray(payData.orders)) {
@@ -524,13 +500,9 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
     }
   };
 
-  const getAdminHeaders = () => {
-    const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('studentSessionToken') || sessionStorage.getItem('sessionToken') || '';
-    return {
-      'Authorization': `Bearer ${token}`,
-      'X-HRTA-CSRF': '1'
-    };
-  };
+  const getAdminHeaders = () => ({
+    'X-HRTA-CSRF': '1'
+  });
 
   const loadExamIntegrityFeed = async () => {
     try {
@@ -875,15 +847,8 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
     }
 
     try {
-      const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('sessionToken') || '';
-      const res = await fetch(`${API_BASE_URL}/api/admin/security/ban`, {
+      const res = await apiClient('/api/admin/security/ban', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-          'X-HRTA-CSRF': '1'
-        },
-        credentials: 'include',
         body: JSON.stringify({ ip: newIp, reason: banReason || 'Manual Admin Ban' })
       });
 
@@ -904,15 +869,8 @@ ISSUED UNDER THE AUTHORITY OF HRTA CBT EXAMINATION BOARD
 
   const handleUnban = async (ip) => {
     try {
-      const token = sessionStorage.getItem('adminToken') || sessionStorage.getItem('sessionToken') || '';
-      const res = await fetch(`${API_BASE_URL}/api/admin/security/unban`, {
+      const res = await apiClient('/api/admin/security/unban', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-          'X-HRTA-CSRF': '1'
-        },
-        credentials: 'include',
         body: JSON.stringify({ ip })
       });
 

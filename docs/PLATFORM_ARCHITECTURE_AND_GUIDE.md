@@ -31,7 +31,7 @@ Modular Routers & Domain Services
    │  └─ 25 Backend Services (`services/*.js`)
    ▼
 Data & Optional Infrastructure Plane
-   ├─ Required: PostgreSQL via Supabase (Core tables + Migrations `05` → `42` + Zero-Trust RLS)
+   ├─ Required: PostgreSQL via Supabase (Core tables + Migrations `05` → `57` + Zero-Trust RLS)
    ├─ Optional: Upstash Redis (multi-pod rate limits, leases, payment locks, caches)
    ├─ Optional: Razorpay / Cashfree / Stripe (automated batch checkout + webhooks)
    ├─ Optional: LiveKit SFU / Coturn TURN (multi-stream camera + screen proctoring)
@@ -49,7 +49,7 @@ Understanding middleware ordering prevents subtle security or webhook bugs when 
 
 | Order | Layer / Middleware | File | What It Does |
 | --- | --- | --- | --- |
-| 1 | `cookieParser()` + `configureSecurityHeaders` | `middleware/securityHeaders.js` | Parses `hrta_session_token` HttpOnly cookie; injects HSTS, strict CSP, `Permissions-Policy`, COOP/CORP, `X-Frame-Options`. |
+| 1 | `cookieParser()` + `configureSecurityHeaders` | `middleware/securityHeaders.js` | Parses `hrta_session_token`, `hrta_exam_session_token`, `hrta_partial_exam_token`, and `hrta_csrf_seed` cookies; injects HSTS, strict CSP, `Permissions-Policy`, COOP/CORP, `X-Frame-Options`. |
 | 2 | Dynamic Preflight + `cors(corsOptions)` + Host Lock | `server.js:441-509` | Restricts cross-origin & `Host` headers strictly to configured `PRIMARY_DOMAIN` / `ALLOWED_ORIGINS` (plus localhost in dev). |
 | 3 | Pre-Body Edge / IDS / IPS | `server.js:526-555` | Runs **before JSON body parsing**: `verifyCloudflareSecret`, `cloudflareHeaderShield`, authoritative `req.realIp`, `idsWatcherMiddleware`, `hrtaShieldBlockMiddleware`, `firewallMiddleware`, `hrtaCanaryTrapMiddleware`, `probingProtectionMiddleware`, `stealthRouterMiddleware`. |
 | 4 | Origin & Health / Keepalive | `server.js:626-654` | `serverSideOriginValidation`; `/health`, `/wakeup`, `/api/health`; dual-secret `/api/keepalive`. |
@@ -188,16 +188,18 @@ Payments are **100% optional** and activate dynamically when a batch has `price_
 ## 6. How to Hook Systems Up (`.env`, SQL Migrations & External Services)
 
 ### 6.1 Required Core Setup
-1. **Secrets (`.env`):** Generate 64-hex CSPRNG strings for `JWT_SECRET`, `SESSION_SECRET`, `AUDIT_SECRET`, `APP_HMAC_SECRET`, `SERVER_SECRET`, `EXAM_ORDER_SECRET`, `STUDENT_DATA_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY`, `AEGIS_SECURITY_SALT`, `SUPER_ADMIN_SECRET`. Never prefix server secrets with `VITE_`.
+1. **Secrets (`.env`):** Generate 64-hex CSPRNG strings for `JWT_SECRET`, `SESSION_SECRET`, `AUDIT_SECRET`, `APP_HMAC_SECRET`, `SERVER_SECRET`, `OTP_HMAC_SECRET`, `EXAM_SESSION_SECRET`, `EXAM_ORDER_SECRET`, `STUDENT_DATA_ENCRYPTION_KEY`, `DATA_ENCRYPTION_KEY`, `AEGIS_SECURITY_SALT`, `SUPER_ADMIN_SECRET`. Never prefix server secrets with `VITE_`.
 2. **Supabase PostgreSQL:** Set `SUPABASE_URL`, `VITE_SUPABASE_URL`, `SUPABASE_ANON_KEY`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`.
 3. **Migrations Order (`supabase/migrations/`):**
    1. Run `05_hrta_shield_schema.sql` **first** (creates core tables: `students`, `admins`, `exams`, `questions`, `exam_results`).
    2. Run `03_immutable_signed_logs.sql` → `04_security_hardening.sql` → `06_peak_security_hardening.sql` → `07_*` → `08_*`.
-   3. Run `09_` through `46_outbound_webhooks_persistence.sql` in ascending numeric order:
+   3. Run `09_` through `57_deep_audit_schema_rls_and_indexes.sql` in ascending numeric order:
       - `39_append_only_audit_log_immutability.sql` (append-only triggers on `signed_audit_logs`)
       - `40_human_review_and_accommodations.sql` (proctoring human disposition columns)
       - `41_bank_grade_batch_payments.sql` (`batch_payment_orders`, `batch_vouchers`, `voucher_redemptions`, paid enrollment provenance)
       - `42_security_audit_hardening.sql` (`batches.visibility` `'public' | 'private'`)
+      - `54_consent_ledger.sql` & `55_drop_unused_face_encoding.sql` (DPDP/GDPR consent ledger & cleanup)
+      - `56_audit_checkpoints_and_otp_cleanup_lockdown.sql` & `57_deep_audit_schema_rls_and_indexes.sql` (RLS/privilege lockdown, schema reconciliation & hot-path indexes)
 
 ### 6.2 Optional Integrations Cookbook
 

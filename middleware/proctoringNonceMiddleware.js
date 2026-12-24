@@ -160,16 +160,18 @@ export async function issueProctoringSessionNonce({
     const state = guard.getSessionState({ studentId, examId, sessionId: issued.sessionId });
     if (state) {
       const ttlSec = Math.max(60, Math.ceil((state.expiresAt - nowMs) / 1000));
+      let persisted = false;
       try {
-        await distributedSetJson(sessionStoreKey(studentId, examId, issued.sessionId), state, ttlSec);
+        persisted = await distributedSetJson(sessionStoreKey(studentId, examId, issued.sessionId), state, ttlSec);
       } catch (redisErr) {
         console.warn('[ProctoringNonce] Failed to persist session nonce state to Redis:', redisErr?.message || redisErr);
-        if (process.env.NODE_ENV === 'production') {
-          const err = new Error('Proctoring session persistence store unavailable.');
-          err.status = 503;
-          err.code = 'PROCTORING_NONCE_STORE_UNAVAILABLE';
-          throw err;
-        }
+        persisted = false;
+      }
+      if (!persisted && process.env.NODE_ENV === 'production') {
+        const err = new Error('Proctoring session persistence store unavailable.');
+        err.status = 503;
+        err.code = 'PROCTORING_NONCE_STORE_UNAVAILABLE';
+        throw err;
       }
     }
   }

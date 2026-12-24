@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import AegisMeasure from '../../components/AegisMeasure';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
-import { getAuthToken, generateDynamicCsrf } from '../../lib/authToken';
+import { getAuthToken, generateDynamicCsrf, clearInMemoryAuthTokens } from '../../lib/authToken';
 import { apiClient, SUPPORT_EMAIL } from '../../lib/api';
 import { toast } from 'sonner';
 import { promptDialog } from '../../components/ui/ConfirmDialog';
@@ -161,7 +161,11 @@ const AdminDashboard = () => {
     } catch (_) {}
   };
 
-  const handleAdminSignOut = () => {
+  const handleAdminSignOut = async () => {
+    try {
+      await apiClient('/api/admin/logout', { method: 'POST' });
+    } catch (_) {}
+    clearInMemoryAuthTokens();
     [
       'adminToken',
       'admin_token',

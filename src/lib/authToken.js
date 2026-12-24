@@ -18,8 +18,24 @@ const inMemoryAuthTokens = {
   studentSessionToken: '',
   adminToken: '',
   examSessionToken: '',
-  partialExamToken: ''
+  partialExamToken: '',
+  draftKeyMaterial: '',
+  csrfSeed: ''
 };
+
+export function readCookieValue(name) {
+  try {
+    if (typeof document === 'undefined' || !document.cookie) return '';
+    const prefix = `${String(name)}=`;
+    for (const part of document.cookie.split(';')) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        return decodeURIComponent(trimmed.slice(prefix.length));
+      }
+    }
+  } catch (_) {}
+  return '';
+}
 
 const SENSITIVE_STORAGE_TOKEN_KEYS = [
   'sessionToken',
@@ -42,13 +58,17 @@ export function setInMemoryAuthTokens({
   studentSessionToken,
   adminToken,
   examSessionToken,
-  partialExamToken
+  partialExamToken,
+  draftKeyMaterial,
+  csrfSeed
 } = {}) {
   if (sessionToken !== undefined) inMemoryAuthTokens.sessionToken = String(sessionToken || '');
   if (studentSessionToken !== undefined) inMemoryAuthTokens.studentSessionToken = String(studentSessionToken || '');
   if (adminToken !== undefined) inMemoryAuthTokens.adminToken = String(adminToken || '');
   if (examSessionToken !== undefined) inMemoryAuthTokens.examSessionToken = String(examSessionToken || '');
   if (partialExamToken !== undefined) inMemoryAuthTokens.partialExamToken = String(partialExamToken || '');
+  if (draftKeyMaterial !== undefined) inMemoryAuthTokens.draftKeyMaterial = String(draftKeyMaterial || '');
+  if (csrfSeed !== undefined) inMemoryAuthTokens.csrfSeed = String(csrfSeed || '');
 }
 
 export function getInMemoryExamSessionToken() {
@@ -59,13 +79,23 @@ export function getInMemoryPartialExamToken() {
   return inMemoryAuthTokens.partialExamToken || '';
 }
 
+export function getInMemoryDraftKeyMaterial() {
+  return inMemoryAuthTokens.draftKeyMaterial || '';
+}
+
+export function getInMemoryCsrfSeed() {
+  return inMemoryAuthTokens.csrfSeed || readCookieValue('hrta_csrf_seed') || '';
+}
+
 export function clearInMemoryAuthTokens({ keepMainSession = false } = {}) {
   inMemoryAuthTokens.examSessionToken = '';
   inMemoryAuthTokens.partialExamToken = '';
+  inMemoryAuthTokens.draftKeyMaterial = '';
   if (!keepMainSession) {
     inMemoryAuthTokens.sessionToken = '';
     inMemoryAuthTokens.studentSessionToken = '';
     inMemoryAuthTokens.adminToken = '';
+    inMemoryAuthTokens.csrfSeed = '';
   }
   try {
     if (typeof sessionStorage !== 'undefined') {
@@ -145,6 +175,55 @@ export async function getAuthToken() {
   return token || '';
 }
 
+export async function getCsrfSeed() {
+  const token = await getAuthToken();
+  if (token) return token;
+  const memOrCookie = getInMemoryCsrfSeed();
+  if (memOrCookie) return memOrCookie;
+  try {
+    return (typeof sessionStorage !== 'undefined' && (sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId'))) || 'public_anonymous';
+  } catch (_) {
+    return 'public_anonymous';
+  }
+}
+
+export async function rehydrateExamSession(examId, apiBaseUrl = '') {
+  if (!examId) return { hasActiveExamToken: false, hasPartialExamToken: false, draftKeyMaterial: '', csrfSeed: '' };
+  try {
+    const seed = await getCsrfSeed();
+    const dynCsrf = await generateDynamicCsrf(seed);
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-HRTA-CSRF': '1',
+      'X-CSRF-Token': dynCsrf
+    };
+    const tok = await getAuthToken();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    const res = await fetch(`${apiBaseUrl}/api/student/exams/${encodeURIComponent(examId)}/rehydrate-session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({})
+    });
+    if (!res.ok) {
+      return { hasActiveExamToken: false, hasPartialExamToken: false, draftKeyMaterial: '', csrfSeed: '' };
+    }
+    const data = await res.json().catch(() => ({}));
+    setInMemoryAuthTokens({
+      ...(data?.draftKeyMaterial ? { draftKeyMaterial: data.draftKeyMaterial } : {}),
+      ...(data?.csrfSeed ? { csrfSeed: data.csrfSeed } : {})
+    });
+    return {
+      hasActiveExamToken: Boolean(data?.hasActiveExamToken),
+      hasPartialExamToken: Boolean(data?.hasPartialExamToken),
+      draftKeyMaterial: String(data?.draftKeyMaterial || ''),
+      csrfSeed: String(data?.csrfSeed || '')
+    };
+  } catch (_) {
+    return { hasActiveExamToken: false, hasPartialExamToken: false, draftKeyMaterial: '', csrfSeed: '' };
+  }
+}
+
 /**
  * Returns standard auth headers for API calls.
  * Includes Authorization bearer token, session ID, student ID, and dynamic CSRF token.
@@ -153,7 +232,7 @@ export async function getAuthHeaders() {
   const token = await getAuthToken();
   const loginLogId = safeSessionGet('loginLogId');
   const studentId = safeSessionGet('examStudentId') || safeSessionGet('userId');
-  const dynamicCsrf = await generateDynamicCsrf(token || studentId || 'public_anonymous');
+  const dynamicCsrf = await generateDynamicCsrf(token || getInMemoryCsrfSeed() || studentId || 'public_anonymous');
 
   const headers = {
     'Content-Type': 'application/json',

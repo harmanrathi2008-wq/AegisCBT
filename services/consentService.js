@@ -241,7 +241,7 @@ export async function getLatestCandidateConsent({
     .eq('student_id', cleanStudentId)
     .eq('notice_version', String(noticeVersion))
     .order('recorded_at', { ascending: false })
-    .limit(25);
+    .limit(200);
 
   if (error) {
     return { hasConsent: false, status: 'ERROR', code: 'CONSENT_VERIFICATION_UNAVAILABLE', error: error.message, record: null };

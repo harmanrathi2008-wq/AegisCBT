@@ -35,6 +35,9 @@ for (const key of [
   'AUDIT_SECRET',
   'APP_HMAC_SECRET',
   'SERVER_SECRET',
+  'OTP_HMAC_SECRET',
+  'EXAM_SESSION_SECRET',
+  'DATA_ENCRYPTION_KEY',
   'STUDENT_DATA_ENCRYPTION_KEY',
   'AEGIS_SECURITY_SALT',
   'SUPER_ADMIN_SECRET'
@@ -66,7 +69,7 @@ cp .env.example .env
    > 2. `03_immutable_signed_logs.sql` → `04_security_hardening.sql` → `06_peak_security_hardening.sql`
    > 3. `07_multitenant_ai_proctoring_schema.sql` → `07_subjective_unified_system.sql`
    > 4. `08_proctoring_policy_and_review.sql` → `08_student_batches_and_access.sql`
-   > 5. `09_` through `53_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → ... → `49_comprehensive_rls_security_hardening.sql` → `50_scale_100k_indexes.sql` → `51_aegis_security_hardening.sql` → `52_aegis_resilience_and_audit_v2.sql` → `53_revoke_post_06_rpc_exec.sql`).
+   > 5. `09_` through `57_` in ascending numeric order (`20_` → `39_append_only_audit_log_immutability.sql` → ... → `49_comprehensive_rls_security_hardening.sql` → `50_scale_100k_indexes.sql` → `51_aegis_security_hardening.sql` → `52_aegis_resilience_and_audit_v2.sql` → `53_revoke_post_06_rpc_exec.sql` → `54_consent_ledger.sql` → `55_drop_unused_face_encoding.sql` → `56_audit_checkpoints_and_otp_cleanup_lockdown.sql` → `57_deep_audit_schema_rls_and_indexes.sql`).
 
 4. **Verify RLS Policies & Immutability Automatically:**
    ```bash

@@ -151,6 +151,7 @@ test('4. Server security, student PII/lifecycle, scorecard & batch fixes are wir
   assert.ok(!examInterfaceSrc.includes('local_draft_'));
   assert.ok(!examInterfaceSrc.includes("cachedProctoring !== 'false'"));
   assert.ok(examInterfaceSrc.includes('err.nonRetryable'));
-  assert.ok(examInterfaceSrc.includes('let wasFullscreen = true;'));
+  assert.ok(examInterfaceSrc.includes('let wasFullscreen = detectFullscreenState();'));
+  assert.ok(examInterfaceSrc.includes('if (wasFullscreen && !isFs && !isSubmittedRef.current)'));
   assert.ok(scorecardViewSrc.includes('fetchSingleUseVerification'));
 });

@@ -172,6 +172,8 @@ export function verifyBackupBundle(bundle) {
     if (version !== 'v1' || !safeDigestEqual(actualHex, expectedHex)) {
       errors.push('Manifest HMAC is missing or invalid.');
     }
+  } else if (process.env.NODE_ENV === 'production') {
+    errors.push('Backup signing secret is required in production to verify bundle authenticity.');
   } else if (manifestHmac) {
     errors.push('Manifest HMAC cannot be verified because no backup signing secret is configured.');
   }
@@ -195,7 +197,7 @@ export function verifyBackupBundle(bundle) {
       errors.push(`Table "${tableName}" row count mismatch (expected ${expectedCounts[tableName]}, found ${rows.length}).`);
     }
     const actualHash = computeTableChecksum(rows);
-    if (actualHash !== expectedHash) {
+    if (!safeDigestEqual(actualHash, expectedHash)) {
       errors.push(`Table "${tableName}" SHA-256 checksum mismatch.`);
     }
   }

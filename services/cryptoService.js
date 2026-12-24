@@ -564,7 +564,11 @@ export function verifyLogChainDetailed(logs, options = {}) {
 
 // 4. Key Rotation Functionality (in-memory only; production persistence requires KMS/secrets manager)
 export function rotateEncryptionKeys(newVersion, newKeys) {
-  if (isProduction && process.env.ALLOW_EPHEMERAL_KEY_ROTATION !== 'true') {
+  const ephemeralRotationOptIn = (
+    process.env.ALLOW_EPHEMERAL_KEY_ROTATION === 'true' ||
+    process.env.ENCRYPTION_KEY_ROTATION_PERSISTED === 'true'
+  );
+  if (isProduction && !ephemeralRotationOptIn) {
     const err = new Error(
       'In-process ephemeral key rotation is disabled in production to prevent permanent data loss across container restarts and horizontal replicas. Rotate versioned keys via ENCRYPTION_KEY_ROTATION_STATE in your secrets manager/KMS.'
     );

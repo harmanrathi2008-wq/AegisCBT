@@ -22,6 +22,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     pushSecurityEvent,
     auditLogQueue,
     encryptStudent,
+    computeEmailBlindHash,
     provisionOrLinkStudentAuthUser,
     seedStudentEmailBlindIndex,
     invalidateExamReadCaches,
@@ -325,11 +326,12 @@ export function createAdminExportWebhookImportRoutes(deps) {
           }
 
           const record = {
-            ...(authUserId && !existingByAppId?.id ? { id: authUserId } : {}),
+            ...(authUserId ? { id: authUserId } : {}),
             full_name: row.full_name,
             application_id: row.application_id,
             roll_no: row.application_id,
             email: cleanEmail,
+            ...(cleanEmail && typeof computeEmailBlindHash === 'function' ? { email_blind_hash: computeEmailBlindHash(cleanEmail) } : {}),
             date_of_birth: cleanDob,
             phone: row.phone ? String(row.phone).trim() : '',
             status: 'active'
