@@ -188,7 +188,8 @@ export default function StudentApply() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-HRTA-CSRF': '1'
+          'X-HRTA-CSRF': '1',
+          ...(turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : {})
         },
         body: JSON.stringify({
           ...formData,
@@ -247,7 +248,8 @@ export default function StudentApply() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-HRTA-CSRF': '1'
+          'X-HRTA-CSRF': '1',
+          ...(turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : {})
         },
         body: JSON.stringify({
           email: formData.email.trim(),
@@ -293,7 +295,8 @@ export default function StudentApply() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-HRTA-CSRF': '1'
+          'X-HRTA-CSRF': '1',
+          ...(turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : {})
         },
         body: JSON.stringify({
           ...formData,

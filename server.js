@@ -559,6 +559,7 @@ const corsOptions = {
     'X-Admin-Token', 'x-admin-token', 
     'X-Camera-Source', 'x-camera-source', 
     'X-StepUp-Secret', 'X-StepUp-Otp', 
+    'X-Turnstile-Token', 'x-turnstile-token', 'CF-Turnstile-Response', 'cf-turnstile-response',
     'x-request-id', 'accept', 'origin', 'user-agent', 'apikey', 'x-client-info', 
     'prefer', 'cache-control', 'pragma', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform'
   ],
@@ -918,11 +919,46 @@ app.post(
 );
 
 // Route-specific larger body parsers MUST be mounted BEFORE the global 1MB parser
-// and strictly gated by pre-parse IP throttling + credential/token fast-reject guards
-// so unauthenticated multi-MB JSON floods cannot exhaust server memory.
+// and strictly gated by pre-parse IP throttling + credential/token/Turnstile fast-reject guards
+// so unauthenticated or low-privilege multi-MB JSON floods cannot exhaust server memory.
 const parseJson25mb = express.json({ limit: '25mb' });
 const parseJson15mb = express.json({ limit: '15mb' });
+const parseJson256kb = express.json({ limit: '256kb' });
 const parseJson1mb = express.json({ limit: '1mb' });
+
+const getExamSessionSigningKey = () => {
+  const baseSecret = String(
+    process.env.EXAM_SESSION_SECRET ||
+    process.env.SUPER_ADMIN_SECRET ||
+    process.env.JWT_SECRET ||
+    ''
+  ).trim();
+  if (!baseSecret) return null;
+  return deriveScopedHmacKey(baseSecret, 'exam-session');
+};
+
+const getScorecardSigningMasterSecret = () => {
+  const baseSecret = String(
+    process.env.SCORECARD_HMAC_SECRET ||
+    process.env.APP_HMAC_SECRET ||
+    process.env.SUPER_ADMIN_SECRET ||
+    process.env.JWT_SECRET ||
+    ''
+  ).trim();
+  if (!baseSecret) return '';
+  return deriveScopedHmacKey(baseSecret, 'scorecard-verify').toString('hex');
+};
+
+const getScorecardEmailHmacKey = () => {
+  const baseSecret = String(
+    process.env.APP_HMAC_SECRET ||
+    process.env.SUPER_ADMIN_SECRET ||
+    process.env.JWT_SECRET ||
+    ''
+  ).trim();
+  if (!baseSecret) return null;
+  return deriveScopedHmacKey(baseSecret, 'scorecard-email');
+};
 
 const hasVerifiedExamTokenSignature = (token) => {
   if (typeof token !== 'string') return false;
@@ -935,16 +971,16 @@ const hasVerifiedExamTokenSignature = (token) => {
   const ts = parseInt(tStamp, 10);
   const nowMs = Date.now();
   if (!Number.isFinite(ts) || (nowMs - ts) > 24 * 60 * 60 * 1000 || ts > nowMs + 15 * 60 * 1000) return false;
-  const examSecret = String(process.env.EXAM_SESSION_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET || '').trim();
-  if (!examSecret) return false;
+  const examSigningKey = getExamSessionSigningKey();
+  if (!examSigningKey) return false;
   const expectedSig = crypto
-    .createHmac('sha256', examSecret)
+    .createHmac('sha256', examSigningKey)
     .update(parts.length === 5 ? `${eId}:${sId}:${tStamp}:${nonce}` : `${eId}:${sId}:${tStamp}`)
     .digest('hex');
   return timingSafeStringEqual(sig, expectedSig);
 };
 
-const verifyCandidateTokenForPreParse = async (req) => {
+const verifyCandidateTokenForPreParse = async (req, { requireAdmin = false } = {}) => {
   const auth = String(req.headers.authorization || '').trim();
   const c = req.cookies || {};
   const candidates = [
@@ -960,57 +996,128 @@ const verifyCandidateTokenForPreParse = async (req) => {
     String(c.token || '').trim()
   ].filter(Boolean);
 
-  if (candidates.length === 0) return false;
+  if (candidates.length === 0) {
+    return { ok: false, status: 401, error: 'Access Denied: Valid authentication credentials required.' };
+  }
 
   const jwtSecrets = Array.from(new Set([
     ...getJwtCandidateSecrets(process.env),
     ...(process.env.SUPABASE_JWT_SECRET ? [String(process.env.SUPABASE_JWT_SECRET).trim()] : [])
   ].filter(Boolean)));
 
+  let sawForbiddenRole = false;
+
   for (const tok of candidates) {
     if (tok.length > 4096) continue;
     const tokHash = crypto.createHash('sha256').update(tok).digest('hex');
-    if (revokedTokenCache.has(tokHash)) continue;
+    let isRevoked = revokedTokenCache.has(tokHash);
+    if (!isRevoked) {
+      try {
+        isRevoked = await isTokenRevokedInStore(tokHash);
+      } catch (revErr) {
+        if ((revErr?.status === 503 || revErr?.message === 'REVOCATION_STORE_UNAVAILABLE') && isSupabaseConfigured && !supabaseAdmin?.isStub) {
+          return { ok: false, status: 503, error: 'Token revocation service unavailable.' };
+        }
+      }
+    }
+    if (isRevoked) continue;
+
     // 1. Verify HS256 JWT signature (3-part token)
     if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok)) {
       for (const secret of jwtSecrets) {
         try {
           const decoded = jwt.verify(tok, secret, { algorithms: ['HS256'] });
           if (decoded?.purpose === 'mfa_temp' || decoded?.purpose === 'scorecard') continue;
-          return true;
+          if (requireAdmin) {
+            const claimRole = String(decoded?.role || decoded?.app_metadata?.role || decoded?.user_metadata?.role || '').trim();
+            if (isAdminRole(claimRole)) {
+              return { ok: true };
+            }
+            const uid = String(decoded?.sub || decoded?.id || '').trim();
+            if (claimRole === 'authenticated' && uid && supabaseAdmin && !supabaseAdmin.isStub) {
+              const { data: adminRow } = await supabaseAdmin.from('admins').select('id, role, is_active').eq('id', uid).maybeSingle();
+              if (adminRow && adminRow.is_active !== false && isAdminRole(adminRow.role)) {
+                return { ok: true };
+              }
+            }
+            sawForbiddenRole = true;
+            break;
+          }
+          return { ok: true };
         } catch (_) {}
       }
       continue;
     }
-    // 2. Verify HRTA exam session token HMAC signature (4- or 5-part token)
+
+    // 2. Verify HRTA exam session token HMAC signature (4- or 5-part token) + revocation check
     const dotParts = tok.split('.');
     if (dotParts.length === 4 || dotParts.length === 5) {
       if (hasVerifiedExamTokenSignature(tok)) {
-        return true;
+        if (requireAdmin) {
+          sawForbiddenRole = true;
+          continue;
+        }
+        const [eId, sId] = dotParts;
+        try {
+          if (await isExamSessionTokenRevoked(tok, eId, sId)) continue;
+        } catch (_) {
+          if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+            return { ok: false, status: 503, error: 'Exam session revocation service unavailable.' };
+          }
+        }
+        return { ok: true };
       }
       continue;
     }
-    // 3. For opaque CSPRNG hex session tokens, confirm presence in cache or active DB sessions
+
+    // 3. For opaque CSPRNG hex session tokens, confirm presence in active admin cache or active DB sessions
     if (/^[a-f0-9]{64,128}$/i.test(tok)) {
-      if (activeAdminSessions.has(tok) || activeAdminSessions.has(tokHash) || sessionResolutionCache.get(tokHash)) {
-        return true;
+      const memAdmin = activeAdminSessions.get(tok) || activeAdminSessions.get(tokHash);
+      if (memAdmin && memAdmin.expiresAt > Date.now() && isAdminRole(memAdmin.role)) {
+        return { ok: true };
+      }
+      const cachedRes = sessionResolutionCache.get(tokHash);
+      if (cachedRes) {
+        if (!requireAdmin || isAdminRole(cachedRes.role)) {
+          return { ok: true };
+        }
+        sawForbiddenRole = true;
+        continue;
       }
       try {
         const { data } = await supabaseAdmin
           .from('session_activity')
-          .select('id, is_revoked, expires_at')
+          .select('id, user_id, role, is_revoked, expires_at')
           .eq('refresh_token_hash', tokHash)
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
         if (data && !data.is_revoked && (!data.expires_at || new Date(data.expires_at) >= new Date())) {
-          return true;
+          if (!requireAdmin || isAdminRole(data.role)) {
+            return { ok: true };
+          }
+          sawForbiddenRole = true;
+          continue;
         }
       } catch (_) {}
     }
   }
-  return false;
+
+  if (sawForbiddenRole) {
+    return { ok: false, status: 403, error: 'Access Denied: Administrator privileges required.' };
+  }
+  return { ok: false, status: 401, error: 'Access Denied: Valid authentication credentials required.' };
 };
+
+const PRE_PARSE_ADMIN_15MB_PREFIXES = [
+  '/api/upload-batch-banner',
+  '/api/upload-image',
+  '/api/admin/questions',
+  '/api/admin/study-materials',
+  '/api/admin/exams',
+  '/api/admin/mail/upload-attachment',
+  '/api/proctor'
+];
 
 const requirePreParseUploadCredential = async (req, res, next) => {
   const normPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '');
@@ -1025,28 +1132,49 @@ const requirePreParseUploadCredential = async (req, res, next) => {
       }
       return next();
     }
-    if (!(await verifyCandidateTokenForPreParse(req))) {
-      return res.status(401).json({ error: 'Access Denied: Valid subjective upload token or authenticated session required.' });
+    const authRes = await verifyCandidateTokenForPreParse(req, { requireAdmin: false });
+    if (!authRes.ok) {
+      return res.status(authRes.status).json({
+        error: authRes.status === 401
+          ? 'Access Denied: Valid subjective upload token or authenticated session required.'
+          : authRes.error
+      });
     }
     return next();
   }
-  // /api/forensic/decode-image requires verified session before buffering 25 MB
-  if (!(await verifyCandidateTokenForPreParse(req))) {
-    return res.status(401).json({ error: 'Access Denied: Valid authentication token required.' });
+  // /api/forensic/decode-image requires verified admin credentials before buffering 25 MB
+  const authRes = await verifyCandidateTokenForPreParse(req, { requireAdmin: true });
+  if (!authRes.ok) {
+    return res.status(authRes.status).json({ error: authRes.error });
   }
   return next();
 };
 
 const requirePreParseAdminOrSessionHint = async (req, res, next) => {
   const normPath = normalizeCanonicalUrlPath(req.originalUrl || req.path || '');
-  // /api/apply-student exact route is public candidate registration (needs 15MB before session exists)
   if (normPath === '/api/apply-student') {
-    return next();
+    const preParseTurnstile = String(
+      req.headers['x-turnstile-token'] ||
+      req.headers['cf-turnstile-response'] ||
+      ''
+    ).trim();
+    if (preParseTurnstile) {
+      return verifyTurnstileToken(req, res, () => {
+        req._turnstileVerifiedPreParse = true;
+        return parseJson15mb(req, res, next);
+      });
+    }
+    // Require compact <=256KB payloads when Turnstile token was not pre-supplied in headers
+    return parseJson256kb(req, res, next);
   }
-  if (!(await verifyCandidateTokenForPreParse(req))) {
-    return res.status(401).json({ error: 'Access Denied: Valid authentication credentials required before upload.' });
+  const needsAdmin = PRE_PARSE_ADMIN_15MB_PREFIXES.some(
+    (prefix) => normPath === prefix || normPath.startsWith(`${prefix}/`)
+  );
+  const authRes = await verifyCandidateTokenForPreParse(req, { requireAdmin: needsAdmin });
+  if (!authRes.ok) {
+    return res.status(authRes.status).json({ error: authRes.error });
   }
-  return next();
+  return parseJson15mb(req, res, next);
 };
 
 app.use([
@@ -1070,7 +1198,7 @@ app.use([
   '/api/student/upload-face-snapshot',
   '/api/student/profile',
   '/api/apply-student'
-], heavyUploadPreParseLimiter, requirePreParseAdminOrSessionHint, parseJson15mb);
+], heavyUploadPreParseLimiter, requirePreParseAdminOrSessionHint);
 
 // Signed Webhooks (Payments + LiveKit): preserve exact raw wire bytes BEFORE express.json() for cryptographic verification
 app.use(
@@ -2856,24 +2984,19 @@ async function resolveSessionToken(rawToken, reqContext = null) {
     return null;
   }
 
-  // 2. Check for HRTA Cryptographic Exam Session Token (4-part legacy or 5-part nonce-bearing — domain-separated secrets, zero ADMIN_JWT_SECRET mixing)
+  // 2. Check for HRTA Cryptographic Exam Session Token (4-part legacy or 5-part nonce-bearing — HKDF domain-separated, zero ADMIN_JWT_SECRET mixing)
   if (token.includes('.')) {
     const dotParts = token.split('.');
     if (dotParts.length === 4 || dotParts.length === 5) {
       const [eId, sId, tStamp, part4, part5] = dotParts;
       const nonce = dotParts.length === 5 ? part4 : null;
       const sig = dotParts.length === 5 ? part5 : part4;
-      const examSecret = String(
-        process.env.EXAM_SESSION_SECRET ||
-        process.env.SUPER_ADMIN_SECRET ||
-        process.env.JWT_SECRET ||
-        ''
-      ).trim();
+      const examSigningKey = getExamSessionSigningKey();
 
-      if (examSecret && eId && sId && tStamp && sig && (dotParts.length === 4 || nonce)) {
+      if (examSigningKey && eId && sId && tStamp && sig && (dotParts.length === 4 || nonce)) {
         try {
           const expectedSig = crypto
-            .createHmac('sha256', examSecret)
+            .createHmac('sha256', examSigningKey)
             .update(dotParts.length === 5 ? `${eId}:${sId}:${tStamp}:${nonce}` : `${eId}:${sId}:${tStamp}`)
             .digest('hex');
           if (timingSafeStringEqual(sig, expectedSig)) {
@@ -3227,6 +3350,9 @@ app.post(
   express.raw({ type: ['application/webhook+json', 'application/json'], limit: '1mb' }),
   createLiveKitWebhookHandler()
 );
+
+// Protect all /api/public/* routes (including modular receipt/branding endpoints mounted below)
+app.use('/api/public', advancedRateLimiter({ windowMs: 60 * 1000, max: 60, ipMax: 10000, blockDurationMs: 2 * 60 * 1000 }));
 
 // Mount CSRF protection on all API mutation routes
 app.use('/api', verifyCSRF);
@@ -4529,6 +4655,9 @@ setInterval(() => {
 
 // Cloudflare Turnstile Verification Middleware (100% Strict Server-Side Zero-Bypass)
 async function verifyTurnstileToken(req, res, next) {
+  if (req._turnstileVerifiedPreParse === true) {
+    return next();
+  }
   try {
     const token = req.body?.['cf-turnstile-response'] || 
                   req.body?.turnstileToken || 
@@ -4605,6 +4734,7 @@ async function verifyTurnstileToken(req, res, next) {
       if (isRedisConfigured()) {
         distributedSetJson(`turnstile:used:${tokenHash}`, { used: 1 }, 300).catch(() => {});
       }
+      req._turnstileVerifiedPreParse = true;
       return next();
     } else {
       console.warn('[Security Shield] Cloudflare Turnstile rejected request:', JSON.stringify(outcome));
@@ -7447,7 +7577,7 @@ app.post('/api/send-result-published-email', verifyAdminJWT, async (req, res) =>
 
     // Use the canonical verified domain (YOUR_DOMAIN_HERE)
     const portalDomain = process.env.VITE_APP_URL || CANONICAL_FRONTEND_ORIGIN;
-    const secret = process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET;
+    const secret = getScorecardSigningMasterSecret();
     if (!secret) {
       return res.status(500).json({ error: 'Server scorecard signing configuration is missing.' });
     }
@@ -8000,7 +8130,7 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
 
   let isAuthorized = false;
   let isAuthenticatedOwnerOrAdmin = false;
-  const secret = process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET;
+  const secret = getScorecardSigningMasterSecret();
   if (!secret) {
     return res.status(500).json({ error: 'Cryptographic authorization secret is not configured.' });
   }
@@ -8200,7 +8330,7 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
   let resolvedUserId = null;
   let isAdmin = false;
 
-  const secret = process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET;
+  const secret = getScorecardSigningMasterSecret();
 
   // 1. Verify via domain-separated HMAC v2 token if provided (e.g. from signed scorecard link)
   if (token && typeof token === 'string' && resultId && secret) {
@@ -8586,11 +8716,10 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
 });
 
 // PUBLIC SCORECARD SEARCH VERIFICATION
-app.use('/api/public', advancedRateLimiter({ windowMs: 60 * 1000, max: 60, ipMax: 10000, blockDurationMs: 2 * 60 * 1000 }));
 app.post('/api/public/verify-scorecard', async (req, res) => {
   try {
     const { candidateName, rollNumber, dob, examId, resultId, token } = req.body || {};
-    const secret = process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET;
+    const secret = getScorecardSigningMasterSecret();
     if (!secret) {
       return res.status(500).json({ error: 'Server verification configuration missing.' });
     }
@@ -10412,8 +10541,8 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       return res.status(403).json({ error: 'Access Denied: You are not authorized or enrolled in this exam.' });
     }
 
-    const secret = (process.env.EXAM_SESSION_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET || '').trim();
-    if (!secret) {
+    const examSigningKey = getExamSessionSigningKey();
+    if (!examSigningKey) {
       return res.status(500).json({ error: 'Server signing secret is not configured.' });
     }
 
@@ -10422,7 +10551,7 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       const partialToken = req.headers['x-partial-exam-token'] || bodyPartialToken || '';
       const existingExamToken = req.headers['x-exam-session-token'] || '';
 
-      const hasValidPartial = verifyPartialExamToken(partialToken, examId, studentId, secret);
+      const hasValidPartial = verifyPartialExamToken(partialToken, examId, studentId, examSigningKey);
       const hasValidFull = verifyExamSessionToken(existingExamToken, examId, studentId);
 
       let hasDirectPass = false;
@@ -10571,7 +10700,7 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
     const finalTimestamp = Date.now();
     const finalNonce = crypto.randomBytes(16).toString('hex');
     const finalSig = crypto
-      .createHmac('sha256', secret)
+      .createHmac('sha256', examSigningKey)
       .update(`${examId}:${studentId}:${finalTimestamp}:${finalNonce}`)
       .digest('hex');
     const examSessionToken = `${examId}.${studentId}.${finalTimestamp}.${finalNonce}.${finalSig}`;
@@ -11759,11 +11888,11 @@ function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
     return false;
   }
 
-  const secret = (process.env.EXAM_SESSION_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET || '').trim();
-  if (!secret) return false;
+  const examSigningKey = getExamSessionSigningKey();
+  if (!examSigningKey) return false;
 
   const expectedSig = crypto
-    .createHmac('sha256', secret)
+    .createHmac('sha256', examSigningKey)
     .update(parts.length === 5
       ? `${tokenExamId}:${tokenStudentId}:${timestamp}:${nonce}`
       : `${tokenExamId}:${tokenStudentId}:${timestamp}`)
@@ -12190,9 +12319,9 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
       }
     }
 
-    // 5. Generate Cryptographic Exam Session Token (env secret only — zero hardcoded fallbacks)
-    const secret = (process.env.EXAM_SESSION_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET || '').trim();
-    if (!secret) {
+    // 5. Generate Cryptographic Exam Session Token (HKDF domain-separated key — zero hardcoded/raw root secret sharing)
+    const examSigningKey = getExamSessionSigningKey();
+    if (!examSigningKey) {
       return res.status(500).json({ error: 'Exam session signing secret is not configured.' });
     }
     const timestamp = Date.now();
@@ -12206,7 +12335,7 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     if (requiresFaceVerification) {
       // PARTIAL VERIFICATION: Step 1 (DOB / Direct Pass) complete, Step 2 (Biometric Face) required
       const partialSignature = crypto
-        .createHmac('sha256', secret)
+        .createHmac('sha256', examSigningKey)
         .update(`PARTIAL_STAGE_DOB:${examId}:${student.id || studentId}:${timestamp}`)
         .digest('hex');
 
@@ -12241,7 +12370,7 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
     // Proctoring is OFF or Direct Superadmin Bypass: All steps complete, issue full token
     const nonce = crypto.randomBytes(16).toString('hex');
     const signature = crypto
-      .createHmac('sha256', secret)
+      .createHmac('sha256', examSigningKey)
       .update(`${examId}:${student.id || studentId}:${timestamp}:${nonce}`)
       .digest('hex');
 
@@ -19120,8 +19249,8 @@ app.post('/api/telemetry/session/handshake', telemetryLimiter, async (req, res) 
     }
     activeMemorySessions.set(trackingId, sessionObj);
 
-    // Persist in Supabase DB asynchronously without allowing unauthenticated overwrite of existing tracking_ids
-    if (supabaseAdmin && (verifiedAuth.userId || !isRedisConfigured())) {
+    // Persist in Supabase DB asynchronously only for authenticated sessions (zero unauthenticated Postgres flood when Redis is unconfigured)
+    if (supabaseAdmin && verifiedAuth.userId) {
       const dbWrite = isResumingVerifiedSession
         ? supabaseAdmin
             .from('active_visitor_sessions')
@@ -19229,7 +19358,7 @@ app.post('/api/telemetry/heartbeat', telemetryLimiter, async (req, res) => {
       }
     }
 
-    if (supabaseAdmin && (verifiedAuth.userId || !isRedisConfigured())) {
+    if (supabaseAdmin && verifiedAuth.userId) {
       const updatePayload = {
         last_heartbeat_at: new Date(now).toISOString(),
         current_route: route,
@@ -19336,7 +19465,8 @@ app.all('/api/telemetry/beacon', telemetryLimiter, async (req, res) => {
       liveTelemetryRingBuffer.shift();
     }
 
-    if (supabaseAdmin && (verifiedAuth.userId || !isRedisConfigured())) {
+    // Persist telemetry events in Supabase only for authenticated users (never allow unauthenticated Postgres flood when Redis is unconfigured)
+    if (supabaseAdmin && verifiedAuth.userId) {
       supabaseAdmin
         .from('live_telemetry_events')
         .insert({
@@ -21770,12 +21900,12 @@ app.post('/api/send-scorecard-email', verifyUserJWT, async (req, res) => {
       });
     }
 
-    // Generate cryptographic single-use token
-    const tokenSecret = process.env.APP_HMAC_SECRET || process.env.SUPER_ADMIN_SECRET || process.env.JWT_SECRET;
-    if (!tokenSecret) {
+    // Generate cryptographic single-use token (HKDF domain-separated key)
+    const tokenHmacKey = getScorecardEmailHmacKey();
+    if (!tokenHmacKey) {
       return res.status(500).json({ error: 'Server token signing configuration is missing.' });
     }
-    const signedToken = crypto.createHmac('sha256', tokenSecret)
+    const signedToken = crypto.createHmac('sha256', tokenHmacKey)
       .update(`${result_id}_${result.student_id}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`)
       .digest('hex');
 

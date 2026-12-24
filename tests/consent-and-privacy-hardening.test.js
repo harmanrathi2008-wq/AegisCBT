@@ -298,3 +298,70 @@ test('Self-Hosted Fonts, Migrations 54/55 & Server Wiring Invariants', () => {
   assert.ok(instrSrc.includes('ConsentGatePanel'));
   assert.ok(profileSrc.includes('/api/consent/withdraw'));
 });
+
+test('AUDIT-L1 & AUDIT-L7 Hardening: pre-parse RBAC/Turnstile, public rate-limiter order, telemetry guard, and HKDF separation', async () => {
+  const crypto = await import('node:crypto');
+  const {
+    deriveScopedHmacKey,
+    signScorecardAccessToken,
+    verifyScorecardAccessToken,
+    verifyPartialExamToken
+  } = await import('../services/securityUtils.js');
+
+  const rootMaster = 'shared-fallback-secret-must-still-stay-isolated-across-domains-123456';
+  const examKey = deriveScopedHmacKey(rootMaster, 'exam-session');
+  const scorecardVerifyKey = deriveScopedHmacKey(rootMaster, 'scorecard-verify');
+  const scorecardEmailKey = deriveScopedHmacKey(rootMaster, 'scorecard-email');
+
+  assert.equal(examKey.length, 32);
+  assert.notEqual(Buffer.compare(examKey, scorecardVerifyKey), 0);
+  assert.notEqual(Buffer.compare(scorecardVerifyKey, scorecardEmailKey), 0);
+
+  // Token signed directly with raw rootMaster (not HKDF-derived) MUST fail verifyScorecardAccessToken & verifyPartialExamToken
+  const resultId = '33333333-3333-4333-8333-333333333333';
+  const expMs = Date.now() + 600_000;
+  const rawRootSig = crypto.createHmac('sha256', rootMaster).update(`SCORECARD_V3:${resultId}:${expMs}`).digest('hex');
+  assert.equal(verifyScorecardAccessToken(`v3.${expMs}.${rawRootSig}`, resultId, rootMaster), false);
+
+  const validScorecardTok = signScorecardAccessToken(resultId, scorecardVerifyKey.toString('hex'), 600);
+  assert.equal(verifyScorecardAccessToken(validScorecardTok, resultId, scorecardVerifyKey.toString('hex')), true);
+  assert.equal(verifyScorecardAccessToken(validScorecardTok, resultId, rootMaster), false);
+
+  const ts = Date.now();
+  const examId = '11111111-1111-4111-8111-111111111111';
+  const studentId = '22222222-2222-4222-8222-222222222222';
+  const rawPartialSig = crypto.createHmac('sha256', rootMaster).update(`PARTIAL_STAGE_DOB:${examId}:${studentId}:${ts}`).digest('hex');
+  assert.equal(verifyPartialExamToken(`PARTIAL.${examId}.${studentId}.${ts}.${rawPartialSig}`, examId, studentId, examKey), false);
+
+  const hkdfPartialSig = crypto.createHmac('sha256', examKey).update(`PARTIAL_STAGE_DOB:${examId}:${studentId}:${ts}`).digest('hex');
+  assert.equal(verifyPartialExamToken(`PARTIAL.${examId}.${studentId}.${ts}.${hkdfPartialSig}`, examId, studentId, examKey), true);
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const applySrc = fs.readFileSync(path.join(ROOT, 'src/pages/public/StudentApply.jsx'), 'utf8');
+
+  // AUDIT-L1-001: /api/apply-student restricts unauthenticated headerless payloads to 256kb
+  assert.ok(serverSrc.includes('parseJson256kb = express.json({ limit: \'256kb\' })'));
+  assert.ok(serverSrc.includes('req._turnstileVerifiedPreParse = true'));
+  assert.ok(applySrc.includes("'X-Turnstile-Token': turnstileToken"));
+
+  // AUDIT-L1-002: /api/public advancedRateLimiter mounts BEFORE modular payment & branding routers
+  const pubLimiterIdx = serverSrc.indexOf("app.use('/api/public', advancedRateLimiter(");
+  const paymentMountIdx = serverSrc.indexOf('app.use(\'/api\', createPaymentRoutes(');
+  const brandingMountIdx = serverSrc.indexOf('app.use(\'/api\', createAdminExportWebhookImportRoutes(');
+  assert.ok(pubLimiterIdx > 0 && pubLimiterIdx < paymentMountIdx && pubLimiterIdx < brandingMountIdx);
+  assert.equal(serverSrc.lastIndexOf("app.use('/api/public', advancedRateLimiter("), pubLimiterIdx);
+
+  // AUDIT-L1-003: Pre-parse gate enforces admin role + distributed & exam-session revocation checks
+  assert.ok(serverSrc.includes('verifyCandidateTokenForPreParse(req, { requireAdmin: true })'));
+  assert.ok(serverSrc.includes('await isTokenRevokedInStore(tokHash)'));
+  assert.ok(serverSrc.includes('await isExamSessionTokenRevoked(tok, eId, sId)'));
+
+  // AUDIT-L7-001: Dedicated HKDF domain helpers in server.js
+  assert.ok(serverSrc.includes('getExamSessionSigningKey'));
+  assert.ok(serverSrc.includes('getScorecardSigningMasterSecret'));
+  assert.ok(serverSrc.includes('getScorecardEmailHmacKey'));
+
+  // AUDIT-L1-004: /api/telemetry/beacon never allows unauthenticated Postgres insert on !isRedisConfigured()
+  assert.equal(serverSrc.includes('(verifiedAuth.userId || !isRedisConfigured())'), false);
+  assert.ok(serverSrc.includes('if (supabaseAdmin && verifiedAuth.userId)'));
+});

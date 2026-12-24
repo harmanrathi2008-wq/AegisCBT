@@ -393,7 +393,10 @@ export function sanitizeExamForCandidate(exam) {
  * Format: PARTIAL.<examId>.<studentId>.<timestamp>.<hmacHex>
  */
 export function verifyPartialExamToken(token, expectedExamId, expectedStudentId, secret, maxAgeMs = 30 * 60 * 1000) {
-  if (!token || typeof token !== 'string' || !secret || typeof secret !== 'string') return false;
+  const hmacSecret = Buffer.isBuffer(secret)
+    ? (secret.length > 0 ? secret : null)
+    : (typeof secret === 'string' && secret.trim() ? secret.trim() : null);
+  if (!token || typeof token !== 'string' || !hmacSecret) return false;
   const parts = token.trim().split('.');
   if (parts.length !== 5 || parts[0] !== 'PARTIAL') return false;
 
@@ -414,7 +417,7 @@ export function verifyPartialExamToken(token, expectedExamId, expectedStudentId,
   }
 
   const expectedSig = crypto
-    .createHmac('sha256', secret.trim())
+    .createHmac('sha256', hmacSecret)
     .update(`PARTIAL_STAGE_DOB:${tokenExamId}:${tokenStudentId}:${timestamp}`)
     .digest('hex');
 
@@ -1076,13 +1079,18 @@ export function sanitizeEmailHtmlBody(html) {
 }
 
 /**
- * Derives a domain-separated HMAC key and generates a scoped scorecard access token (`v2.<64hex>`).
+ * Derives a domain-separated cryptographic key using HKDF-SHA256.
  */
 export function deriveScopedHmacKey(masterSecret, purposeTag) {
-  return crypto
-    .createHmac('sha256', String(masterSecret || ''))
-    .update(`HRTA_KEY_DERIVE:${String(purposeTag || 'DEFAULT')}`)
-    .digest();
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(String(masterSecret || ''), 'utf8'),
+      Buffer.from('HRTA_AEGIS_KDF_SALT_V1', 'utf8'),
+      Buffer.from(`aegis:${String(purposeTag || 'DEFAULT')}:v1`, 'utf8'),
+      32
+    )
+  );
 }
 
 export function signScorecardAccessToken(resultId, masterSecret, ttlSeconds = 1800) {
