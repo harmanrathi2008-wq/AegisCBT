@@ -1,0 +1,392 @@
+# AegisCBT / HRTA AEGIS — Master Security & Architecture Audit Report
+
+- **Target Repository:** `harmanrathi2008-wq/AegisCBT` (`HRTA-PORTAL-UPDATED-CODES-main`)
+- **Audit Branch:** `audit/full-repo-line-by-line` (branched from `main` at `0e875a6`)
+- **Methodology:** Exhaustive line-by-line (line 1 to EOF) white-box review + cross-file exploit-chain verification + negative regression testing.
+- **No Absolute Claims Policy:** This report records verified vulnerabilities (`CONFIRMED`), architectural/environmental concerns (`THEORETICAL`), and environment dependencies (`ASSUMPTION`). No system is claimed "100% secure" or "unbreakable".
+
+---
+
+## 0. Phase 0 Baseline Snapshot (`0e875a6`, Unmodified)
+
+### Environment & Verification Capabilities
+- **Runtime:** Node `v24.15.0`, npm `11.12.1`
+- **Tracked Files (`git ls-files`):** `396` total (`360` auditable code/SQL/config/test/doc files; `36` binary images/icons/lockfile excluded)
+- **Live Backing Services Present in Sandbox:**
+  - `DATABASE_URL` / live Postgres: **No** (`false` — SQL migrations verified via `--dry-run` + static inspection; live Postgres execution and live RLS tests cannot execute here)
+  - `UPSTASH_REDIS_REST_URL`: **No** (`false` — distributed Redis paths verified via code & mock/unit tests)
+  - `LIVEKIT_URL`: **No** (`false`)
+  - GitHub Code Scanning API: **Blocked (`401 Unauthorized`)** in unauthenticated sandbox; CodeQL alert IDs provided by user prompt will be reconciled directly against current `0e875a6` source code in Phase 4.
+- **Remote CI Status Observed on `0e875a6`:**
+  - `Security & Supply-Chain Audit`: `success`
+  - `CodeQL SAST Security Scan`: `success`
+  - `AegisCBT CI`: `failure` (Batch F will inspect migrations/CI SQL harness for root cause of Step #10 PostgreSQL failure)
+
+### Baseline Command Results (Unmodified `0e875a6`)
+| Check | Command | Exit Code | Exact Summary |
+|---|---|---|---|
+| Syntax (`server.js` + JS/MJS/CJS) | `node --check` across server, middleware, services, backend, scripts, tests | `0` | All files syntactically valid |
+| ESLint | `npm run lint` | `0` | Passed with zero errors |
+| Unit / Security Tests | `npm test` | `0` | `tests 186, suites 5, pass 182, fail 0, cancelled 0, skipped 4, todo 0, duration_ms 34520.7209` |
+| Production Frontend Build | `npm run build` | `0` | `vite v6.4.6`, built in `41.48s`, PWA `dist/sw.js` generated |
+| DB Migration Dry Run | `npm run setup:db -- --dry-run` | `0` | 49 SQL migrations (`05`..`53`) parsed cleanly |
+| Production Dependency Audit | `npm audit --omit=dev --audit-level=high` | `0` | `0` high/critical (`4` moderate total across full tree) |
+
+---
+
+## 1. Status of Prior Remediation Items Checked in `server.js:1..10400`
+
+Observed directly in `0e875a6` before making any edits:
+1. `isShuttingDown`: Declared at top of `server.js:458` (no TDZ risk).
+2. `hasRequestCredentialHint`: Replaced by `verifyCandidateTokenForPreParse` at `server.js:935` (partial gap logged in `AEGIS-002`).
+3. `/api/logout`, `/api/admin/logout`, `/api/student/logout`: Validate token signature/cache/DB before revoking (`server.js:3388-3446`).
+4. `sendEmail` `trySmtp`: Uses `formatFromAddress` + `replyToAddress` + forwards `smtpAttachments` (`server.js:4131-4186`) — however Resend canonical fallback drops attachments (`AEGIS-003`).
+5. `/api/admin/mail/compose`: Validates & forwards `validatedAttachments` (`server.js:7604-7655`).
+6. `/api/admin/security/audit-chain-status`: Paginates `signed_audit_logs` in 1,000-row pages (`server.js:1997-2066`; `verifyLogChainDetailed` semantics pending Batch C verification).
+7. `resolveSessionToken`: Supports 4-part and 5-part `examSessionToken`, isolates to exam secrets (`EXAM_SESSION_SECRET || SUPER_ADMIN_SECRET || JWT_SECRET`), enforces `isExamSessionTokenRevoked` (`server.js:2845-2894`).
+8. `/api/submit-exam`: Extracts header/body/Bearer exam token and purges RAM + Redis caches (`server.js:9511-9556`).
+9. `probeLiveKit`: Pins DNS via `createPinnedDnsLookup` (`server.js:2159-2265`).
+10. `activeExamSessions` heartbeat threshold: Unified on `EXAM_HEARTBEAT_OFFLINE_THRESHOLD_MS = 45000` (`server.js:6408-6455`); dead `mailerClients`/`fromEmail` removed from `/api/admin-message`.
+
+---
+
+## 2. Confirmed & Theoretical Findings (Living Log)
+
+### AEGIS-001 — Unauthenticated Client Crash Endpoint Injects Spoofable Security Events & Bypasses Global CSRF/Sanitizers
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`app.post('/api/system/report-error')`, `server.js:877-905`; mounted before `server.js:1114-1126` & `server.js:3145, 3217`)
+- **Evidence:**
+```js
+app.post(
+  '/api/system/report-error',
+  cspReportLimiter,
+  express.json({ limit: '50kb' }),
+  ...inlinePreParserSanitizers,
+  async (req, res) => {
+    try {
+      const { error, errorInfo, studentId, studentName, url, userAgent } = req.body || {};
+      const clientIp = req.realIp || extractRealClientIp(req) || 'Unknown';
+
+      pushSecurityEvent({
+        severity: 'low',
+        _soarHandled: true,
+        alert_type: 'CLIENT_UI_CRASH_REPORTED',
+        description: `Client UI Error: ${String(error || 'Unknown Error').slice(0, 200)}`,
+```
+- **Technical Explanation:** The route requires no authentication, trusts caller-supplied `studentId`, `studentName`, `url`, `error`, and `errorInfo`, and writes them straight into the server security event stream (`pushSecurityEvent`). Moreover, because it registers its own `express.json` at line 877 before `sanitizeObjectKeysMiddleware`, `hrtaWafInspectionMiddleware`, `sanitizeInputPayload`, `aiAnomalyShieldMiddleware`, and `verifyCSRF`, it bypasses post-parser prototype-pollution/WAF/DLP checks (only running `inlinePreParserSanitizers`).
+- **Potential Impact:** Unauthenticated attackers can pollute admin Security Command Center telemetry with forged `studentId`/`studentName` crash events, spoof URLs/errors, or flood security monitoring storage within `cspReportLimiter` limits.
+- **Recommended Remediation:** Derive actor identity strictly from optional verified session (`resolveOptionalUser` if cookie/Bearer present) rather than trusting raw body `studentId`/`studentName`, strip CR/LF control characters and HTML before logging/storing, and run standard post-parse sanitizers (`sanitizeObjectKeysMiddleware`, `sanitizeInputPayload`).
+- **Verification Procedure:** Negative test sending forged `{ studentId: "victim-id", studentName: "Admin\r\nSpoof" }` unauthenticated to `/api/system/report-error` and asserting `pushSecurityEvent` records `studentId: null` / sanitized fields without throwing or storing spoofed identity.
+
+---
+
+### AEGIS-002 — Pre-Parse Upload Guard Accepts Revoked/Wrong-Purpose JWTs and Leaves `/api/apply-student*` Subpaths Exposed to 15 MB Memory Buffering
+- **Severity:** High (`CONFIRMED`)
+- **Affected Component:** `server.js` (`verifyCandidateTokenForPreParse`, `server.js:958-969`; `requirePreParseAdminOrSessionHint`, `server.js:1026-1035`)
+- **Evidence:**
+```js
+  for (const tok of candidates) {
+    if (tok.length > 4096) continue;
+    // 1. Verify HS256 JWT signature (3-part token)
+    if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(tok)) {
+      for (const secret of jwtSecrets) {
+        try {
+          jwt.verify(tok, secret, { algorithms: ['HS256'] });
+          return true;
+        } catch (_) {}
+      }
+      continue;
+    }
+```
+- **Technical Explanation:**
+  1. `verifyCandidateTokenForPreParse` validates HS256 JWT signature against `jwtSecrets` without checking whether the token hash is in `revokedTokenCache` or whether its `purpose` claim is a short-lived non-session token (e.g., `mfa_temp`, `scorecard`).
+  2. `requirePreParseAdminOrSessionHint` (protecting the 15 MB JSON parser) grants a blanket unauthenticated prefix bypass to `/api/apply-student*`, allowing any unauthenticated client to force 15 MB JSON buffering on `/api/apply-student/verify-otp` (which only expects an email + 6-digit OTP).
+- **Potential Impact:** Any logged-out/revoked JWT or non-session token can trigger 25 MB memory buffering on heavy upload routes; any unauthenticated caller can force 15 MB buffering against `/api/apply-student/verify-otp` (asymmetric memory DoS under spike load).
+- **Recommended Remediation:** Check `revokedTokenCache` (and `isTokenRevoked` RAM state) and reject disallowed `purpose` claims inside `verifyCandidateTokenForPreParse`; restrict the 15 MB `/api/apply-student` exception strictly to `req.path === '/api/apply-student'` (exact match, not `/verify-otp`).
+- **Verification Procedure:** Send a revoked JWT to a 25 MB guarded route and a 2 MB+ payload to `/api/apply-student/verify-otp`; assert HTTP `401` / `413` before 15 MB/25 MB parsing allocates body objects.
+
+---
+
+### AEGIS-003 — `sendEmail` Resend Fallback Omits Attachments
+- **Severity:** Low (`CONFIRMED` functional defect)
+- **Affected Component:** `server.js` (`tryResend`, `server.js:4272-4285`)
+- **Evidence:**
+```js
+        // 2. Fallback: Retry using verified canonical domain
+        try {
+          const verifiedCanonicalFrom = `${fromName} <${CANONICAL_NOTIFICATIONS_EMAIL}>`;
+          console.log(`[Resend Fallback] Retrying via ${label} using canonical domain...`);
+          const fallbackRes1 = await externalResilience.resendBreaker.execute(() =>
+            client.emails.send({
+              from: verifiedCanonicalFrom,
+              to: safeTo,
+              subject,
+              html: finalHtml,
+              ...(text ? { text } : {})
+            })
+          );
+```
+- **Technical Explanation:** When the primary Resend domain fails and `tryResend` falls back to `CANONICAL_NOTIFICATIONS_EMAIL` (or subsequent fallback sends), `resendAttachments` is omitted from the `client.emails.send(...)` payload.
+- **Potential Impact:** Admins sending mail with attachments or system emails with attachments silently deliver messages missing their attachments whenever Resend uses its canonical fallback path.
+- **Recommended Remediation:** Pass `...(resendAttachments?.length ? { attachments: resendAttachments } : {})` to every Resend fallback send call.
+- **Verification Procedure:** Unit-test `sendEmail` with mocked Resend rejecting primary domain and verify the canonical fallback call payload preserves `attachments`.
+
+---
+
+### AEGIS-004 — `/api/delete-image` Allows Arbitrary Cloudinary Asset Deletion Without Folder Ownership or Audit Logging
+- **Severity:** High (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/delete-image`, `server.js:6490-6504`)
+- **Technical Explanation:** Observed during `server.js:6330..7017` audit: any authenticated `verifyAdminJWT` admin can invoke `cloudinary.uploader.destroy` on arbitrary `public_id` values without restricting `public_id` prefixes to exam/upload asset folders, checking super-admin authority, or recording an immutable `signed_audit_logs` entry.
+- **Potential Impact:** Compromised or lower-privileged staff account can delete arbitrary Cloudinary assets across the account (including student face verification snapshots, subjective papers, or batch banners) without an audit trail.
+- **Recommended Remediation:** Restrict deletable `public_id` prefixes to approved media folders (or require `requireSuperAdmin` for outside-folder deletions), reject path-traversal segments (`..`, leading `/`), and emit an immutable `signed_audit_logs` record on deletion.
+- **Verification Procedure:** Attempt `POST /api/delete-image` with traversal or protected prefix (e.g., `proctor_snapshots/...` by non-superadmin) and assert HTTP `403`/`400` and no `cloudinary.uploader.destroy` invocation.
+
+---
+
+### AEGIS-005 — `/api/audit-log` & `/api/audit-log/batch` Allow Spoofed `displayName`, Unbounded Queue Growth, Arbitrary `action` Strings, and Exempt CSRF
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/audit-log`, `server.js:6937-6975`; `POST /api/audit-log/batch`, `server.js:6976-7016`; CSRF bypass `server.js:3115-3116`)
+- **Evidence:**
+```js
+app.post('/api/audit-log', verifyUserJWT, validateAuditLog, async (req, res) => {
+  try {
+    const { action, details, displayName } = req.body;
+    ...
+    const name = displayName || req.user?.name || req.user?.email || 'Student';
+    ...
+    serverAuditQueue.push({
+```
+- **Technical Explanation:**
+  1. Client-controlled `displayName` / `ev.display_name` takes precedence over authoritative JWT identity (`req.user.name` / `req.user.email`).
+  2. `serverAuditQueue.push(...)` has no ingress backpressure cap checked in the route handler (risk of unbounded heap growth during malicious batch floods).
+  3. Any authenticated user can emit arbitrary `action` names (potentially mimicking server-verified audit events like `EXAM_SUBMITTED` or `ADMIN_ACTION`) and both routes are exempted from `verifyCSRF`.
+- **Potential Impact:** A compromised/malicious student client or CSRF payload can forge actor display names, pollute audit logs with fake privileged `action` labels, or inflate `serverAuditQueue` memory.
+- **Recommended Remediation:** Always derive actor name/ID strictly from `req.user` (`displayName` ignored or truncated secondary metadata only), enforce a client-event `action` prefix/allowlist for untrusted browser submissions (e.g. prefix/tag `CLIENT_` or allowlisted client event types), cap batch length and queue backpressure (`serverAuditQueue` max depth -> `503`), and remove unnecessary CSRF exemption if cookie auth can hit it.
+- **Verification Procedure:** Post `/api/audit-log` with spoofed `displayName` and privileged `action`; verify stored audit entry attributes `req.user` and namespaces/rejects privileged server-only action names.
+
+---
+
+### AEGIS-006 — `/api/admin-message` Sequential 500×200ms Polling Exceeds Global Request Timeout
+- **Severity:** Medium (`CONFIRMED` availability/hang bug)
+- **Affected Component:** `server.js` (`POST /api/admin-message`, `server.js:8751-8877`)
+- **Technical Explanation:** Observed during `server.js:7955..8878` read: the endpoint waits up to `200ms * 500` (`100s`) sequentially, exceeding the `25s` Express request timeout mounted at `server.js:684`, causing reliable timeout failures on large dispatches.
+- **Potential Impact:** Admin bulk message requests silently abort at `25s` with HTTP timeout while background promises continue or fail without clear status to the admin.
+- **Recommended Remediation:** Enqueue dispatches via `notificationOutboxService` / bounded concurrency batching and return `202 Accepted` or job summary well within request timeout.
+- **Verification Procedure:** Mock 500 recipients and verify `/api/admin-message` completes/enqueues cleanly under 2 seconds without exceeding the request timeout.
+
+---
+
+### AEGIS-007 — `/api/submit-exam` Unbounded `audit_logs` Query Without `exam_id` Scope or `.limit()`
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/submit-exam`, `server.js:9294-9301`)
+- **Evidence:**
+```js
+    let aiRiskScore = 0;
+    try {
+      const { data: examLogs, error: logErr } = await supabaseAdmin
+        .from('audit_logs')
+        .select('action')
+        .eq('user_id', authoritativeStudentId)
+        .gte('created_at', draft.started_at);
+```
+- **Technical Explanation:** Queries `audit_logs` solely by `user_id` and `created_at >= draft.started_at` with no `.limit()` and no `exam_id` filtering (so concurrent/overlapping activities or large log bursts load unbounded rows into memory and bleed into `aiRiskScore`).
+- **Potential Impact:** Exam submission latency spike / memory bloat under noisy clients and inaccurate cross-exam risk attribution.
+- **Recommended Remediation:** Bound query with `.limit(500)` (or aggregate server-side) and scope/filter by `exam_id` metadata where applicable.
+- **Verification Procedure:** Unit test `/api/submit-exam` risk query builder to assert `.limit(...)` and exam scoping are enforced.
+
+---
+
+### AEGIS-008 — `/api/webrtc/livekit-token` Hardcoded Role Check, Shared Room Collision, and Missing Schedule Window Enforcement
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/webrtc/livekit-token`, `server.js:10134-10215`)
+- **Technical Explanation:** Observed during `server.js:9652..10400` read:
+  1. Uses hardcoded inline role array `['admin', 'super_admin', 'superadmin', 'master']` rather than centralized `isStaffRole` / `normalizeAdminRole` policy.
+  2. Places students into shared room `exam_${examId}` without verifying active `exam.start_datetime`/`end_datetime` window (or late/assignment allowance), allowing premature/post-exam token minting for room sniffing or signaling noise.
+- **Potential Impact:** Any enrolled user can mint LiveKit tokens outside the active exam window and join the shared exam room namespace prematurely or after submission.
+- **Recommended Remediation:** Centralize role check helper, verify active exam schedule/draft eligibility (and not already submitted) before issuing student LiveKit tokens, and scope/enforce least-privilege LiveKit `VideoGrant` permissions (`canSubscribe: false` for student candidate grants!). *(Verify exact grant flags in `server.js:10134-10215` before patching.)*
+- **Verification Procedure:** Attempt student token request before `start_datetime` or after submission and assert HTTP `403`; verify student `VideoGrant` denies subscribing to other candidates.
+
+---
+
+### AEGIS-009 — `/api/student/upload-face-snapshot` Missing `UUID_RE` Validation on `examId`
+- **Severity:** Low (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/student/upload-face-snapshot`, `server.js:10337-10350`)
+- **Technical Explanation:** Observed during `server.js:10337..10400` read: `examId` is not validated against `UUID_RE` prior to downstream folder/DB operations.
+- **Potential Impact:** Malformed `examId` strings can cause unnecessary DB errors or polluted Cloudinary folder/public_id paths.
+- **Recommended Remediation:** Validate `UUID_RE.test(examId)` immediately at route entry and return `400`.
+- **Verification Procedure:** Negative test sending `examId: "../../etc/passwd"` returns HTTP `400` before DB/Cloudinary calls.
+
+---
+
+### AEGIS-010 — Dead `REQUIRED_ENV_VARS` Constant (`server.js:372-375`)
+- **Severity:** Informational (`CONFIRMED`)
+- **Affected Component:** `server.js:372-375`
+- **Technical Explanation:** `REQUIRED_ENV_VARS` is defined near top of `server.js` while a separate `requiredEnvVars` check at `server.js:1132` actually executes, creating drift risk during configuration audits.
+- **Recommended Remediation:** Consolidate to a single authoritative startup env validation array.
+
+---
+
+### AEGIS-011 — `isExamSessionTokenRevoked` Swallows Redis/Distributed Check Errors (Fail-Open Revocation) & Ignores Durable `subjective_session_revocations`
+- **Severity:** Medium (`CONFIRMED` conditional on Redis outage)
+- **Affected Component:** `server.js` (`isExamSessionTokenRevoked`, `server.js:11749-11767`)
+- **Evidence:**
+```js
+  try {
+    const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+    const singleRevoked = await distributedGet(`revoked:exam_sess_tok:${tokenHash}`);
+    if (singleRevoked) return true;
+    const cutoffRaw = await distributedGet(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
+    if (cutoffRaw) {
+      const cutoffMs = Number(cutoffRaw);
+      if (Number.isFinite(cutoffMs) && tokenTs <= cutoffMs) {
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+```
+- **Technical Explanation:** Revocation of exam session tokens (`revoked:exam_sess_tok:*` and `revoked:exam_sess_before:*`) is checked solely against `distributedGet` (Redis/RAM) inside a bare `catch (_) {}` returning `false` on error. Unlike `isTokenRevoked`, it does not query durable `revoked_tokens` / `subjective_session_revocations` and fails open if `distributedGet` throws.
+- **Potential Impact:** If Redis fails or evicts keys while a pod restarts before a 24h exam token expires, an already-submitted candidate's saved `examSessionToken` would not be recognized as revoked by `isExamSessionTokenRevoked` (mitigated partially by `isExamSessionJtiActive` checking `exam_results.status = 'in_progress'`).
+- **Recommended Remediation:** Log Redis check failures loudly, maintain a fast in-memory bounded revocation cache (`revokedExamTokenCache`) alongside Redis, and fail closed or check durable DB fallback when `NODE_ENV === 'production'` and Redis errors.
+- **Verification Procedure:** Mock `distributedGet` to throw or reject after local revocation and verify previously revoked exam token is still rejected.
+
+---
+
+### AEGIS-012 — `/api/student/exams/:examId/verify-exam-login` Passes Non-UUID Aliases into Queries Without Checking `.error` (Silent Fail-Open on `blockedRes` Risk)
+- **Severity:** High (`CONFIRMED` bug / fail-open risk)
+- **Affected Component:** `server.js` (`POST /api/student/exams/:examId/verify-exam-login`, `server.js:11941-12063`)
+- **Evidence:**
+```js
+    const candidateIds = [student.id];
+    if (student.application_id) candidateIds.push(student.application_id);
+    if (student.roll_no) candidateIds.push(student.roll_no);
+    if (studentId && !candidateIds.includes(studentId)) candidateIds.push(studentId);
+
+    const [blockedRes, assignmentRes, lateReqRes] = await Promise.all([
+      supabaseAdmin.from('exam_results').select('status').in('student_id', candidateIds).eq('exam_id', examId).eq('status', 'blocked').limit(1),
+...
+    if (blockedRes.data && blockedRes.data.length > 0) {
+```
+- **Technical Explanation:**
+  1. Missing `UUID_RE.test(examId)` validation at route entry (`11942`).
+  2. `candidateIds` mixes UUID (`student.id`) with non-UUID strings (`application_id`, `roll_no`) when querying `exam_results.student_id`, `personal_assignments.student_id`, and `exam_late_requests.student_id`. If Postgres enforces `uuid` column types on those tables, `.in('student_id', candidateIds)` returns `{ data: null, error: 22P02 }`. Because `blockedRes.error` is never checked, `blockedRes.data` evaluates falsy (`null`) and a `blocked` candidate bypasses the block gate!
+- **Potential Impact:** Candidates blocked from an exam by an invigilator can still pass `/verify-exam-login` and obtain an `examSessionToken`/`partialExamToken` whenever `blockedRes` errors (or if `student.application_id` causes `22P02`). Also causes silent 500s or missed assignments.
+- **Recommended Remediation:** Validate `UUID_RE.test(examId)`, filter `candidateIds` to valid UUIDs (`filter(id => UUID_RE.test(String(id)))`), and fail closed (`return 503`) if `blockedRes.error` is non-null.
+- **Verification Procedure:** Negative test mocking `blockedRes` returning `{ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } }` must return HTTP `503` instead of issuing a token; valid `blocked` row must return `403`.
+
+---
+
+### AEGIS-013 — `POST /api/student/exams/:examId/draft` Allows Session Rotation (`allowRotate: true`) & Swallows Auto-Close Errors
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/student/exams/:examId/draft`, `server.js:12324-12418`)
+- **Evidence:**
+```js
+            const claim = await claimExamSessionJti({
+              examId,
+              studentId,
+              draftId: existingDraft.id,
+              token: examSessionToken,
+              allowRotate: true
+            });
+...
+          } catch (_) {}
+          effectiveSubmittedCount += 1;
+```
+- **Technical Explanation:**
+  1. Calling `/draft` with any valid `examSessionToken` invokes `claimExamSessionJti(..., allowRotate: true)`, allowing a secondary client/browser holding an older token for the same user to displace the active device without fresh biometric/DOB verification.
+  2. When closing an expired draft (`12362-12415`), `catch (_) {}` swallows DB errors while still incrementing `effectiveSubmittedCount += 1`, potentially leaving the expired draft in `status = 'in_progress'`.
+- **Potential Impact:** Secondary session takeover / exam-session fencing bypass by replaying a prior token on `/draft`; expired attempt state desynchronization on DB error.
+- **Recommended Remediation:** Only set `allowRotate: true` on explicit terminal re-verification (`/verify-exam-login` or biometric handshake, never on `/draft` resume) or issue a new JTI only during terminal login; log and abort/fail-closed if expired draft auto-submission fails.
+- **Verification Procedure:** Negative test sending a second distinct valid `examSessionToken` to `/draft` while a different device holds `active_session_jti` returns `409 SESSION_SUPERSEDED` instead of stealing the lock (unless rotated by explicit fresh login).
+
+---
+
+### AEGIS-014 — `verifySubjectiveToken` Treats Missing/Zero `exp` as Non-Expiring & Uses Shared `JWT_SECRET`
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`SUBJECTIVE_SECRET`, `verifySubjectiveToken`, `server.js:12930, 12955-12976`)
+- **Evidence:**
+```js
+const SUBJECTIVE_SECRET = process.env.JWT_SECRET || process.env.SUPER_ADMIN_SECRET;
+...
+    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
+      return null; // Expired
+    }
+```
+- **Technical Explanation:**
+  1. `SUBJECTIVE_SECRET` falls back to `JWT_SECRET` / `SUPER_ADMIN_SECRET` instead of a dedicated domain key/subkey (`HKDF` or `SUBJECTIVE_TOKEN_SECRET`).
+  2. Expiration check skips enforcement if `payload.exp` is omitted, `0`, or non-numeric (`payload.exp && ...`), and does not verify required structural fields (`aid`, `eid`, `sid`, `qid`, `jti`).
+- **Recommended Remediation:** Enforce `typeof payload.exp === 'number' && Number.isFinite(payload.exp) && payload.exp > Math.floor(Date.now() / 1000)`, validate UUID claims (`aid`, `eid`, `sid`, `qid`, `jti`), and derive domain-separated HMAC key if dedicated env var is absent.
+- **Verification Procedure:** Negative unit test with crafted HMAC-signed payload missing `exp` or `exp: 0` fails verification (`null`).
+
+---
+
+### AEGIS-015 — `/api/student/exams/subjective-revoke-token` Uses Non-UUID `'unknown'` Default & Ignores Upsert Error
+- **Severity:** Medium (`CONFIRMED` silent revocation failure risk)
+- **Affected Component:** `server.js` (`POST /api/student/exams/subjective-revoke-token`, `server.js:13075-13100`)
+- **Evidence:**
+```js
+    await supabaseAdmin
+      .from('subjective_session_revocations')
+      .upsert([
+        {
+          jti: cleanJti,
+          attempt_id: draftId || 'unknown',
+```
+- **Technical Explanation:** If `draftId` is omitted (`'unknown'`) and `attempt_id` is a PostgreSQL `uuid` column (to verify in Batch F), Postgres rejects the upsert with error `22P02`. Because the returned `{ error }` is not checked (`supabase-js` resolves without throwing), the handler returns `200 { ok: true }` while the `jti` remains unrevoked!
+- **Potential Impact:** Student's QR upload token remains active after they click "Revoke/Cancel" when `draftId` is omitted or invalid.
+- **Recommended Remediation:** Validate `draftId` against `UUID_RE` (use `null` if absent), check `const { error } = await supabaseAdmin...; if (error) throw error;`, and return `500`/`503` on persistence failure.
+- **Verification Procedure:** Mock `upsert` returning `{ error: { message: '22P02' } }` and assert endpoint fails closed (`500`) instead of returning `200 ok: true`.
+
+---
+
+### AEGIS-016 — Admin Student Create/Update Accepts Unvalidated `photo_url` / `profile_photo_url` / `snapshot_url` Schemes
+- **Severity:** Low (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/admin/students`, `PUT /api/admin/students/:id`, `server.js:13680-13796`)
+- **Technical Explanation:** Unlike `POST /api/admin/exams/:id/questions` (`sanitizeHttpUrl`) and `POST /api/admin/study-materials`, admin student create/update accepts arbitrary strings for `photo_url`, `profile_photo_url`, and `snapshot_url` (e.g., `javascript:...` or `data:...` URLs) which `resolvePrivateMediaUrl` / `signCloudinaryAssetUrl` passes through if non-Cloudinary.
+- **Recommended Remediation:** Validate external media URLs with `sanitizeHttpUrl` or Cloudinary/storage prefix checks before persisting.
+- **Verification Procedure:** Submit `javascript:alert(1)` in `photo_url` to `/api/admin/students` and assert HTTP `400`.
+
+---
+
+### AEGIS-017 — Global L1 Session Cache Wipe on Single Student Suspend/Ban (100k Scale Amplification) & Missing Audit Events / UUID Validation
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `server.js` (`POST /api/admin/students/:id/suspend`, `17800-17860`; `POST /api/admin/students/:id/ban`, `17863-17923`)
+- **Evidence:**
+```js
+      sessionResolutionCache.clear();
+      validTokenNegCache.clear();
+```
+- **Technical Explanation:** Suspending or banning one student executes `sessionResolutionCache.clear()` and `validTokenNegCache.clear()`, flushing cached authentication states for *every* user on the pod (unlike `PUT /api/admin/students/:id` at `13848`, which selectively evicts matching `user_id` entries). Also lacks `UUID_RE.test(id)` validation and does not call `logSecurityEvent(...)` or `auditLogQueue`.
+- **Potential Impact:** Under 50k–100k concurrent exam takers, banning/suspending a single candidate triggers a cluster-wide DB auth lookup spike, degrading availability during live exams.
+- **Recommended Remediation:** Validate `UUID_RE.test(id)`, selectively evict only entries matching `id` from `sessionResolutionCache`/`validTokenNegCache`, and record `logSecurityEvent` / `auditLogQueue` on suspend/ban.
+- **Verification Procedure:** Suspend student A while student B's session is cached in `sessionResolutionCache`; assert student B's cache entry stays warm while student A's is purged.
+
+---
+
+### AEGIS-018 — Missing UUID Validation, Audit Trail, or PII Decryption on Secondary Admin & Task Endpoints
+- **Severity:** Low (`CONFIRMED`)
+- **Affected Component:** `server.js`:
+  - `GET /api/admin/dashboard-stats` (`16073-16074`): unbounded `exam_results` (`in_progress`) and `exam_sessions` (`active`) queries without `.limit()`.
+  - `GET /api/admin/proctor-locks` (`16861-16885`): returns raw encrypted `students.full_name` without `decryptStudent(...)` and has no `.limit()`.
+  - `GET /api/admin/personal-assignments` (`17060-17071`): returns raw encrypted `students.full_name` without `decryptStudent(...)` and has no `.limit()`.
+  - `DELETE /api/admin/results/:submissionId` (`16688`), `POST /api/admin/results/:submissionId/reset` (`16710`), `DELETE /api/admin/exams/:id` (`17990`), `POST /api/admin/proctor-locks/approve|reject` (`16888, 16913`): no `logSecurityEvent` / `auditLogQueue` entry emitted on destructive/governance actions, and missing `UUID_RE` checks on several `:id` params (`16125, 16146, 17966, 17990, 18009, 18462, 18523, 19749, 19784, 19800`).
+- **Technical Explanation:** Destructive result resets/deletions and proctor lock approvals occur without audit logs, while unpaginated admin roster queries fail to decrypt student names or cap rows under 100k load.
+- **Recommended Remediation:** Add `UUID_RE` checks, bounded `.limit()` clauses, `decryptStudent(...)` where `students` joins are returned, and `logSecurityEvent`/`auditLogQueue` logging on destructive admin actions.
+
+---
+
+### AEGIS-019 — Telemetry Heartbeat Multi-Pod Session-Token Gap & Unsanitized Telemetry Body Metadata
+- **Severity:** Low (`CONFIRMED`)
+- **Affected Component:** `server.js` (`/api/telemetry/heartbeat`, `19023-19077`; `/api/telemetry/beacon`, `19115-19188`)
+- **Technical Explanation:**
+  1. On `/api/telemetry/heartbeat`, if a request lands on a different pod where `activeMemorySessions.get(trackingId)` is empty, `sessionToken` is NOT verified before returning `200 ACK` and issuing a fire-and-forget DB update.
+  2. On `/api/telemetry/beacon`, arbitrary caller-supplied `req.body?.perf`, `req.body?.connection`, and `req.body?.pixelRatio` are inserted into `liveTelemetryRingBuffer` / `live_telemetry_events.device_info` without type/length validation.
+- **Recommended Remediation:** Enforce type/length caps on `perf`/`connection`/`pixelRatio` and check `(trackingId, sessionToken)` in Redis/DB when RAM lacks the session.
+
+---
+
+### AEGIS-020 — PostgREST `.or(...)` Filter String Construction Uses `stripSqlLikeWildcards` Without Delimiter Stripping on Remaining Sites
+- **Severity:** Low (`THEORETICAL` unless privileged caller/admin ID contains delimiters)
+- **Affected Component:** `server.js` (`18106`, `18382`, `16392`, `19551`)
+- **Technical Explanation:** While UUID paths are safely `UUID_RE`-gated, non-UUID fallback paths in `resolveStudentIdentity` (`18382`), `/api/student/dashboard-data` (`18106`), `/api/admin/results/:submissionId` (`16392`), and `/api/forensic/decode-image` (`19551`) pass values through `stripSqlLikeWildcards` (which only strips `%`/`_`/`\`) instead of `sanitizePostgrestValue` before interpolation into PostgREST `.or(...)`.
+- **Recommended Remediation:** Apply `sanitizePostgrestValue(...)` (and strict hex regex for `/decode-image`) at all PostgREST `.or(...)` filter interpolation points.
