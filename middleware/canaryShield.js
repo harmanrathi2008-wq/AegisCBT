@@ -7,6 +7,7 @@
  * wasting their resources while the real site remains unaffected.
  */
 
+import crypto from 'crypto';
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { banIpAddress, extractRealClientIp } from './blockManager.js';
 import { buildForbiddenHtmlPage } from './errorTemplates.js';
@@ -47,13 +48,14 @@ const ROGUE_SCRAPER_PATTERNS = /scrapy|wget|curl\/|python-requests|go-http-clien
  * Generates a fake AI-labyrinth page with random fake "data" to waste scraper resources.
  */
 function buildLabyrinthPage(req) {
+  const randomSlug = () => crypto.randomBytes(5).toString('hex');
   const fakeLinks = AI_LABYRINTH_PATHS
-    .map(p => `<li><a href="${p}/${Math.random().toString(36).slice(2)}">${p.slice(1)}-${Date.now()}</a></li>`)
+    .map(p => `<li><a href="${p}/${randomSlug()}">${p.slice(1)}-${Date.now()}</a></li>`)
     .join('\n');
 
   const fakeParagraphs = Array.from({ length: 12 }, (_, i) =>
     `<p>Section ${i + 1}: ${Array.from({ length: 30 }, () =>
-      Math.random().toString(36).slice(2)).join(' ')}</p>`
+      randomSlug()).join(' ')}</p>`
   ).join('\n');
 
   return `<!DOCTYPE html>
@@ -61,14 +63,14 @@ function buildLabyrinthPage(req) {
 <head>
   <meta name="robots" content="noindex, nofollow">
   <meta name="ai-training" content="disallowed">
-  <title>HRTA Data Archive — Page ${Math.floor(Math.random() * 9999)}</title>
+  <title>HRTA Data Archive — Page ${crypto.randomInt(1000, 9999)}</title>
 </head>
 <body>
   <h1>HRTA Content Repository</h1>
   ${fakeParagraphs}
   <h2>Related Resources</h2>
   <ul>${fakeLinks}</ul>
-  <!-- Generated: ${new Date().toISOString()} | Request: ${Math.random().toString(36).slice(2, 10)} -->
+  <!-- Generated: ${new Date().toISOString()} | Request: ${crypto.randomBytes(4).toString('hex')} -->
 </body>
 </html>`;
 }
@@ -112,7 +114,7 @@ export function hrtaCanaryTrapMiddleware(req, res, next) {
     if (acceptsHtml) {
       return res.status(403).send(buildForbiddenHtmlPage(req, 'Security Gateway Policy Violation — Honeypot Probing Blocked'));
     }
-    return res.status(403).json({ error: 'Access Denied', requestId: `HRTA-${Math.random().toString(36).substring(2, 8).toUpperCase()}` });
+    return res.status(403).json({ error: 'Access Denied', requestId: `HRTA-${crypto.randomBytes(4).toString('hex').toUpperCase()}` });
   }
 
   // ── 2. AI Labyrinth: Serve fake maze content to rogue scrapers ───────────────
@@ -128,7 +130,8 @@ export function hrtaCanaryTrapMiddleware(req, res, next) {
     const isRogue = ROGUE_SCRAPER_PATTERNS.test(ua) || !ua;
 
     if (isRogue) {
-      console.warn(`[HRTA AI Labyrinth] Rogue scraper trapped! IP: ${clientIp} UA: ${ua.slice(0, 80)}`);
+      const safeUa = String(ua || '').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 80);
+      console.warn(`[HRTA AI Labyrinth] Rogue scraper trapped! IP: ${clientIp} UA: ${safeUa}`);
       pushSecurityEvent({
         severity: 'medium',
         alert_type: 'AI_LABYRINTH_TRAP',

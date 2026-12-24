@@ -75,7 +75,7 @@ export function computePayloadObfuscationHeuristic(payloadStr) {
   if (specialRatio > 0.25 && sample.length > 60) score += 25;
   if (encodedHits >= 8) score += 20;
   if (entropy > 5.4 && sample.length > 120) score += 15;
-  if (/(\$\{.*\}|\{\{.*\}\}|__import__|eval\(|Function\(|fromCharCode)/i.test(sample)) score += 30;
+  if (/\$\{[^}]{1,120}\}|\{\{[^}]{1,120}\}\}|__import__|eval\(|Function\(|fromCharCode/i.test(sample)) score += 30;
   return Math.min(75, score);
 }
 

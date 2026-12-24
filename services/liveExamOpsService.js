@@ -6,6 +6,7 @@
  */
 
 import crypto from 'crypto';
+import { stripHtmlTagsForPlainText } from '../src/lib/htmlTagSanitizer.js';
 import {
   isRedisConfigured,
   distributedGetJson,
@@ -25,13 +26,7 @@ const localBroadcasts = new BoundedTtlCache({
 const ALLOWED_SEVERITIES = new Set(['info', 'warning', 'correction', 'urgent']);
 
 export function sanitizeBroadcastMessage(raw) {
-  let clean = String(raw || '');
-  let prev = '';
-  for (let pass = 0; pass < 10 && clean !== prev; pass += 1) {
-    prev = clean;
-    clean = clean.replace(/<[^>]*>/g, '');
-  }
-  return clean
+  return stripHtmlTagsForPlainText(raw)
     .replace(/[\u0000-\u001F\u007F<>]/g, '')
     .trim()
     .slice(0, 400);

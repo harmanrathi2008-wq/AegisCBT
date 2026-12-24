@@ -8,6 +8,7 @@
 
 import os from 'os';
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import {
   computeVoucherAnalytics,
   mergeAndFilterWebhookLogs
@@ -99,6 +100,7 @@ export function createAdminTelemetryRoutes(deps) {
   } = deps;
 
   const router = express.Router();
+  router.use(createModularRouterLimiter('admin_telemetry_router'));
 
   // 1. GET /api/admin/payments/webhook-logs — Raw Server Webhook Deliveries & Idempotency Replays
   router.get('/admin/payments/webhook-logs', verifyAdminJWT, requireSuperAdmin, async (req, res) => {

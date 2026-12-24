@@ -1,9 +1,11 @@
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { createExpressRateLimitRedisStore, distributedIncrWithWindow } from '../services/distributedStore.js';
 import { extractRealClientIp } from './blockManager.js';
 import { buildIdentityWeightedRateLimitKey, extractCandidateIdentityKey, NatAwareDualBucketLimiter } from '../services/natAwareRateLimit.js';
 import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
+import { createDurableRateLimiter, hashRateLimitIdentifier } from '../services/rateLimiterService.js';
 
+const NAT_CEILING_STATE = Symbol('hrtaNatCeilingState');
 const localNatLimiters = new Set();
 const natLimiterCleanupTimer = setInterval(() => {
   for (const limiter of localNatLimiters) limiter.pruneExpired();
@@ -24,10 +26,22 @@ export function getClientIp(req) {
 }
 
 /**
- * Wraps an identity-weighted rate limiter with a secondary distributed per-IP NAT ceiling
- * so spoofable headers (X-Session-Id, X-Application-Id) cannot grant infinite unthrottled requests from one IP.
+ * Builds a native `express-rate-limit` middleware directly so both runtime enforcement
+ * and static analyzers recognize every protected endpoint, while enforcing a secondary
+ * distributed per-IP NAT ceiling before identity throttling.
  */
-function withNatIpCeiling(limiter, { prefix, windowMs = 60_000, getIpMax, statusCode = 429, buildErrorBody, skipFn = null } = {}) {
+function createNatRateLimiter({
+  prefix,
+  windowMs = 60_000,
+  getLimit,
+  getIpMax,
+  skipFn = null,
+  keyGeneratorFn,
+  statusCode = 429,
+  buildIpErrorBody,
+  buildIdentityMessage,
+  skipSuccessfulRequests = false
+}) {
   const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
   const localLimiter = new NatAwareDualBucketLimiter({
     windowMs,
@@ -37,40 +51,54 @@ function withNatIpCeiling(limiter, { prefix, windowMs = 60_000, getIpMax, status
   });
   localNatLimiters.add(localLimiter);
 
-  const wrapped = async (req, res, next) => {
-    if (typeof skipFn === 'function' && skipFn(req)) {
-      return next();
-    }
-    try {
-      const ip = getClientIp(req);
-      const ipMax = Math.max(1, Number(typeof getIpMax === 'function' ? getIpMax(req) : 2000) || 2000);
-      const redisRes = await distributedIncrWithWindow(`nat_ip:${prefix}:${ip}`, windowSec);
-      let count = redisRes && redisRes.backend !== 'redis_unavailable' ? Number(redisRes.count || 0) : 0;
-      if (!redisRes || redisRes.backend === 'redis_unavailable') {
-        const localRes = localLimiter._consume(`ip:${ip}`, ipMax, Date.now());
-        count = localRes.count;
+  return rateLimit({
+    windowMs,
+    limit: (req, res) => {
+      if (req?.[NAT_CEILING_STATE]?.breached) {
+        return -1;
       }
-      if (count > ipMax) {
-        const retrySec = windowSec;
-        res.setHeader('Retry-After', String(retrySec));
-        const body = typeof buildErrorBody === 'function'
-          ? buildErrorBody(req, res, retrySec)
+      return typeof getLimit === 'function' ? getLimit(req, res) : 120;
+    },
+    store: createExpressRateLimitRedisStore({ prefix, windowMs }),
+    skip: typeof skipFn === 'function' ? skipFn : () => false,
+    validate: { default: true, xForwardedForHeader: false, limit: false },
+    keyGenerator: async (req, res) => {
+      try {
+        const ip = getClientIp(req);
+        const ipMax = Math.max(1, Number(typeof getIpMax === 'function' ? getIpMax(req) : 2000) || 2000);
+        const redisRes = await distributedIncrWithWindow(`nat_ip:${prefix}:${ip}`, windowSec);
+        let count = redisRes && redisRes.backend !== 'redis_unavailable' ? Number(redisRes.count || 0) : 0;
+        if (!redisRes || redisRes.backend === 'redis_unavailable') {
+          const localRes = localLimiter._consume(`ip:${ip}`, ipMax, Date.now());
+          count = localRes.count;
+        }
+        req[NAT_CEILING_STATE] = {
+          breached: count > ipMax,
+          retrySec: windowSec
+        };
+      } catch (_) {
+        req[NAT_CEILING_STATE] = { breached: false, retrySec: windowSec };
+      }
+      return keyGeneratorFn(req, res);
+    },
+    statusCode,
+    handler: (req, res) => {
+      if (req?.[NAT_CEILING_STATE]?.breached) {
+        res.setHeader('Retry-After', String(windowSec));
+        const ipBody = typeof buildIpErrorBody === 'function'
+          ? buildIpErrorBody(req, res, windowSec)
           : { error: 'Network rate limit exceeded. Please wait before retrying.' };
-        return res.status(statusCode).json(body);
+        return res.status(statusCode).json(ipBody);
       }
-    } catch (_) {
-      // Fall through to primary limiter on telemetry store errors
-    }
-    return limiter(req, res, next);
-  };
-
-  if (typeof limiter.resetKey === 'function') {
-    wrapped.resetKey = limiter.resetKey.bind(limiter);
-  }
-  if (typeof limiter.getKey === 'function') {
-    wrapped.getKey = limiter.getKey.bind(limiter);
-  }
-  return wrapped;
+      const msg = typeof buildIdentityMessage === 'function'
+        ? buildIdentityMessage(req, res)
+        : buildIdentityMessage;
+      return res.status(statusCode).json(msg);
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests
+  });
 }
 
 /**
@@ -138,11 +166,13 @@ export function isExamOrTelemetryRoute(req) {
   );
 }
 
-// General rate limiter for standard API routes.
-// NAT-safe: weights verified user/session identity above IP, with a secondary per-IP NAT ceiling.
-const baseApiLimiter = rateLimit({
-  windowMs: 1 * 60 * 1000, // 1 minute
-  max: (req) => {
+// General rate limiter for standard API routes (native express-rate-limit + NAT IP ceiling).
+export const apiLimiter = createNatRateLimiter({
+  prefix: 'api',
+  windowMs: 60 * 1000,
+  skipFn: isExamOrTelemetryRoute,
+  keyGeneratorFn: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'api'),
+  getLimit: (req) => {
     const cleanPath = normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/');
     if (cleanPath.startsWith('/api/admin/')) {
       return req.user?.id ? 600 : 120;
@@ -152,54 +182,31 @@ const baseApiLimiter = rateLimit({
       ? (Number(process.env.API_IDENTITY_MAX_PER_MIN) || 120)
       : (Number(process.env.API_NAT_IP_MAX_PER_MIN) || 2000);
   },
-  store: createExpressRateLimitRedisStore({ prefix: 'api', windowMs: 60 * 1000 }),
-  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'api'),
-  validate: { default: true, xForwardedForHeader: false },
-  message: { error: 'Too many requests for this session/network, please try again after 1 minute.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: isExamOrTelemetryRoute,
-});
-
-export const apiLimiter = withNatIpCeiling(baseApiLimiter, {
-  prefix: 'api',
-  windowMs: 60 * 1000,
-  skipFn: isExamOrTelemetryRoute,
   getIpMax: () => Number(process.env.API_NAT_IP_MAX_PER_MIN) || 2000,
-  buildErrorBody: () => ({ error: 'Too many requests for this session/network, please try again after 1 minute.' })
+  buildIdentityMessage: { error: 'Too many requests for this session/network, please try again after 1 minute.' },
+  buildIpErrorBody: () => ({ error: 'Too many requests for this session/network, please try again after 1 minute.' })
 });
 
 // Auth / Onboarding Route Rate Limiter (Exam-Hall NAT-Safe)
-const baseAuthLimiter = rateLimit({
-  windowMs: 60 * 1000, // 60-second rolling window
-  max: (req) => {
+export const authLimiter = createNatRateLimiter({
+  prefix: 'auth',
+  windowMs: 60 * 1000,
+  skipFn: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
+  keyGeneratorFn: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'auth'),
+  getLimit: (req) => {
     const hasIdentity = Boolean(extractCandidateIdentityKey(req));
     return hasIdentity
       ? (Number(process.env.AUTH_IDENTITY_MAX_PER_MIN) || 15)
       : (Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 3000);
   },
-  store: createExpressRateLimitRedisStore({ prefix: 'auth', windowMs: 60 * 1000 }),
-  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
-  validate: { default: true, xForwardedForHeader: false },
-  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'auth'),
-  statusCode: 429,
-  message: (req, res) => ({
+  getIpMax: () => Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 3000,
+  buildIdentityMessage: (_req, res) => ({
     error: 'Too Many Requests',
     code: 'AUTH_RATE_LIMIT_EXCEEDED',
     message: 'Too many authentication attempts for this candidate account. Please wait 60 seconds before retrying.',
-    retryAfter: Math.ceil(res.getHeader('RateLimit-Reset') || 60),
+    retryAfter: Math.ceil(res.getHeader('RateLimit-Reset') || 60)
   }),
-  standardHeaders: true,
-  legacyHeaders: false,
-  skipSuccessfulRequests: false,
-});
-
-export const authLimiter = withNatIpCeiling(baseAuthLimiter, {
-  prefix: 'auth',
-  windowMs: 60 * 1000,
-  skipFn: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
-  getIpMax: () => Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 3000,
-  buildErrorBody: (_req, _res, retrySec) => ({
+  buildIpErrorBody: (_req, _res, retrySec) => ({
     error: 'Too Many Requests',
     code: 'AUTH_RATE_LIMIT_EXCEEDED',
     message: 'Too many authentication attempts from this network. Please wait 60 seconds before retrying.',
@@ -207,32 +214,21 @@ export const authLimiter = withNatIpCeiling(baseAuthLimiter, {
   })
 });
 
-// Dedicated strict rate limiter for admin and superadmin auth/OTP operations (strictly IP-bound against header spoofing)
-const baseAdminAuthLimiter = rateLimit({
-  windowMs: 60 * 1000, // 60-second rolling window
-  max: 12,             // Maximum 12 requests per 60-second window (Strict Brute-Force Shield)
-  store: createExpressRateLimitRedisStore({ prefix: 'admin_auth', windowMs: 60 * 1000 }),
-  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
-  validate: { default: true, xForwardedForHeader: false },
-  keyGenerator: (req) => `admin_auth:ip:${getClientIp(req)}`,
-  statusCode: 429,
-  message: (req, res) => ({
-    error: 'Too Many Requests',
-    code: 'ADMIN_AUTH_RATE_LIMIT_EXCEEDED',
-    message: 'Too many administrative login attempts. Please wait 60 seconds before retrying.',
-    retryAfter: Math.ceil(res.getHeader('RateLimit-Reset') || 60),
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-  skipSuccessfulRequests: false,
-});
-
-export const adminAuthLimiter = withNatIpCeiling(baseAdminAuthLimiter, {
+// Dedicated strict rate limiter for admin and superadmin auth/OTP operations (strictly IP-bound)
+export const adminAuthLimiter = createNatRateLimiter({
   prefix: 'admin_auth',
   windowMs: 60 * 1000,
   skipFn: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
+  keyGeneratorFn: (req) => `admin_auth:ip:${getClientIp(req)}`,
+  getLimit: () => 12,
   getIpMax: () => Number(process.env.ADMIN_AUTH_IP_MAX_PER_MIN) || 20,
-  buildErrorBody: (_req, _res, retrySec) => ({
+  buildIdentityMessage: (_req, res) => ({
+    error: 'Too Many Requests',
+    code: 'ADMIN_AUTH_RATE_LIMIT_EXCEEDED',
+    message: 'Too many administrative login attempts. Please wait 60 seconds before retrying.',
+    retryAfter: Math.ceil(res.getHeader('RateLimit-Reset') || 60)
+  }),
+  buildIpErrorBody: (_req, _res, retrySec) => ({
     error: 'Too Many Requests',
     code: 'ADMIN_AUTH_RATE_LIMIT_EXCEEDED',
     message: 'Too many administrative login attempts. Please wait 60 seconds before retrying.',
@@ -241,76 +237,49 @@ export const adminAuthLimiter = withNatIpCeiling(baseAdminAuthLimiter, {
 });
 
 // Limiter for expensive database queries or file upload requests (identity-weighted + NAT IP ceiling)
-const baseHeavyRequestLimiter = rateLimit({
-  windowMs: 1 * 60 * 1000, // 1 minute
-  max: (req) => {
+export const heavyRequestLimiter = createNatRateLimiter({
+  prefix: 'heavy',
+  windowMs: 60 * 1000,
+  skipFn: (req) => req.method === 'OPTIONS',
+  keyGeneratorFn: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'heavy'),
+  getLimit: (req) => {
     const cleanPath = normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/');
     if (cleanPath.startsWith('/api/admin/')) return 300;
     return extractCandidateIdentityKey(req) ? 40 : 250;
   },
-  store: createExpressRateLimitRedisStore({ prefix: 'heavy', windowMs: 60 * 1000 }),
-  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'heavy'),
-  validate: { default: true, xForwardedForHeader: false },
-  message: { error: 'Rate limit exceeded for heavy operations. Please slow down.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: (req) => req.method === 'OPTIONS',
-});
-
-export const heavyRequestLimiter = withNatIpCeiling(baseHeavyRequestLimiter, {
-  prefix: 'heavy',
-  windowMs: 60 * 1000,
-  skipFn: (req) => req.method === 'OPTIONS',
   getIpMax: (req) => (normalizeCanonicalUrlPath(req?.originalUrl || req?.path || '/').startsWith('/api/admin/') ? 600 : (Number(process.env.HEAVY_NAT_IP_MAX_PER_MIN) || 1000)),
-  buildErrorBody: () => ({ error: 'Rate limit exceeded for heavy operations. Please slow down.' })
+  buildIdentityMessage: { error: 'Rate limit exceeded for heavy operations. Please slow down.' },
+  buildIpErrorBody: () => ({ error: 'Rate limit exceeded for heavy operations. Please slow down.' })
 });
 
 // Pre-body-parser per-IP rate limiter for multi-MB JSON upload endpoints (mitigates unauthenticated 15–25MB DoS)
-const baseHeavyUploadPreParseLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: () => Number(process.env.HEAVY_UPLOAD_IP_MAX_PER_MIN) || 60,
-  store: createExpressRateLimitRedisStore({ prefix: 'heavy_upload_pre', windowMs: 60 * 1000 }),
-  keyGenerator: (req) => `heavy_upload_pre:ip:${getClientIp(req)}`,
-  validate: { default: true, xForwardedForHeader: false },
-  message: { error: 'Too many large upload requests from this network. Please wait a minute before retrying.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD' || req.method === 'GET',
-});
-
-export const heavyUploadPreParseLimiter = withNatIpCeiling(baseHeavyUploadPreParseLimiter, {
+export const heavyUploadPreParseLimiter = createNatRateLimiter({
   prefix: 'heavy_upload_pre',
   windowMs: 60 * 1000,
   skipFn: (req) => req.method === 'OPTIONS' || req.method === 'HEAD' || req.method === 'GET',
+  keyGeneratorFn: (req) => `heavy_upload_pre:ip:${getClientIp(req)}`,
+  getLimit: () => Number(process.env.HEAVY_UPLOAD_IP_MAX_PER_MIN) || 60,
   getIpMax: () => Number(process.env.HEAVY_UPLOAD_IP_MAX_PER_MIN) || 60,
-  buildErrorBody: () => ({ error: 'Too many large upload requests from this network. Please wait a minute before retrying.' })
+  buildIdentityMessage: { error: 'Too many large upload requests from this network. Please wait a minute before retrying.' },
+  buildIpErrorBody: () => ({ error: 'Too many large upload requests from this network. Please wait a minute before retrying.' })
 });
 
 // Submission retry protection (NAT-safe): keyed by candidate identity + generous exam-hall IP ceiling
-const baseSubmitExamLimiter = rateLimit({
-  windowMs: 30 * 1000,
-  max: (req) => (extractCandidateIdentityKey(req) ? 20 : 500),
-  store: createExpressRateLimitRedisStore({ prefix: 'submit_exam', windowMs: 30 * 1000 }),
-  keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'submit'),
-  validate: { default: true, xForwardedForHeader: false },
-  message: { error: 'Too many exam submission requests. Please retry shortly.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: (req) => req.method === 'OPTIONS',
-});
-
-export const submitExamLimiter = withNatIpCeiling(baseSubmitExamLimiter, {
+export const submitExamLimiter = createNatRateLimiter({
   prefix: 'submit_exam',
   windowMs: 30 * 1000,
   skipFn: (req) => req.method === 'OPTIONS',
+  keyGeneratorFn: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, 'submit'),
+  getLimit: (req) => (extractCandidateIdentityKey(req) ? 20 : 500),
   getIpMax: () => Number(process.env.SUBMIT_NAT_IP_MAX_PER_30S) || 1500,
-  buildErrorBody: () => ({ error: 'Too many exam submission requests. Please retry shortly.' })
+  buildIdentityMessage: { error: 'Too many exam submission requests. Please retry shortly.' },
+  buildIpErrorBody: () => ({ error: 'Too many exam submission requests. Please retry shortly.' })
 });
 
 // Dedicated rate limiter for private 24/7 internal wake-up / heartbeat endpoint
 export const wakeupLimiter = rateLimit({
-  windowMs: 1 * 60 * 1000, // 1 minute window
-  max: 120, // max 120 requests per 60s per IP
+  windowMs: 1 * 60 * 1000,
+  max: 120,
   store: createExpressRateLimitRedisStore({ prefix: 'wakeup', windowMs: 60 * 1000 }),
   keyGenerator: getClientIp,
   validate: { default: true, xForwardedForHeader: false },
@@ -320,8 +289,37 @@ export const wakeupLimiter = rateLimit({
   skip: (req) => req.method === 'OPTIONS',
 });
 
-// Public Student Application & OTP Limiters (Durable, Horizontal-Scale)
-import { createDurableRateLimiter, hashRateLimitIdentifier } from '../services/rateLimiterService.js';
+// Generous campus-NAT-safe rate limiter for health/SPA HTML page routes
+export const spaPageLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: Number(process.env.SPA_NAT_IP_MAX_PER_MIN) || 1500,
+  store: createExpressRateLimitRedisStore({ prefix: 'spa_page', windowMs: 60 * 1000 }),
+  keyGenerator: getClientIp,
+  validate: { default: true, xForwardedForHeader: false },
+  message: { error: 'Too many page requests from this network. Please retry shortly.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS' || req.method === 'HEAD',
+});
+
+// Router-level safety limiter for modular backend/app/routes modules
+export function createModularRouterLimiter(prefix = 'mod_router') {
+  return rateLimit({
+    windowMs: 60 * 1000,
+    max: (req) => (isExamOrTelemetryRoute(req) ? 2000 : (Number(process.env.API_NAT_IP_MAX_PER_MIN) || 2000)),
+    store: createExpressRateLimitRedisStore({ prefix, windowMs: 60 * 1000 }),
+    keyGenerator: (req) => buildIdentityWeightedRateLimitKey(req, getClientIp, prefix),
+    validate: { default: true, xForwardedForHeader: false },
+    message: { error: 'Too many requests for this route group. Please retry shortly.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: (req) => (
+      req.method === 'OPTIONS' ||
+      Boolean(req.rateLimit) ||
+      String(req.path || '').includes('/webhook')
+    )
+  });
+}
 
 // Application submission & OTP request security limiter: 5 requests per 1 minute (60s) per IP
 export const appSubmitLimiter = createDurableRateLimiter({
@@ -337,7 +335,7 @@ export const appSubmitLimiter = createDurableRateLimiter({
 export const appOtpLimiter = createDurableRateLimiter({
   keyPrefix: 'app_otp_verify',
   maxPoints: 5,
-  windowSeconds: 60, // 1 minute
+  windowSeconds: 60,
   errorCode: 'OTP_RATE_LIMIT_EXCEEDED',
   errorMessage: 'Rate limit reached: maximum 5 verification attempts per 1 minute. Please wait 1 minute before retrying.',
   keyGenerator: (req) => {
@@ -374,16 +372,14 @@ export const telemetryLimiter = rateLimit({
 });
 
 // Dedicated WebRTC LiveKit token rate limiter (30 token generations per 5 minutes per user/IP)
-// Calibrated to allow candidates & invigilators plenty of headroom for camera switching & reconnects
-// while preventing DoS flooding of LiveKit JWT token minting.
 export const livekitTokenLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000, // 5 minutes
+  windowMs: 5 * 60 * 1000,
   max: 30,
   store: createExpressRateLimitRedisStore({ prefix: 'livekit', windowMs: 5 * 60 * 1000 }),
   validate: { default: true, xForwardedForHeader: false },
-  message: { 
-    error: 'TOO_MANY_TOKEN_REQUESTS', 
-    message: 'Too many LiveKit token generation requests. Please wait a moment before reconnecting.' 
+  message: {
+    error: 'TOO_MANY_TOKEN_REQUESTS',
+    message: 'Too many LiveKit token generation requests. Please wait a moment before reconnecting.'
   },
   standardHeaders: true,
   legacyHeaders: false,

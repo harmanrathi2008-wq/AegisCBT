@@ -4,6 +4,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import { getPublicBrandingConfig } from '../../../services/brandingService.js';
 import { outboundWebhookManager, ALLOWED_WEBHOOK_EVENTS } from '../../../services/outboundWebhookService.js';
 import { parseAndValidateStudentsCsv, parseAndValidateQuestionsCsv } from '../../../services/bulkImportService.js';
@@ -28,6 +29,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
   } = deps;
 
   const router = express.Router();
+  router.use(createModularRouterLimiter('admin_export_router'));
 
   // INSTITUTIONAL DATA EXPORT & BACKUP SNAPSHOT ROUTES
   router.get('/admin/export/snapshot', verifyAdminJWT, requireSuperAdmin, heavyRequestLimiter, async (req, res) => {

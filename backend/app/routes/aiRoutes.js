@@ -5,6 +5,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import crypto from 'crypto';
 import axios from 'axios';
 import { v2 as cloudinary } from 'cloudinary';
@@ -48,6 +49,7 @@ import {
 } from '../services/ai/aiQuotaService.js';
 
 const router = express.Router();
+router.use(createModularRouterLimiter('ai_router'));
 const _consumedAiTurnstileTokens = new Map();
 const aiTurnstileReplayCleanupTimer = setInterval(() => {
   const now = Date.now();

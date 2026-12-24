@@ -6,6 +6,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import { withDistributedLock } from '../../../services/distributedStore.js';
 import {
   UNIFORM_VOUCHER_ERROR,
@@ -53,6 +54,7 @@ export function createPaymentRoutes(deps) {
   } = paymentFlow;
 
   const router = express.Router();
+  router.use(createModularRouterLimiter('payment_router'));
 
   function collectCandidateStudentUuids(authId, student) {
     return Array.from(new Set(

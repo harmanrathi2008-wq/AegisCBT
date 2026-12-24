@@ -112,7 +112,7 @@ export default function ExecutiveAccess() {
       if (window.turnstile) {
         try {
           if (turnstileWidgetId.current !== null && container.childElementCount > 0) return;
-          container.innerHTML = '';
+          container.replaceChildren();
           turnstileTokenRef.current = '';
           turnstileWidgetId.current = window.turnstile.render('#turnstile-executive-container', {
             sitekey: siteKey,

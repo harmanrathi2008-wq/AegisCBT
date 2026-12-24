@@ -5,6 +5,7 @@
 
 import crypto from 'crypto';
 import path from 'path';
+import { isUnsafeUriAttributeValue, runLinearTagSanitizer } from '../src/lib/htmlTagSanitizer.js';
 
 const ADMIN_ROLES = new Set(['admin', 'super_admin', 'superadmin', 'master']);
 
@@ -1032,20 +1033,31 @@ export function sanitizeStudentForPublicReview(student) {
  * Strips executable HTML vectors (<script>, <iframe>, <object>, <embed>, event handlers,
  * javascript:/vbscript:/data: URLs) from admin-composed email HTML while keeping rich formatting.
  */
+const EMAIL_FORBIDDEN_CONTAINER_TAGS = new Set([
+  'script', 'iframe', 'object', 'embed', 'applet', 'base', 'meta', 'link', 'form', 'svg', 'style'
+]);
+const EMAIL_URL_ATTRS = new Set(['href', 'src', 'action', 'background']);
+
 export function sanitizeEmailHtmlBody(html) {
   if (!html || typeof html !== 'string') return '';
-  let out = String(html);
-  let prev = '';
-  for (let pass = 0; pass < 10 && out !== prev; pass += 1) {
-    prev = out;
-    out = out
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '')
-      .replace(/<(?:iframe|object|embed|applet|base|meta|link|form|svg|style)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|base|meta|link|form|svg|style)[^>]*>/gi, '')
-      .replace(/<\/?(?:script|iframe|object|embed|applet|base|meta|link|form|svg|style)\b[^>]*>/gi, '')
-      .replace(/(?:^|[\s/])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, ' ')
-      .replace(/(href|src|action|background)\s*=\s*(["']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"'\s>]*\2/gi, '$1="#"');
-  }
-  return out;
+  return runLinearTagSanitizer(html, {
+    containerTags: EMAIL_FORBIDDEN_CONTAINER_TAGS,
+    allowLeadingWhitespace: true,
+    transformAttributes: (_tagName, attrs) => {
+      const safe = [];
+      for (const attr of attrs) {
+        if (/^on[a-z]+$/i.test(attr.lowerName)) {
+          continue;
+        }
+        if (EMAIL_URL_ATTRS.has(attr.lowerName) && isUnsafeUriAttributeValue(attr.rawVal, { allowProtocolRelative: true })) {
+          safe.push({ ...attr, hasValue: true, quote: '"', rawVal: '#' });
+          continue;
+        }
+        safe.push(attr);
+      }
+      return safe;
+    }
+  });
 }
 
 /**

@@ -20,7 +20,7 @@ import { spawn } from 'child_process'
 import geoip from 'geoip-lite'
 import { configureSecurityHeaders, markCloudflareEdgeHeaders } from './middleware/securityHeaders.js'
 import { firewallMiddleware, invalidateFirewallCache, getFirewallStats } from './middleware/firewall.js'
-import { apiLimiter, authLimiter, adminAuthLimiter, heavyRequestLimiter, heavyUploadPreParseLimiter, submitExamLimiter, wakeupLimiter, appSubmitLimiter, appOtpLimiter, livekitTokenLimiter, cspReportLimiter, telemetryLimiter, getClientIp } from './middleware/rateLimiters.js'
+import { apiLimiter, authLimiter, adminAuthLimiter, heavyRequestLimiter, heavyUploadPreParseLimiter, submitExamLimiter, wakeupLimiter, spaPageLimiter, appSubmitLimiter, appOtpLimiter, livekitTokenLimiter, cspReportLimiter, telemetryLimiter, getClientIp } from './middleware/rateLimiters.js'
 import { enqueueNotification, startOutboxWorker, stopOutboxWorker } from './services/notificationOutboxService.js'
 import { isOpenPublishedExamFallbackAllowed } from './services/examAccessFallback.js'
 import { getGlobalPolicy, resolveMultiBatchPolicy, getEffectivePolicyForStudent, invalidateAccessPolicyCache } from './services/accessPolicyService.js'
@@ -563,7 +563,7 @@ const examSubmitDurationBounds = [100, 250, 500, 1000, Infinity];
 const escapeMetricLabel = (value) => String(value || '').replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', ' ');
 
 // Health probes deliberately bypass host locking and app/database-dependent middleware.
-app.get('/healthz', (req, res) => {
+app.get('/healthz', spaPageLimiter, (req, res) => {
   const serverTimeMs = Date.now();
   res.setHeader('X-Server-Time-Ms', String(serverTimeMs));
   return res.status(200).json({ status: 'alive', timestamp: serverTimeMs });
@@ -591,7 +591,7 @@ async function isDatabaseReadyForTraffic() {
   })();
   return readinessDatabaseCheck;
 }
-app.get('/readyz', async (req, res) => {
+app.get('/readyz', spaPageLimiter, async (req, res) => {
   const dbReady = !isShuttingDown && await isDatabaseReadyForTraffic();
   if (isShuttingDown || !dbReady) {
     res.setHeader('Retry-After', '5');
@@ -622,7 +622,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get('/internal/metrics', (req, res) => {
+app.get('/internal/metrics', wakeupLimiter, (req, res) => {
   const expected = String(process.env.METRICS_ACCESS_TOKEN || '').trim();
   const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   const supplied = String(req.headers['x-metrics-token'] || auth).trim();
@@ -744,7 +744,7 @@ Canonical: ${CANONICAL_FRONTEND_ORIGIN}/.well-known/security.txt
 Policy: ${CANONICAL_FRONTEND_ORIGIN}/security
 `;
 
-app.get(['/.well-known/security.txt', '/security.txt'], (req, res) => {
+app.get(['/.well-known/security.txt', '/security.txt'], wakeupLimiter, (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   return res.send(SECURITY_TXT_CONTENT);
 });
@@ -794,14 +794,14 @@ app.get('/hrta-bimi-logo.svg', wakeupLimiter, (req, res) => {
 app.use(serverSideOriginValidation);
 
 // Public Wakeup / Health Check Endpoint for Browser Login Warmup & System Health
-app.get(['/health', '/wakeup', '/api/health', '/api/wakeup', '/api/student/wakeup'], (req, res) => {
+app.get(['/health', '/wakeup', '/api/health', '/api/wakeup', '/api/student/wakeup'], spaPageLimiter, (req, res) => {
   const status = isShuttingDown ? 503 : 200;
   if (isShuttingDown) res.setHeader('Retry-After', '5');
   return res.status(status).json({ status: isShuttingDown ? 'shutting_down' : 'online', timestamp: Date.now(), service: 'HRTA_SOVEREIGN_SYSTEM' });
 });
 
 // Dedicated Dual-Factor Secret-Gated 24/7 Keep-Alive Endpoint (For Cron-Job.org / UptimeRobot)
-app.get(['/api/keepalive', '/internal/system/ping'], (req, res) => {
+app.get(['/api/keepalive', '/internal/system/ping'], wakeupLimiter, (req, res) => {
   const urlKey = String(req.query.key || '');
   const headerKey = String(req.headers['x-cron-agent-secret'] || '');
 
@@ -1708,7 +1708,8 @@ async function runGroqAppSecPass(modelName, item) {
   if (!aiService?.groqClient) return null;
   try {
     const safeSample = String(item.sample || '')
-      .replace(/<\/UNTRUSTED_PAYLOAD_DATA>/gi, '')
+      .split('<').join('‹')
+      .split('>').join('›')
       .slice(0, 1000);
     const completion = await aiService.groqClient.chat.completions.create({
       model: modelName,
@@ -2044,11 +2045,21 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
         ...(includeDetails ? { target: null } : {})
       };
     }
-    let httpProbeUrl = rawUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
-    let targetHost = null;
+    let parsed;
     try {
-      const parsed = new URL(httpProbeUrl);
+      const normalizedProtoUrl = rawUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+      parsed = new URL(normalizedProtoUrl);
       targetHost = parsed.host;
+      if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
+        throw new Error('HTTPS required for LiveKit SFU probe in production');
+      }
+      if (!['https:', 'http:'].includes(parsed.protocol) || isPrivateOrReservedIp(parsed.hostname)) {
+        throw new Error('Blocked private or unsafe LiveKit probe target');
+      }
+      const dnsRecords = await resolveSafePublicDnsRecords(parsed.hostname);
+      if (!dnsRecords || dnsRecords.length === 0) {
+        throw new Error('LiveKit probe DNS safety check failed');
+      }
       httpProbeUrl = `${parsed.origin}/`;
     } catch (_) {
       return {
@@ -2058,13 +2069,14 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
         status: 'outage',
         configured: true,
         latencyMs: 0,
-        message: 'Invalid LIVEKIT_URL format.',
+        message: 'Invalid or unsafe LIVEKIT_URL format.',
         ...(includeDetails ? { target: null } : {})
       };
     }
     try {
       const resp = await fetch(httpProbeUrl, {
         method: 'GET',
+        redirect: 'error',
         signal: AbortSignal.timeout(4000)
       });
       const latencyMs = Date.now() - t0;
@@ -4305,7 +4317,8 @@ async function verifyTurnstileToken(req, res, next) {
     }
 
     if (!token) {
-      console.warn('[Security Shield] Turnstile verification token missing on URL:', req.originalUrl);
+      const safeReqUrl = String(req.originalUrl || '/').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 200);
+      console.warn('[Security Shield] Turnstile verification token missing on URL:', safeReqUrl);
       return res.status(403).json({ 
         error: 'Security Verification Required', 
         message: 'Security challenge verification required. Please complete Cloudflare Turnstile.',
@@ -4320,7 +4333,7 @@ async function verifyTurnstileToken(req, res, next) {
       ? Boolean(await distributedGetJson(`turnstile:used:${tokenHash}`))
       : false;
     if (isLocallyConsumed || isDistributedConsumed) {
-      console.warn('[Security Shield] Turnstile token replay detected:', token.substring(0, 16));
+      console.warn('[Security Shield] Turnstile token replay detected, hash prefix:', tokenHash.slice(0, 12));
       return res.status(403).json({
         error: 'Security Challenge Expired',
         message: 'Security challenge token already consumed. Please solve the challenge again.',
@@ -4343,6 +4356,8 @@ async function verifyTurnstileToken(req, res, next) {
       params.toString(),
       {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        maxRedirects: 0,
+        proxy: false,
         timeout: 8000
       }
     );
@@ -4411,7 +4426,7 @@ async function verifyTurnstileServerSide(token, clientIp) {
     const response = await axios.post(
       'https://challenges.cloudflare.com/turnstile/v0/siteverify',
       params.toString(),
-      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 8000 }
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, maxRedirects: 0, proxy: false, timeout: 8000 }
     );
 
     const outcome = response.data;
@@ -5682,7 +5697,8 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
         expiresInMinutes: 5
       });
     } catch (otpDbErr) {
-      console.warn('[Student OTP] DB persistent storage warning for key:', String(key), otpDbErr.message);
+      const safeOtpKey = String(key || '').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 80);
+      console.warn('[Student OTP] DB persistent storage warning for key:', safeOtpKey, otpDbErr.message);
     }
 
     otpStore.set(key, {
@@ -6957,18 +6973,41 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       }
     }
 
-    // 3c. DNS-Rebinding Guard & Canonical Origin Construction (never pass untrusted host/port into upstream fetch)
-    let upstreamFetchUrl = '';
+    // 3c. DNS-Rebinding Guard & Canonical Origin Construction (never pass user-tainted host/URL into axios)
+    const buildSafeAssetRelativePath = (rawPathname) => {
+      const parts = String(rawPathname || '').split('/').filter(Boolean);
+      if (parts.length === 0 || parts.length > 32) return null;
+      const safeParts = [];
+      for (const rawSeg of parts) {
+        let decoded = rawSeg;
+        try {
+          decoded = decodeURIComponent(rawSeg);
+        } catch (_) {
+          return null;
+        }
+        if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('\\') || decoded.includes('\0') || decoded.includes('@')) {
+          return null;
+        }
+        const m = decoded.match(/^[A-Za-z0-9._~,-]+$/);
+        if (!m) return null;
+        safeParts.push(encodeURIComponent(m[0]));
+      }
+      return `/${safeParts.join('/')}`;
+    };
+
+    let upstreamBaseOrigin = '';
+    let upstreamRelativeTarget = '';
+    let upstreamHostnameForDns = '';
     let pinnedDnsRecords = null;
     if (isCloudinary) {
-      upstreamFetchUrl = await resolvePrivateMediaUrl(canonicalCloudinaryUrl, {
+      const signedCloudinaryUrl = await resolvePrivateMediaUrl(canonicalCloudinaryUrl, {
         cloudinaryClient: cloudinary,
         supabaseAdmin,
-        cloudName: configuredCloud,
+        cloudName: process.env.CLOUDINARY_CLOUD_NAME,
         ttlSeconds: 300,
         onlyPrivateCloudinary: true
       });
-      const resolvedParsed = new URL(upstreamFetchUrl);
+      const resolvedParsed = new URL(signedCloudinaryUrl);
       if (
         resolvedParsed.hostname.toLowerCase() !== 'res.cloudinary.com' ||
         resolvedParsed.protocol !== 'https:' ||
@@ -6978,47 +7017,74 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       ) {
         return res.status(403).json({ error: 'Resolved upstream Cloudinary host rejected' });
       }
-      pinnedDnsRecords = await resolveSafePublicDnsRecords(resolvedParsed.hostname);
+      const safeCloudPath = buildSafeAssetRelativePath(resolvedParsed.pathname);
+      if (!safeCloudPath) {
+        return res.status(403).json({ error: 'Malformed upstream Cloudinary path rejected' });
+      }
+      const safeSearch = new URLSearchParams(resolvedParsed.search).toString();
+      upstreamBaseOrigin = 'https://res.cloudinary.com';
+      upstreamHostnameForDns = 'res.cloudinary.com';
+      upstreamRelativeTarget = safeSearch ? `${safeCloudPath}?${safeSearch}` : safeCloudPath;
+      pinnedDnsRecords = await resolveSafePublicDnsRecords('res.cloudinary.com');
       if (!pinnedDnsRecords) {
         return res.status(403).json({ error: 'Upstream DNS verification failed' });
       }
     } else if (isConfiguredDomain) {
-      const safeDomainHost = isExactPrimaryHost ? canonicalRoot : hostname;
-      const cleanPath = String(parsed.pathname || '').replace(/\/{2,}/g, '/');
-      upstreamFetchUrl = `https://${safeDomainHost}${cleanPath}`;
+      let safeDomainHost = '';
+      if (isExactPrimaryHost) {
+        safeDomainHost = canonicalRoot;
+      } else if (isTrustedSubdomainHost && canonicalRoot) {
+        const prefixLabels = hostname.slice(0, -canonicalRoot.length - 1).split('.').filter(Boolean);
+        const validatedLabels = prefixLabels.map((lbl) => (/^[a-z0-9-]+$/.test(lbl) ? lbl : null));
+        if (validatedLabels.length > 0 && validatedLabels.every(Boolean)) {
+          safeDomainHost = `${validatedLabels.join('.')}.${canonicalRoot}`;
+        }
+      }
+      const safeDomainPath = buildSafeAssetRelativePath(parsed.pathname);
+      if (!safeDomainHost || !safeDomainPath) {
+        return res.status(403).json({ error: 'Invalid configured upstream media path or host' });
+      }
+      upstreamBaseOrigin = `https://${safeDomainHost}`;
+      upstreamHostnameForDns = safeDomainHost;
+      upstreamRelativeTarget = safeDomainPath;
       pinnedDnsRecords = await resolveSafePublicDnsRecords(safeDomainHost);
       if (!pinnedDnsRecords) {
         return res.status(403).json({ error: 'Upstream DNS resolution blocked' });
       }
     } else if (isLocalDev) {
-      const cleanPath = String(parsed.pathname || '').replace(/\/{2,}/g, '/').replace(/\.\./g, '');
-      upstreamFetchUrl = `http://127.0.0.1:${localPort}${cleanPath}`;
+      const safeLocalPath = buildSafeAssetRelativePath(parsed.pathname);
+      if (!safeLocalPath) {
+        return res.status(403).json({ error: 'Invalid local dev media path' });
+      }
+      upstreamBaseOrigin = `http://127.0.0.1:${localPort}`;
+      upstreamHostnameForDns = '127.0.0.1';
+      upstreamRelativeTarget = safeLocalPath;
       pinnedDnsRecords = [{ address: '127.0.0.1', family: 4 }];
     }
 
-    if (!upstreamFetchUrl) {
+    if (!upstreamBaseOrigin || !upstreamRelativeTarget || !upstreamRelativeTarget.startsWith('/')) {
       return res.status(403).json({ error: 'Unable to construct safe upstream asset URL' });
     }
 
     // 4. Pin the socket to the exact public DNS answers checked above. This keeps
     // the validated hostname in the URL for TLS/Host checks while preventing a
     // second resolver lookup from rebinding it to a private address.
-    const requestUrl = new URL(upstreamFetchUrl);
-    const pinnedLookup = createPinnedDnsLookup(requestUrl.hostname, pinnedDnsRecords, {
+    const pinnedLookup = createPinnedDnsLookup(upstreamHostnameForDns, pinnedDnsRecords, {
       allowPrivate: isLocalDev
     });
-    const pinnedAgent = requestUrl.protocol === 'https:'
+    const pinnedAgent = upstreamBaseOrigin.startsWith('https://')
       ? new https.Agent({ lookup: pinnedLookup, keepAlive: false })
       : new http.Agent({ lookup: pinnedLookup, keepAlive: false });
     let upstream;
     try {
-      upstream = await axios.get(upstreamFetchUrl, {
+      upstream = await axios.get(upstreamRelativeTarget, {
+        baseURL: upstreamBaseOrigin,
         responseType: 'stream',
         timeout: 15000,
         maxRedirects: 0,
         proxy: false,
-        httpsAgent: requestUrl.protocol === 'https:' ? pinnedAgent : undefined,
-        httpAgent: requestUrl.protocol === 'http:' ? pinnedAgent : undefined,
+        httpsAgent: upstreamBaseOrigin.startsWith('https://') ? pinnedAgent : undefined,
+        httpAgent: upstreamBaseOrigin.startsWith('http://') ? pinnedAgent : undefined,
         maxContentLength: 30 * 1024 * 1024, // 30 MB max payload to prevent DoS
         headers: {
           'User-Agent': 'HRTA-Asset-Shield/2.0'
@@ -14407,7 +14473,7 @@ app.get('/api/admin/applications', verifyAdminJWT, requireSuperAdmin, async (req
     }
 
     if (q && String(q).trim()) {
-      const searchTerm = stripSqlLikeWildcards(String(q).trim()).slice(0, 120);
+      const searchTerm = sanitizePostgrestValue(stripSqlLikeWildcards(String(q).trim())).replace(/\./g, '').slice(0, 120);
       if (searchTerm) {
         query = query.or(`full_name.ilike.%${searchTerm}%,email.ilike.%${searchTerm}%,phone.ilike.%${searchTerm}%,application_no.ilike.%${searchTerm}%`);
       }
@@ -15172,9 +15238,16 @@ app.post('/api/admin/rotate-keys', verifyAdminJWT, requireSuperAdmin, requireSte
 app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
   const hasNpmLock = fs.existsSync(path.resolve('package-lock.json'));
 
-  const runAudit = () => new Promise((resolve) => {
+  const spawnNpmNoShell = (npmArgs, timeoutMs) => {
     const isWindows = process.platform === 'win32';
-    const cmd = isWindows ? 'npm.cmd' : 'npm';
+    const npmCliJs = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (isWindows && fs.existsSync(npmCliJs)) {
+      return spawn(process.execPath, [npmCliJs, ...npmArgs], { timeout: timeoutMs, shell: false });
+    }
+    return spawn('npm', npmArgs, { timeout: timeoutMs, shell: false });
+  };
+
+  const runAudit = () => new Promise((resolve) => {
     const args = ['audit', '--json'];
 
     if (!hasNpmLock) {
@@ -15182,7 +15255,7 @@ app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuper
     }
 
     try {
-      const proc = spawn(cmd, args, { timeout: 12000, shell: isWindows });
+      const proc = spawnNpmNoShell(args, 12000);
       let stdout = '';
       let stderr = '';
       proc.stdout?.on('data', (data) => { stdout += data.toString(); });
@@ -15230,11 +15303,9 @@ app.post('/api/admin/security/run-dependency-scan', verifyAdminJWT, requireSuper
 
   const runOutdated = () => new Promise((resolve) => {
     if (!hasNpmLock) return resolve([]);
-    const isWindows = process.platform === 'win32';
-    const cmd = isWindows ? 'npm.cmd' : 'npm';
     const args = ['outdated', '--json'];
     try {
-      const proc = spawn(cmd, args, { timeout: 8000, shell: isWindows });
+      const proc = spawnNpmNoShell(args, 8000);
       let stdout = '';
       proc.stdout?.on('data', (data) => { stdout += data.toString(); });
       proc.on('error', () => resolve([]));
@@ -21577,12 +21648,12 @@ if (process.env.NODE_ENV !== 'production') {
     console.warn('[Vite Dev Middleware] Falling back to static dist/:', viteErr.message);
     if (existsSync(distDir)) {
       app.use(express.static(distDir, { index: false }));
-      app.get('*', sendNonceInjectedDistHtml);
+      app.get('*', spaPageLimiter, sendNonceInjectedDistHtml);
     }
   }
 } else if (existsSync(distDir)) {
   app.use(express.static(distDir, { index: false }));
-  app.get('*', sendNonceInjectedDistHtml);
+  app.get('*', spaPageLimiter, sendNonceInjectedDistHtml);
 }
 
 // Fallback for any remaining unhandled requests when dist/ is missing

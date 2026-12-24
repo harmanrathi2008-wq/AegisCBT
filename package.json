@@ -77,13 +77,14 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "resend": "^3.0.0",
+    "resend": "^6.51.2",
     "proxy-addr": "^2.0.8",
     "sonner": "^1.4.0",
     "tailwind-merge": "^2.5.0"
   },
   "overrides": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "katex": "^0.18.4"
   },
   "devDependencies": {
     "@types/react": "^18.2.43",

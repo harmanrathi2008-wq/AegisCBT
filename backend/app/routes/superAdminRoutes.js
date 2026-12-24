@@ -4,6 +4,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import { isCompletedExamStatus } from '../../../services/academicAnalyticsService.js';
 import { sanitizeHttpUrl, sanitizeStudentForCandidate } from '../../../services/securityUtils.js';
 
@@ -19,6 +20,7 @@ export function createSuperAdminRoutes(deps) {
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const router = express.Router();
+  router.use('/superadmin', verifyAdminJWT, requireSuperAdmin, createModularRouterLimiter('superadmin_router'));
 
   // 1. Superadmin Live Stats Overview
   router.get('/superadmin/live-stats', verifyAdminJWT, requireSuperAdmin, async (_req, res) => {

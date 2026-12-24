@@ -8,6 +8,9 @@
  */
 
 import { isSafeEmailFormat } from './securityUtils.js';
+import { runLinearTagSanitizer } from '../src/lib/htmlTagSanitizer.js';
+
+const CSV_DANGEROUS_SELF_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'style', 'svg', 'form', 'input']);
 
 export const MAX_IMPORT_ROWS = 500;
 export const MAX_CSV_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -86,12 +89,10 @@ export function parseCsvText(csvText) {
  */
 export function sanitizeImportCell(value, { maxLen = 500, blockFormulaPrefix = true } = {}) {
   let str = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-  let prev = '';
-  for (let pass = 0; pass < 10 && str !== prev; pass += 1) {
-    prev = str;
-    str = str.replace(/<\s*\/?\s*(script|iframe|object|embed|style|svg|form|input)[^>]*>/gi, '');
-  }
-  str = str.trim();
+  str = runLinearTagSanitizer(str, {
+    voidOrSelfStripTags: CSV_DANGEROUS_SELF_TAGS,
+    allowLeadingWhitespace: true
+  }).trim();
 
   if (blockFormulaPrefix && /^[=+\-@\t\r]/.test(str)) {
     str = str.replace(/^[=+\-@\t\r]+/, '').trim();

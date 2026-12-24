@@ -142,7 +142,10 @@ jobs:
 
             -- Negative RLS tests as anon and authenticated roles
             SET LOCAL ROLE anon;
-            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'payment_orders', 'proctor_snapshots'] LOOP
+            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'batch_payment_orders', 'proctor_snapshots'] LOOP
+              IF to_regclass('public.' || tbl) IS NULL THEN
+                RAISE EXCEPTION 'Expected hardened table public.% missing after migrations', tbl;
+              END IF;
               BEGIN
                 EXECUTE format('SELECT count(*) FROM public.%I', tbl) INTO row_cnt;
                 IF row_cnt > 0 THEN
@@ -160,9 +163,10 @@ jobs:
             EXCEPTION WHEN insufficient_privilege THEN
               NULL;
             END;
+            RESET ROLE;
 
             SET LOCAL ROLE authenticated;
-            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'payment_orders', 'proctor_snapshots'] LOOP
+            FOREACH tbl IN ARRAY ARRAY['students', 'exam_results', 'admins', 'signed_audit_logs', 'batch_payment_orders', 'proctor_snapshots'] LOOP
               BEGIN
                 EXECUTE format('SELECT count(*) FROM public.%I', tbl) INTO row_cnt;
                 IF row_cnt > 0 THEN

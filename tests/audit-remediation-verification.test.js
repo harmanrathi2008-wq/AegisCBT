@@ -351,3 +351,39 @@ test('8. Frontend StudentResults scrubs ?token= and ExamInterface avoids localSt
   assert.equal(examPage.includes('localStorage.setItem(deadlineKey'), false);
   assert.equal(examPage.includes('localStorage.getItem(deadlineKey'), false);
 });
+
+test('9. Resend v6 compatibility, CI Postgres table parity, SSRF path hardening, and linear sanitizers', async () => {
+  const { Resend } = await import('resend');
+  const client = new Resend('re_test_dummy_1234567890');
+  assert.equal(typeof client?.emails?.send, 'function');
+
+  const ciYml = readRepoFile('.github/workflows/ci.yml');
+  assert.equal(ciYml.includes("'payment_orders'"), false, 'CI negative RLS check must use batch_payment_orders');
+  assert.ok(ciYml.includes("'batch_payment_orders'"));
+
+  const srv = readRepoFile('server.js');
+  assert.ok(srv.includes('buildSafeAssetRelativePath'));
+  assert.ok(srv.includes('baseURL: upstreamBaseOrigin'));
+  assert.equal(srv.includes('shell: isWindows'), false, 'dependency scan must not spawn a shell');
+  assert.equal(srv.includes('token.substring(0, 16)'), false, 'must not log cleartext Turnstile tokens');
+
+  const { sanitizeSvgContent } = await import('../src/lib/svgSanitizer.js');
+  const { sanitizeEmailHtmlBody } = await import('../services/securityUtils.js');
+  const { sanitizeString } = await import('../middleware/inputSanitizer.js');
+
+  const nestedSvg = '<svg><scr<scr<script>ipt>ipt>alert(1)</script foo="bar"></script><a xlink:href="jav&#x61;script:alert(2)"><rect onload="x" width="1"/></a></svg>';
+  const cleanSvg = sanitizeSvgContent(nestedSvg);
+  assert.equal(/<script|javascript:|onload\s*=/i.test(cleanSvg), false);
+  assert.ok(cleanSvg.includes('<rect'));
+
+  const nestedEmail = '<scr<script>ipt>x</script><p onclick="evil()">Hi</p><a href="&#x6a;avascript:alert(1)">ok</a>';
+  const cleanEmail = sanitizeEmailHtmlBody(nestedEmail);
+  assert.equal(/<script|onclick\s*=|javascript:/i.test(cleanEmail), false);
+  assert.ok(cleanEmail.includes('<p>Hi</p>'));
+
+  const nestedInput = 'x < y && <scr<script>ipt>evil</script> jjavascript:avascript:alert(1)';
+  const cleanInput = sanitizeString(nestedInput);
+  assert.equal(/<script/i.test(cleanInput), false);
+  assert.equal(/(?<![a-z-])javascript:/i.test(cleanInput), false);
+  assert.ok(cleanInput.includes('x < y &&'));
+});

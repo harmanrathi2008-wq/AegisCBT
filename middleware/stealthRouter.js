@@ -29,7 +29,9 @@ export function stealthRouterMiddleware(req, res, next) {
   // 1. Probing paths -> Render 404 HTML Security Gate
   const isProbingPath = path.startsWith('/.env.') || matchSecurityPathPrefix(path, PROBING_PATHS) !== null;
   if (isProbingPath) {
-    console.warn(`[Stealth Router] Probing attempt blocked from IP ${req.realIp || req.ip}: ${req.method} ${req.originalUrl}`);
+    const safeMethod = String(req.method || 'GET').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 12);
+    const safeOrigUrl = String(req.originalUrl || path || '/').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 200);
+    console.warn(`[Stealth Router] Probing attempt blocked from IP ${req.realIp || req.ip}: ${safeMethod} ${safeOrigUrl}`);
     return res.status(404).type('html').send(buildForbiddenHtmlPage(req, 'Access Restricted by Edge Security Policy'));
   }
 
@@ -52,7 +54,8 @@ export function stealthRouterMiddleware(req, res, next) {
     path !== '/hrta-bimi-logo.svg' &&
     !isConfiguredGoogleVerificationPath
   ) {
-    console.warn(`[Stealth Router] Direct browser tab navigation to API path blocked from IP ${req.realIp || req.ip}: ${req.method} ${path}`);
+    const safeMethod = String(req.method || 'GET').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 12);
+    console.warn(`[Stealth Router] Direct browser tab navigation to API path blocked from IP ${req.realIp || req.ip}: ${safeMethod} ${path}`);
     return res.status(404).type('html').send(buildForbiddenHtmlPage(req, 'Access Restricted by Edge Security Policy'));
   }
 

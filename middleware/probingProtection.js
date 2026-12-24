@@ -22,7 +22,9 @@ export function probingProtectionMiddleware(req, res, next) {
 
   if (isProbingAttempt) {
     const clientIp = req.realIp || extractRealClientIp(req) || 'unknown';
-    console.warn(`[Probing Blocked] Automated scanner path detected from IP ${clientIp}: ${req.method} ${req.originalUrl}`);
+    const safeMethod = String(req.method || 'GET').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 12);
+    const safeOrigUrl = String(req.originalUrl || path || '/').replace(/[\r\n\x00-\x1F\x7F]/g, '').slice(0, 200);
+    console.warn(`[Probing Blocked] Automated scanner path detected from IP ${clientIp}: ${safeMethod} ${safeOrigUrl}`);
     pushSecurityEvent({
       severity: 'high',
       alert_type: 'PROBING_ATTEMPT',

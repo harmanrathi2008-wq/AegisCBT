@@ -1,4 +1,7 @@
 import { sanitizeObjectKeys, DEFAULT_MAX_OBJECT_DEPTH } from '../services/securityUtils.js';
+import { runLinearTagSanitizer } from '../src/lib/htmlTagSanitizer.js';
+
+const INPUT_FORBIDDEN_CONTAINER_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'applet', 'base']);
 
 /**
  * Input Sanitizer & Protocol Smuggling Guard (ES Module)
@@ -52,21 +55,23 @@ export function sanitizeString(str, key = '') {
   }
 
   // Neutralize active HTML embeds, script tags, event handlers, and executable URI schemes
-  // iteratively until fixed point without corrupting normal mathematical inequalities (e.g., "x < y").
-  let out = clean;
+  // using an O(N) linear tag scanner + fixed-point scheme loop while preserving math like "x < y".
+  let out = runLinearTagSanitizer(clean, {
+    containerTags: INPUT_FORBIDDEN_CONTAINER_TAGS,
+    allowLeadingWhitespace: false
+  });
   let prev = '';
-  for (let pass = 0; pass < 10 && out !== prev; pass += 1) {
+  let passes = 0;
+  do {
     prev = out;
     out = out
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '')
-      .replace(/<(script|iframe|object|embed|applet|base)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi, '')
-      .replace(/<\/?(script|iframe|object|embed|applet|base)\b[^>]*>/gi, '');
-  }
-  return out
-    .replace(/\bon([a-z]{2,20})\s*=/gi, 'data-blocked-on$1=')
-    .replace(/javascript\s*:/gi, 'no-javascript:')
-    .replace(/vbscript\s*:/gi, 'no-vbscript:')
-    .replace(/data\s*:\s*text\/html/gi, 'data:text/plain');
+      .replace(/(^|[^a-z-])on([a-z]{2,20})\s*=/gi, '$1data-blocked-on$2=')
+      .replace(/(^|(?<![a-z-]))javascript\s*:/gi, 'no-javascript:')
+      .replace(/(^|(?<![a-z-]))vbscript\s*:/gi, 'no-vbscript:')
+      .replace(/data\s*:\s*text\/html/gi, 'data:text/plain');
+    passes += 1;
+  } while (out !== prev && passes < 32);
+  return out;
 }
 
 export function sanitizeObject(

@@ -9,6 +9,8 @@
  *  - Validates accent hex colors and clamps all display strings to safe lengths.
  */
 
+import { stripHtmlTagsForPlainText } from '../src/lib/htmlTagSanitizer.js';
+
 const DEFAULT_BRANDING = {
   instituteName: 'AegisCBT Institutional Portal',
   shortName: 'AegisCBT',
@@ -23,14 +25,7 @@ const DEFAULT_BRANDING = {
 function sanitizeText(value, fallback, maxLen = 120) {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw) return fallback;
-  // Strip HTML tags iteratively, control characters, and stray angle brackets to prevent injection
-  let clean = raw;
-  let prev = '';
-  for (let pass = 0; pass < 10 && clean !== prev; pass += 1) {
-    prev = clean;
-    clean = clean.replace(/<[^>]*>/g, '');
-  }
-  clean = clean.replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
+  const clean = stripHtmlTagsForPlainText(raw).replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
   return clean ? clean.slice(0, maxLen) : fallback;
 }
 

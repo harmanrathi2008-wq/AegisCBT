@@ -4,6 +4,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import crypto from 'crypto';
 import { v2 as cloudinary } from 'cloudinary';
 import proctoringService from '../services/proctoring/proctoringService.js';
@@ -33,6 +34,7 @@ import { resolveExamProctoringFlags } from '../../../src/lib/proctoringPolicy.js
 import { purgeExpiredProctoringEvidence } from '../../../services/evidenceRetentionService.js';
 
 const router = express.Router();
+router.use(createModularRouterLimiter('proctoring_router'));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fallbackSupabaseAdmin = (config.supabaseUrl && config.supabaseServiceRoleKey)
   ? createClient(config.supabaseUrl, config.supabaseServiceRoleKey)

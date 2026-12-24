@@ -183,7 +183,7 @@ const MainLogin = () => {
             return;
           }
 
-          container.innerHTML = '';
+          container.replaceChildren();
           turnstileTokenRef.current = '';
           turnstileWidgetId.current = window.turnstile.render('#turnstile-container', {
             sitekey: siteKey,

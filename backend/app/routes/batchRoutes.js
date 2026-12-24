@@ -8,6 +8,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import crypto from 'crypto';
 import {
   ALLOWED_CURRENCIES,
@@ -101,6 +102,7 @@ export function createBatchRoutes(deps) {
   } = deps;
 
   const router = express.Router();
+  router.use(createModularRouterLimiter('batch_router'));
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   function getClientIp(req) {

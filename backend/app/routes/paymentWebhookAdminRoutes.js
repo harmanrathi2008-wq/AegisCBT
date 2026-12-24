@@ -7,6 +7,7 @@
  */
 
 import express from 'express';
+import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
 import {
   SUPPORTED_GATEWAYS,
   normalizeVoucherCode,
@@ -43,6 +44,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
   } = paymentFlow;
 
   const router = express.Router();
+  router.use(createModularRouterLimiter('payment_webhook_admin_router'));
 
   function getClientIp(req) {
     return (req?.realIp || extractRealClientIp(req) || '127.0.0.1').trim();
