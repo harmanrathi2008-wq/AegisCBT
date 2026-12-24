@@ -1315,7 +1315,7 @@ export default function ExamInterface() {
 
       try {
         const configResp = await fetch(`${API_BASE_URL}/api/webrtc-config`, {
-          headers: { 'Authorization': `Bearer ${sessionTokenRef.current}` }
+          headers: getHeaders()
         });
         if (configResp.ok) {
           const configData = await configResp.json();

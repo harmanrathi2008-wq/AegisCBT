@@ -16,6 +16,7 @@ import {
   verifyCashfreeWebhookSignature,
   verifyStripeWebhookSignature,
   fetchGatewayPaymentStatus,
+  generateServerReceiptNumber,
   evaluateBatchAccessState,
   canEnrollViaJoinCode
 } from '../services/paymentService.js';
@@ -486,4 +487,65 @@ test('13. Modularization & Migration 43 security invariants hold cleanly on disk
   assert.ok(m43.includes('batch_voucher_redemptions'));
   assert.ok(m43.includes('idx_unique_active_pending_order_per_student_batch'));
   assert.ok(m43.includes('redeem_batch_voucher_for_student_atomic'));
+});
+
+test('14. AUDIT-L9-001..005 Regressions: Stripe payment_status=paid gate, webhook 401 DB sampling, Cashfree fail-closed sub-resource, receipt masking/entropy, Razorpay replay window & cancel lock', async () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const webhookSrc = fs.readFileSync(path.join(root, 'backend/app/routes/paymentWebhookAdminRoutes.js'), 'utf8');
+  const payRoutesSrc = fs.readFileSync(path.join(root, 'backend/app/routes/paymentRoutes.js'), 'utf8');
+
+  // AUDIT-L9-001: Stripe checkout.session.completed must require payment_status === paid
+  assert.ok(webhookSrc.includes("stripePaymentStatus === 'paid'"));
+  assert.ok(webhookSrc.includes('awaiting_async_payment'));
+  assert.ok(webhookSrc.includes('checkout.session.async_payment_succeeded'));
+
+  // AUDIT-L9-002: 401 signature failures & malformed JSON are rate-sampled before writing to DB/audit queue
+  assert.ok(webhookSrc.includes('shouldPersistInvalidWebhookSample(gw, clientIp'));
+
+  // AUDIT-L9-003: Cashfree PAID fails closed if /payments sub-resource fails
+  const cfUnavailable = await fetchGatewayPaymentStatus({
+    gateway: 'cashfree',
+    gatewayOrderId: 'cf_order_503',
+    expectedAmountPaise: 100000,
+    expectedCurrency: 'INR',
+    env: { CASHFREE_APP_ID: 'cf_app', CASHFREE_SECRET_KEY: 'cf_sec', CASHFREE_ENV: 'sandbox' },
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/payments')) {
+        return { ok: false, status: 503, json: async () => ({ message: 'Service unavailable' }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          order_id: 'cf_order_503',
+          order_amount: 1000,
+          order_currency: 'INR',
+          order_status: 'PAID',
+          cf_order_id: 'cf_123'
+        })
+      };
+    }
+  });
+  assert.equal(cfUnavailable.ok, false);
+  assert.equal(cfUnavailable.verified, false);
+
+  // AUDIT-L9-004: 64-bit random suffix on receipt numbers + masked candidate PII + dedicated rate limit on public verify-receipt
+  const rec = generateServerReceiptNumber();
+  assert.match(rec, /^AEGIS-REC-[0-9]{8}-[A-F0-9]{16}$/);
+  assert.ok(payRoutesSrc.includes('maskReceiptName(order.student_snapshot?.name)'));
+  assert.ok(payRoutesSrc.includes('maskReceiptAppId(order.student_snapshot?.applicationId)'));
+  assert.ok(payRoutesSrc.includes("ipPrefix: 'pay_receipt_verify:ip'"));
+  assert.equal(payRoutesSrc.includes('subtotalPaise: order.subtotal_paise'), false);
+
+  // AUDIT-L9-005: Razorpay stale created_at rejected + cancel wrapped in serializeCheckoutOp
+  const nowSec = 1780000000;
+  const rzpSecret = 'whsec_rzp_stale';
+  const stalePayload = Buffer.from(JSON.stringify({ event: 'payment.captured', created_at: nowSec - 3600 }), 'utf8');
+  const staleSig = crypto.createHmac('sha256', rzpSecret).update(stalePayload).digest('hex');
+  assert.equal(
+    verifyRazorpayWebhookSignature({ rawBodyBuffer: stalePayload, signatureHeader: staleSig, webhookSecret: rzpSecret, nowSec, requireTimestamp: true }),
+    false
+  );
+  const cancelIdx = payRoutesSrc.indexOf("router.post('/payments/orders/:orderId/cancel'");
+  assert.ok(payRoutesSrc.slice(cancelIdx, cancelIdx + 700).includes('serializeCheckoutOp(String(orderId).trim()'));
 });

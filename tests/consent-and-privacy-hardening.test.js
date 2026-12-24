@@ -725,3 +725,104 @@ test('AUDIT-L6-001..004 & AUDIT-L7-002..005 Regressions: Redis fail-closed locks
   assert.equal(fs.readFileSync(path.join(ROOT, 'services/otpService.js'), 'utf8').includes('hashOtpLegacy'), false);
   assert.equal(typeof otpSvc.verifyOtp, 'function');
 });
+
+test('AUDIT-L8-001..004 Regressions: LiveKit colon identity & JWT checks, WebRTC exam gate, delete-image allowlist, and explicit media proxy allowlist', async () => {
+  const crypto = await import('node:crypto');
+  const { verifyLiveKitWebhookJwt, createLiveKitWebhookHandler } = await import('../backend/app/routes/proctoringRoutes.js');
+
+  // AUDIT-L8-001a: reject alg=none, missing exp, and issuer mismatch
+  const secret = 'livekit-secret-l8-001-testing';
+  const rawBody = Buffer.from(JSON.stringify({
+    event: 'track_unpublished',
+    room: { name: 'exam_11111111-1111-4111-8111-111111111111' },
+    participant: { identity: 'student:22222222-2222-4222-8222-222222222222:session:33333333-3333-4333-8333-333333333333' },
+    track: { type: 'VIDEO' }
+  }), 'utf8');
+  const sha256 = crypto.createHash('sha256').update(rawBody).digest('base64');
+
+  const noneHdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const noExpClaims = Buffer.from(JSON.stringify({ sha256, iss: 'lk-key' })).toString('base64url');
+  const noneSig = crypto.createHmac('sha256', secret).update(`${noneHdr}.${noExpClaims}`).digest('base64url');
+  assert.equal(verifyLiveKitWebhookJwt(`Bearer ${noneHdr}.${noExpClaims}.${noneSig}`, rawBody, secret, { checkReplay: false }).reason, 'unsupported_alg');
+
+  const hsHdr = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const noExpSig = crypto.createHmac('sha256', secret).update(`${hsHdr}.${noExpClaims}`).digest('base64url');
+  assert.equal(verifyLiveKitWebhookJwt(`Bearer ${hsHdr}.${noExpClaims}.${noExpSig}`, rawBody, secret, { checkReplay: false }).reason, 'missing_exp');
+
+  // AUDIT-L8-001b: LiveKit handler parses student:<uuid>:session:<uuid> cleanly and returns 503 if DB insert errors
+  const prevLkSecret = process.env.LIVEKIT_API_SECRET;
+  const prevLkKey = process.env.LIVEKIT_API_KEY;
+  process.env.LIVEKIT_API_SECRET = secret;
+  process.env.LIVEKIT_API_KEY = 'lk-key';
+  try {
+    const validClaims = Buffer.from(JSON.stringify({
+      iss: 'lk-key',
+      jti: `l8-jti-${crypto.randomUUID()}`,
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 120,
+      sha256
+    })).toString('base64url');
+    const validSig = crypto.createHmac('sha256', secret).update(`${hsHdr}.${validClaims}`).digest('base64url');
+    const insertedEvents = [];
+    const mockDb = {
+      isStub: false,
+      from(table) {
+        return {
+          insert(rows) {
+            if (table === 'proctoring_events') insertedEvents.push(...rows);
+            return Promise.resolve({ error: null });
+          }
+        };
+      }
+    };
+    const handler = createLiveKitWebhookHandler();
+    const res = {
+      statusCode: 200,
+      body: null,
+      status(c) { this.statusCode = c; return this; },
+      json(p) { this.body = p; return this; }
+    };
+    await handler({
+      headers: { authorization: `Bearer ${hsHdr}.${validClaims}.${validSig}` },
+      rawBodyBuffer: rawBody,
+      body: rawBody,
+      app: { locals: { supabaseAdmin: mockDb, emitSecuritySignal: () => {}, logSecurityEvent: () => {} } }
+    }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(insertedEvents.length, 1);
+    assert.equal(insertedEvents[0].student_id, '22222222-2222-4222-8222-222222222222');
+    assert.equal(insertedEvents[0].exam_id, '11111111-1111-4111-8111-111111111111');
+    assert.equal(insertedEvents[0].metadata.session_id, '33333333-3333-4333-8333-333333333333');
+  } finally {
+    if (prevLkSecret === undefined) delete process.env.LIVEKIT_API_SECRET;
+    else process.env.LIVEKIT_API_SECRET = prevLkSecret;
+    if (prevLkKey === undefined) delete process.env.LIVEKIT_API_KEY;
+    else process.env.LIVEKIT_API_KEY = prevLkKey;
+  }
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const examUiSrc = fs.readFileSync(path.join(ROOT, 'src/pages/student/ExamInterface.jsx'), 'utf8');
+
+  // AUDIT-L8-002: WebRTC config & student signaling endpoints enforce active exam session gate + exact session key match
+  assert.ok(serverSrc.includes('async function resolveVerifiedWebRtcContext(req)'));
+  const rtcCfgIdx = serverSrc.indexOf("app.get('/api/webrtc-config'");
+  const rtcCfgSlice = serverSrc.slice(rtcCfgIdx, rtcCfgIdx + 2200);
+  assert.ok(rtcCfgSlice.includes('resolveVerifiedWebRtcContext(req)'));
+  assert.ok(rtcCfgSlice.includes("process.env.NODE_ENV !== 'production'"));
+  assert.equal(serverSrc.includes('key.includes(signalingId)'), false);
+  const sigFnIdx = serverSrc.indexOf('const getWebRTCSignaling = async');
+  assert.ok(serverSrc.slice(sigFnIdx, sigFnIdx + 700).includes(".eq('exam_session_id', String(examSessionId).trim()).eq('student_id', studentId)"));
+  assert.ok(examUiSrc.includes("fetch(`${API_BASE_URL}/api/webrtc-config`"));
+
+  // AUDIT-L8-003: /delete-image allows non-superadmins only on hrta_questions/, and /upload-image uses authenticated delivery
+  const delIdx = serverSrc.indexOf("app.post('/api/delete-image'");
+  assert.ok(serverSrc.slice(delIdx, delIdx + 900).includes("!cleanPublicId.startsWith('hrta_questions/')"));
+  const upIdx = serverSrc.indexOf("app.post('/api/upload-image'");
+  assert.ok(serverSrc.slice(upIdx, upIdx + 900).includes("access_mode: 'authenticated'"));
+  assert.ok(serverSrc.includes('signDeliveredQuestionMedia('));
+
+  // AUDIT-L8-004: media proxy removes wildcard subdomain match & application/octet-stream from allowedTypes
+  assert.equal(serverSrc.includes('isTrustedSubdomainHost'), false);
+  assert.ok(serverSrc.includes('ALLOWED_MEDIA_PROXY_HOSTS'));
+  assert.ok(serverSrc.includes("const allowedTypes = ['image/', 'video/', 'audio/', 'application/pdf'];"));
+});

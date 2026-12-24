@@ -66,7 +66,7 @@ export function sha256Hex(rawInput) {
 
 export function generateServerReceiptNumber(prefix = 'AEGIS-REC') {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randPart = crypto.randomBytes(4).toString('hex').toUpperCase();
+  const randPart = crypto.randomBytes(8).toString('hex').toUpperCase();
   return `${prefix}-${datePart}-${randPart}`;
 }
 
@@ -292,7 +292,10 @@ export function verifyRazorpayPaymentSignature({
 export function verifyRazorpayWebhookSignature({
   rawBodyBuffer,
   signatureHeader,
-  webhookSecret
+  webhookSecret,
+  nowSec = Math.floor(Date.now() / 1000),
+  maxDriftSeconds = DEFAULT_WEBHOOK_REPLAY_WINDOW_SEC,
+  requireTimestamp = false
 }) {
   if (!rawBodyBuffer || !signatureHeader || !webhookSecret) return false;
   const bodyBuf = Buffer.isBuffer(rawBodyBuffer) ? rawBodyBuffer : Buffer.from(String(rawBodyBuffer), 'utf8');
@@ -300,7 +303,23 @@ export function verifyRazorpayWebhookSignature({
     .createHmac('sha256', String(webhookSecret).trim())
     .update(bodyBuf)
     .digest('hex');
-  return timingSafeEqualHexOrUtf8(String(signatureHeader), expected);
+  if (!timingSafeEqualHexOrUtf8(String(signatureHeader), expected)) {
+    return false;
+  }
+  let createdAt;
+  try {
+    const parsed = JSON.parse(bodyBuf.toString('utf8'));
+    createdAt = parsed?.created_at;
+  } catch (_) {
+    return false;
+  }
+  if (createdAt !== undefined || requireTimestamp) {
+    const tsNum = Number(createdAt);
+    if (!Number.isFinite(tsNum) || tsNum <= 0 || Math.abs(nowSec - tsNum) > maxDriftSeconds) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -723,27 +742,39 @@ export async function fetchGatewayPaymentStatus({
         'Failed to contact Cashfree payments sub-resource',
         8000
       );
-      if (fetchedCfPays.ok && fetchedCfPays.res.ok) {
-        const payList = fetchedCfPays.data;
-        if (Array.isArray(payList) && payList.length > 0) {
-          const successPay = payList.find(
-            (p) =>
-              String(p?.payment_status || '').toUpperCase() === 'SUCCESS' &&
-              Math.round(Number(p?.payment_amount || 0) * 100) === Number(expectedAmountPaise) &&
-              String(p?.payment_currency || cleanCurrency).toUpperCase() === cleanCurrency
-          );
-          if (!successPay) {
-            return {
-              ok: false,
-              verified: false,
-              tamperDetected: true,
-              error: 'Cashfree payment settlement amount or status did not match order.'
-            };
-          }
-          if (successPay.cf_payment_id) {
-            resolvedCfPaymentId = String(successPay.cf_payment_id);
-          }
-        }
+      if (!fetchedCfPays.ok || !fetchedCfPays.res.ok) {
+        return {
+          ok: false,
+          verified: false,
+          status: 'pending',
+          error: 'Unable to confirm Cashfree payment settlement record; please retry shortly.'
+        };
+      }
+      const payList = fetchedCfPays.data;
+      if (!Array.isArray(payList) || payList.length === 0) {
+        return {
+          ok: false,
+          verified: false,
+          status: 'pending',
+          error: 'Cashfree payment settlement list was empty; please retry shortly.'
+        };
+      }
+      const successPay = payList.find(
+        (p) =>
+          String(p?.payment_status || '').toUpperCase() === 'SUCCESS' &&
+          Math.round(Number(p?.payment_amount || 0) * 100) === Number(expectedAmountPaise) &&
+          String(p?.payment_currency || cleanCurrency).toUpperCase() === cleanCurrency
+      );
+      if (!successPay) {
+        return {
+          ok: false,
+          verified: false,
+          tamperDetected: true,
+          error: 'Cashfree payment settlement amount or status did not match order.'
+        };
+      }
+      if (successPay.cf_payment_id) {
+        resolvedCfPaymentId = String(successPay.cf_payment_id);
       }
     }
 

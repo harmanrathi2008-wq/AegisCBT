@@ -1534,12 +1534,27 @@ router.post('/purge-expired', async (req, res) => {
  * Verifies a LiveKit server-to-server webhook Authorization JWT (HS256 signed with LIVEKIT_API_SECRET
  * plus sha256 payload digest claim and single-use replay protection).
  */
-export function verifyLiveKitWebhookJwt(authHeader, rawBodyBuffer, apiSecret, { checkReplay = true, nowMs = Date.now() } = {}) {
+export function verifyLiveKitWebhookJwt(
+  authHeader,
+  rawBodyBuffer,
+  apiSecret,
+  { checkReplay = true, nowMs = Date.now(), expectedIssuer } = {}
+) {
   if (!authHeader || !apiSecret) return { valid: false, reason: 'missing_header_or_secret' };
   const token = String(authHeader).replace(/^Bearer\s+/i, '').trim();
   const parts = token.split('.');
   if (parts.length !== 3) return { valid: false, reason: 'malformed_jwt' };
   const [headerB64, payloadB64, sigB64] = parts;
+
+  let header;
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+  } catch (_) {
+    return { valid: false, reason: 'invalid_header_json' };
+  }
+  if (!header || header.alg !== 'HS256') {
+    return { valid: false, reason: 'unsupported_alg' };
+  }
 
   const expectedSig = crypto
     .createHmac('sha256', apiSecret)
@@ -1558,8 +1573,17 @@ export function verifyLiveKitWebhookJwt(authHeader, rawBodyBuffer, apiSecret, { 
     return { valid: false, reason: 'invalid_payload_json' };
   }
 
+  const expectedIss = String(expectedIssuer ?? process.env.LIVEKIT_API_KEY ?? '').trim();
+  if (expectedIss && String(claims?.iss || '').trim() !== expectedIss) {
+    return { valid: false, reason: 'invalid_issuer' };
+  }
+
   const nowSec = Math.floor(nowMs / 1000);
-  if (claims.exp && nowSec > Number(claims.exp) + 30) {
+  const expNum = Number(claims?.exp);
+  if (claims?.exp === undefined || claims?.exp === null || !Number.isFinite(expNum) || expNum <= 0) {
+    return { valid: false, reason: 'missing_exp' };
+  }
+  if (nowSec > expNum + 30) {
     return { valid: false, reason: 'expired_token' };
   }
 
@@ -1623,7 +1647,13 @@ export function createLiveKitWebhookHandler() {
       const claims = verified.claims || {};
       const replayKey = claims.jti ? `jti:${claims.jti}` : `tok:${crypto.createHash('sha256').update(authHeader).digest('hex')}`;
       const { acquireDistributedLeaseStatus } = await import('../../../services/distributedStore.js');
-      const lease = await acquireDistributedLeaseStatus(`livekit_wh:${replayKey}`, 600).catch(() => ({ acquired: true, reason: 'redis_unavailable' }));
+      const lease = await acquireDistributedLeaseStatus(`livekit_wh:${replayKey}`, 600);
+      if (lease.reason === 'redis_unavailable' && process.env.NODE_ENV === 'production') {
+        return res.status(503).json({
+          success: false,
+          error: 'Distributed replay verification store unavailable.'
+        });
+      }
       if (!lease.acquired && lease.reason === 'already_held') {
         telemetryReplayGuard.recordWebhookResult({ accepted: false, replay: true });
         emitExamSecuritySignal(req, {
@@ -1657,11 +1687,18 @@ export function createLiveKitWebhookHandler() {
     const participantIdentity = String(event?.participant?.identity || '');
     // Expected room format: exam_<examId> or proctor_<examId>
     const examMatch = roomName.match(/^(?:exam|proctor)[_-](.+)$/i);
-    const examId = examMatch ? examMatch[1] : roomName;
-    const studentId = participantIdentity.replace(/^student[_-]/i, '');
+    const examId = examMatch ? examMatch[1].trim() : roomName.trim();
+    const colonIdentityMatch = participantIdentity.match(/^student:([^:]+)(?::session:([^:]+))?$/i);
+    const legacyIdentityMatch = participantIdentity.match(/^student[_-](.+)$/i);
+    const studentId = (colonIdentityMatch ? colonIdentityMatch[1] : (legacyIdentityMatch ? legacyIdentityMatch[1] : '')).trim();
+    const sessionId = colonIdentityMatch?.[2] ? colonIdentityMatch[2].trim() : null;
 
     if (!examId || !studentId || participantIdentity.toLowerCase().startsWith('admin')) {
       return res.json({ success: true, ignored: true, reason: 'non_candidate_participant' });
+    }
+    if (!UUID_RE.test(studentId) || !UUID_RE.test(examId)) {
+      console.warn(`[LiveKit Webhook] Ignoring event with malformed UUID identity/room (event=${eventName})`);
+      return res.json({ success: true, ignored: true, reason: 'invalid_uuid_identity' });
     }
 
     const db = getDb(req);
@@ -1677,29 +1714,33 @@ export function createLiveKitWebhookHandler() {
     const retentionDays = Math.max(1, Number(process.env.PROCTORING_EVIDENCE_RETENTION_DAYS) || 30);
     const retentionExpiresAt = new Date(Date.now() + retentionDays * 86400 * 1000).toISOString();
 
-    try {
-      await db.from('proctoring_events').insert([{
-        student_id: studentId,
-        exam_id: examId,
-        event_type: mappedType,
-        severity: 'high',
-        confidence: 1.0,
-        duration_seconds: 0,
-        technical_or_behavioral: 'behavioral',
-        metadata: {
-          room: roomName,
-          participant_identity: participantIdentity,
-          track_type: trackType || null,
-          evidence_trust: 'server_observed_media_event',
-          review_status: 'PENDING_HUMAN_REVIEW',
-          effective_weight: 12,
-          retention_expires_at: retentionExpiresAt,
-          auto_disqualified: false,
-          detail: `LiveKit media server observed ${eventName} (${trackType || 'session'}) for ${participantIdentity}.`
-        },
-        occurred_at: new Date().toISOString()
-      }]);
-    } catch (_) {}
+    const { error: insertErr } = await db.from('proctoring_events').insert([{
+      student_id: studentId,
+      exam_id: examId,
+      event_type: mappedType,
+      severity: 'high',
+      confidence: 1.0,
+      duration_seconds: 0,
+      technical_or_behavioral: 'behavioral',
+      metadata: {
+        room: roomName,
+        participant_identity: participantIdentity,
+        session_id: sessionId,
+        track_type: trackType || null,
+        evidence_trust: 'server_observed_media_event',
+        review_status: 'PENDING_HUMAN_REVIEW',
+        effective_weight: 12,
+        retention_expires_at: retentionExpiresAt,
+        auto_disqualified: false,
+        detail: `LiveKit media server observed ${eventName} (${trackType || 'session'}) for ${participantIdentity}.`
+      },
+      occurred_at: new Date().toISOString()
+    }]);
+
+    if (insertErr) {
+      console.error('[LiveKit Webhook] Failed to persist proctoring_events row:', insertErr.message || insertErr);
+      return res.status(503).json({ success: false, error: 'Failed to persist server-observed proctoring event.' });
+    }
 
     emitExamSecuritySignal(req, {
       alertType: mappedType,

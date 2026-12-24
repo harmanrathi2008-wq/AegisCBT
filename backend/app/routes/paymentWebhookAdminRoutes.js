@@ -8,6 +8,7 @@
 
 import express from 'express';
 import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
+import { BoundedMap } from '../../../services/distributedStore.js';
 import {
   SUPPORTED_GATEWAYS,
   normalizeVoucherCode,
@@ -22,6 +23,20 @@ import {
 } from '../../../services/paymentService.js';
 import { isMissingPaymentSchemaError } from '../services/paymentFlowService.js';
 import { redactWebhookPayload, redactWebhookHeaders } from '../../../services/paymentTelemetryService.js';
+
+const webhookInvalidSampleMap = new BoundedMap(20_000);
+const WEBHOOK_INVALID_PERSIST_WINDOW_MS = 60_000;
+
+function shouldPersistInvalidWebhookSample(gw, clientIp, outcome) {
+  const key = `${String(gw || 'unknown')}:${String(outcome || 'err')}:${String(clientIp || 'unknown')}`;
+  const now = Date.now();
+  const lastAt = webhookInvalidSampleMap.get(key) || 0;
+  if (now - lastAt < WEBHOOK_INVALID_PERSIST_WINDOW_MS) {
+    return false;
+  }
+  webhookInvalidSampleMap.set(key, now);
+  return true;
+}
 
 export function createPaymentWebhookAdminRoutes(deps) {
   const {
@@ -162,7 +177,12 @@ export function createPaymentWebhookAdminRoutes(deps) {
     if (gw === 'razorpay') {
       const secret = String(process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
       const sig = req.headers['x-razorpay-signature'];
-      signatureValid = verifyRazorpayWebhookSignature({ rawBodyBuffer: rawBuf, signatureHeader: sig, webhookSecret: secret });
+      signatureValid = verifyRazorpayWebhookSignature({
+        rawBodyBuffer: rawBuf,
+        signatureHeader: sig,
+        webhookSecret: secret,
+        requireTimestamp: process.env.NODE_ENV === 'production'
+      });
     } else if (gw === 'cashfree') {
       const secret = String(process.env.CASHFREE_WEBHOOK_SECRET || process.env.CASHFREE_SECRET_KEY || '').trim();
       const sig = req.headers['x-webhook-signature'];
@@ -176,36 +196,38 @@ export function createPaymentWebhookAdminRoutes(deps) {
 
     if (!signatureValid) {
       paymentSecurityTelemetry.webhookSignaturesBlocked += 1;
-      await persistWebhookDelivery({
-        startedAtMs,
-        gateway: gw,
-        gatewayEventId: req.headers['x-razorpay-event-id'] ? String(req.headers['x-razorpay-event-id']) : null,
-        eventType: bestEffortPayload?.event || bestEffortPayload?.type || 'signature_rejected',
-        deliveryOutcome: 'signature_failed',
-        httpStatus: 401,
-        signatureValid: false,
-        rawPayloadSha256: rawHash,
-        rawPayloadRedacted: bestEffortPayload,
-        headersRedacted,
-        sourceIp: clientIp,
-        errorReason: 'Invalid or expired HMAC webhook signature'
-      });
-      pushSecurityEvent({
-        severity: 'critical',
-        alert_type: 'PAYMENT_WEBHOOK_SIGNATURE_FAILED',
-        attack_category: 'PAYMENT_TAMPER',
-        description: `Rejected forged/replayed ${gw} webhook from ${clientIp}`,
-        ip_address: clientIp,
-        endpoint: req.originalUrl || `/api/payments/webhooks/${gw}`,
-        _soarHandled: true
-      });
-      auditLogQueue.enqueue({
-        eventType: 'PAYMENT_WEBHOOK_SIGNATURE_FAILED',
-        description: `Rejected invalid ${gw} webhook signature from ${clientIp}`,
-        userId: null,
-        ip: clientIp,
-        userAgent: req.headers['user-agent'] || 'Webhook'
-      }, supabaseAdmin);
+      if (shouldPersistInvalidWebhookSample(gw, clientIp, 'signature_failed')) {
+        persistWebhookDelivery({
+          startedAtMs,
+          gateway: gw,
+          gatewayEventId: req.headers['x-razorpay-event-id'] ? String(req.headers['x-razorpay-event-id']) : null,
+          eventType: bestEffortPayload?.event || bestEffortPayload?.type || 'signature_rejected',
+          deliveryOutcome: 'signature_failed',
+          httpStatus: 401,
+          signatureValid: false,
+          rawPayloadSha256: rawHash,
+          rawPayloadRedacted: bestEffortPayload,
+          headersRedacted,
+          sourceIp: clientIp,
+          errorReason: 'Invalid or expired HMAC webhook signature (sampled 1/60s per IP)'
+        }).catch(() => {});
+        pushSecurityEvent({
+          severity: 'critical',
+          alert_type: 'PAYMENT_WEBHOOK_SIGNATURE_FAILED',
+          attack_category: 'PAYMENT_TAMPER',
+          description: `Rejected forged/replayed ${gw} webhook from ${clientIp}`,
+          ip_address: clientIp,
+          endpoint: req.originalUrl || `/api/payments/webhooks/${gw}`,
+          _soarHandled: true
+        });
+        Promise.resolve(auditLogQueue.enqueue({
+          eventType: 'PAYMENT_WEBHOOK_SIGNATURE_FAILED',
+          description: `Rejected invalid ${gw} webhook signature from ${clientIp} (sampled)`,
+          userId: null,
+          ip: clientIp,
+          userAgent: req.headers['user-agent'] || 'Webhook'
+        }, supabaseAdmin)).catch(() => {});
+      }
       return res.status(401).json({ error: 'Invalid or expired webhook signature.' });
     }
 
@@ -213,18 +235,20 @@ export function createPaymentWebhookAdminRoutes(deps) {
     try {
       payload = JSON.parse(rawBuf.toString('utf8'));
     } catch (_) {
-      await persistWebhookDelivery({
-        startedAtMs,
-        gateway: gw,
-        deliveryOutcome: 'malformed_json',
-        httpStatus: 400,
-        signatureValid: true,
-        rawPayloadSha256: rawHash,
-        rawPayloadRedacted: bestEffortPayload,
-        headersRedacted,
-        sourceIp: clientIp,
-        errorReason: 'Malformed webhook JSON payload'
-      });
+      if (shouldPersistInvalidWebhookSample(gw, clientIp, 'malformed_json')) {
+        persistWebhookDelivery({
+          startedAtMs,
+          gateway: gw,
+          deliveryOutcome: 'malformed_json',
+          httpStatus: 400,
+          signatureValid: true,
+          rawPayloadSha256: rawHash,
+          rawPayloadRedacted: bestEffortPayload,
+          headersRedacted,
+          sourceIp: clientIp,
+          errorReason: 'Malformed webhook JSON payload'
+        }).catch(() => {});
+      }
       return res.status(400).json({ error: 'Malformed webhook JSON payload.' });
     }
 
@@ -236,6 +260,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
     let amountPaise = null;
     let currency = null;
 
+    let stripePaymentStatus = '';
     if (gw === 'razorpay') {
       eventType = String(payload.event || '').toLowerCase();
       const payEntity = payload.payload?.payment?.entity || payload.payload?.refund?.entity || payload.payload?.dispute?.entity || {};
@@ -261,6 +286,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
     } else if (gw === 'stripe') {
       eventType = String(payload.type || '').toLowerCase();
       const obj = payload.data?.object || {};
+      stripePaymentStatus = String(obj.payment_status || '').toLowerCase();
       gatewayOrderId = String(obj.object === 'checkout.session' ? obj.id : (obj.metadata?.checkout_session_id || ''));
       gatewayPaymentId = String(obj.payment_intent || obj.id || '');
       gatewayEventId = String(payload.id || `${eventType}:${rawHash.slice(0, 16)}`);
@@ -287,11 +313,15 @@ export function createPaymentWebhookAdminRoutes(deps) {
       order = data || null;
     }
 
+    const isStripePaidSessionCompleted =
+      eventType === 'checkout.session.completed' &&
+      (gw !== 'stripe' || stripePaymentStatus === 'paid');
     const isCaptureEvent =
       eventType === 'payment.captured' ||
       eventType === 'order.paid' ||
       eventType === 'PAYMENT_SUCCESS_WEBHOOK' ||
-      eventType === 'checkout.session.completed';
+      eventType === 'checkout.session.async_payment_succeeded' ||
+      isStripePaidSessionCompleted;
     const normalizedEventLower = String(eventType || '').toLowerCase();
     const FAIL_ONLY_EVENTS = new Set([
       'payment.failed',
@@ -595,6 +625,29 @@ export function createPaymentWebhookAdminRoutes(deps) {
         sourceIp: clientIp
       });
       return res.status(200).json({ received: true, action: 'revoked', status: statusTarget });
+    }
+
+    if (gw === 'stripe' && eventType === 'checkout.session.completed' && stripePaymentStatus !== 'paid') {
+      await persistWebhookDelivery({
+        startedAtMs,
+        ledgerEventId: ledgerRow?.id || null,
+        orderId: order.id,
+        receiptNo: order.receipt_no,
+        gateway: gw,
+        gatewayEventId,
+        eventType,
+        deliveryOutcome: 'ignored',
+        httpStatus: 200,
+        signatureValid: true,
+        amountPaise: cleanAmount,
+        currency,
+        rawPayloadSha256: rawHash,
+        rawPayloadRedacted: redactedPayload,
+        headersRedacted,
+        sourceIp: clientIp,
+        errorReason: `Stripe checkout.session.completed deferred because payment_status=${stripePaymentStatus || 'unpaid'}`
+      });
+      return res.status(200).json({ received: true, action: 'awaiting_async_payment', status: 'pending' });
     }
 
     if (isCaptureEvent) {

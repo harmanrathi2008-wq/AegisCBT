@@ -100,12 +100,48 @@ export function createPaymentRoutes(deps) {
     });
   });
 
-  // 2. GET /api/public/verify-receipt/:receiptNo — Public QR Receipt Verification Endpoint
+  function maskReceiptName(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return 'Candidate';
+    return clean
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => (part.length <= 1 ? '*' : `${part[0]}${'*'.repeat(Math.min(5, Math.max(2, part.length - 1)))}`))
+      .join(' ');
+  }
+
+  function maskReceiptAppId(appId) {
+    const clean = String(appId || '').trim();
+    if (!clean || clean === 'N/A') return 'N/A';
+    if (clean.length <= 3) return '***';
+    const dashIdx = clean.indexOf('-');
+    if (dashIdx > 0 && clean.length - dashIdx > 3) {
+      return `${clean.slice(0, dashIdx + 1)}***${clean.slice(-3)}`;
+    }
+    return `***${clean.slice(-3)}`;
+  }
+
+  // 2. GET /api/public/verify-receipt/:receiptNo — Public QR Receipt Verification Endpoint (rate-limited & PII-masked)
   router.get('/public/verify-receipt/:receiptNo', async (req, res) => {
     try {
       const cleanReceipt = String(req.params.receiptNo || '').trim().toUpperCase();
-      if (!/^AEGIS-REC-[0-9]{8}-[A-F0-9]{8}$/.test(cleanReceipt)) {
+      if (!/^AEGIS-REC-[0-9]{8}-(?:[A-F0-9]{8}|[A-F0-9]{16})$/.test(cleanReceipt)) {
         return res.status(400).json({ valid: false, error: 'Malformed receipt number format.' });
+      }
+
+      if (typeof checkDualRateLimit === 'function') {
+        const receiptRate = await checkDualRateLimit({
+          ip: getClientIp(req),
+          targetId: cleanReceipt,
+          ipPrefix: 'pay_receipt_verify:ip',
+          targetPrefix: 'pay_receipt_verify:rec',
+          ipMax: 20,
+          targetMax: 12,
+          windowSeconds: 300
+        });
+        if (!receiptRate?.allowed) {
+          return res.status(429).json({ valid: false, error: 'Too many receipt verification attempts. Please wait a few minutes.' });
+        }
       }
 
       const { data: order, error } = await supabaseAdmin
@@ -130,12 +166,9 @@ export function createPaymentRoutes(deps) {
           receiptNo: order.receipt_no,
           status: order.status,
           gateway: order.gateway,
-          candidateName: order.student_snapshot?.name || 'Candidate',
-          applicationId: order.student_snapshot?.applicationId || 'N/A',
+          candidateName: maskReceiptName(order.student_snapshot?.name),
+          applicationId: maskReceiptAppId(order.student_snapshot?.applicationId),
           batchTitle: order.batch_snapshot?.title || 'Authorized Batch',
-          subtotalPaise: order.subtotal_paise,
-          discountPaise: order.discount_paise,
-          taxPaise: order.tax_paise,
           totalPaise: order.total_paise,
           currency: order.currency,
           verifiedAt: order.verified_at,
@@ -887,51 +920,62 @@ export function createPaymentRoutes(deps) {
         return res.status(400).json({ error: 'Invalid orderId format.' });
       }
 
-      const { data: order, error } = await supabaseAdmin
-        .from('batch_payment_orders')
-        .select('*')
-        .eq('id', orderId)
-        .maybeSingle();
+      return await serializeCheckoutOp(String(orderId).trim(), async () => {
+        const { data: order, error } = await supabaseAdmin
+          .from('batch_payment_orders')
+          .select('*')
+          .eq('id', orderId)
+          .maybeSingle();
 
-      if (error || !order) return res.status(404).json({ error: 'Order not found.' });
-      if (!isAdmin && !(await isOrderOwnedByCaller(order, callerId, req.user?.email))) {
-        return res.status(403).json({ error: 'Forbidden.' });
-      }
-      if (!canCancelPendingOrder(order.status)) {
-        return res.status(409).json({ error: `Cannot cancel order in status "${order.status}".` });
-      }
+        if (error || !order) return res.status(404).json({ error: 'Order not found.' });
+        if (!isAdmin && !(await isOrderOwnedByCaller(order, callerId, req.user?.email))) {
+          return res.status(403).json({ error: 'Forbidden.' });
+        }
+        if (!canCancelPendingOrder(order.status)) {
+          return res.status(409).json({ error: `Cannot cancel order in status "${order.status}".` });
+        }
 
-      const { data: cancelled, error: updErr } = await supabaseAdmin
-        .from('batch_payment_orders')
-        .update({
-          status: 'cancelled',
-          failure_reason: isAdmin ? 'Cancelled by administrator' : 'Cancelled by student before capture',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', order.id)
-        .in('status', ['created', 'pending'])
-        .select()
-        .maybeSingle();
+        const { data: cancelled, error: updErr } = await supabaseAdmin
+          .from('batch_payment_orders')
+          .update({
+            status: 'cancelled',
+            failure_reason: isAdmin ? 'Cancelled by administrator' : 'Cancelled by student before capture',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', order.id)
+          .in('status', ['created', 'pending'])
+          .select()
+          .maybeSingle();
 
-      if (updErr) throw updErr;
-      if (!cancelled) {
-        return res.status(409).json({ error: 'Order state changed concurrently; refresh receipts.' });
-      }
+        if (updErr) throw updErr;
+        if (!cancelled) {
+          return res.status(409).json({ error: 'Order state changed concurrently; refresh receipts.' });
+        }
 
-      if (order.voucher_id) {
-        await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
-      }
+        if (order.voucher_id) {
+          const released = await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
+          if (released?.ok === false) {
+            return res.status(503).json({ error: 'Voucher release failed; retry cancellation.' });
+          }
+        }
 
-      auditLogQueue.enqueue({
-        eventType: 'BATCH_PAYMENT_ORDER_CANCELLED',
-        description: `Cancelled unpaid order ${order.receipt_no} and released any reserved voucher`,
-        userId: callerId,
-        ip: getClientIp(req),
-        userAgent: req.headers['user-agent'] || 'Unknown'
-      }, supabaseAdmin);
+        auditLogQueue.enqueue({
+          eventType: 'BATCH_PAYMENT_ORDER_CANCELLED',
+          description: `Cancelled unpaid order ${order.receipt_no} and released any reserved voucher`,
+          userId: callerId,
+          ip: getClientIp(req),
+          userAgent: req.headers['user-agent'] || 'Unknown'
+        }, supabaseAdmin);
 
-      return res.status(200).json({ success: true, order: cancelled });
+        return res.status(200).json({ success: true, order: cancelled });
+      });
     } catch (err) {
+      if (err?.code === 'DISTRIBUTED_LOCK_TIMEOUT') {
+        return res.status(409).json({ error: 'Payment operation already in progress. Please retry in a moment.' });
+      }
+      if (err?.code === 'DISTRIBUTED_LOCK_UNAVAILABLE') {
+        return res.status(503).json({ error: 'Payment coordination service unavailable. Please retry shortly.' });
+      }
       console.error('[Order Cancel Error]:', err.message);
       return res.status(500).json({ error: 'Failed to cancel pending order.' });
     }

@@ -6658,13 +6658,23 @@ app.post('/api/upload-image', heavyRequestLimiter, verifyAdminJWT, validateUploa
   try {
     const result = await cloudinary.uploader.upload(imgCheck.dataUri, {
       folder: 'hrta_questions',
+      type: 'authenticated',
+      access_mode: 'authenticated',
       allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
       upload_preset: process.env.CLOUDINARY_UPLOAD_PRESET
     });
 
+    const signedQuestionImageUrl = await resolvePrivateMediaUrl(result.secure_url, {
+      cloudinaryClient: cloudinary,
+      supabaseAdmin,
+      cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+      ttlSeconds: 3600,
+      onlyPrivateCloudinary: true
+    });
+
     res.json({
-      url: result.secure_url,
-      secure_url: result.secure_url,
+      url: signedQuestionImageUrl,
+      secure_url: signedQuestionImageUrl,
       public_id: result.public_id
     });
   } catch (error) {
@@ -6688,9 +6698,8 @@ app.post('/api/delete-image', verifyAdminJWT, validateDeleteImage, async (req, r
     return res.status(400).json({ error: 'Valid Public ID is required' });
   }
 
-  const protectedPrefixes = ['proctor_snapshots/', 'hrta_subjective_uploads/', 'face_verification/'];
-  if (protectedPrefixes.some((p) => cleanPublicId.startsWith(p)) && !isSuperAdminRole(req.role)) {
-    return res.status(403).json({ error: 'Super-admin privileges required to delete protected evidence assets.' });
+  if (!isSuperAdminRole(req.role) && !cleanPublicId.startsWith('hrta_questions/')) {
+    return res.status(403).json({ error: 'Super-admin privileges required to delete assets outside hrta_questions/.' });
   }
 
   try {
@@ -7343,7 +7352,7 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       return res.status(403).json({ error: 'Access to private and metadata network addresses is prohibited' });
     }
 
-    // 3. Strict Domain Whitelist (Authorized Cloudinary account and configured Primary Domain only; fail closed in prod)
+    // 3. Strict Domain Whitelist (Authorized Cloudinary account, Primary Domain exact host, and explicit ALLOWED_MEDIA_PROXY_HOSTS only)
     const configuredCloud = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
     const isCloudinary =
       hostname === 'res.cloudinary.com' &&
@@ -7353,14 +7362,26 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
     const hasConfiguredPrimaryDomain =
       Boolean(canonicalRoot) && !canonicalRoot.toUpperCase().includes('YOUR_DOMAIN_HERE');
     const isExactPrimaryHost = hasConfiguredPrimaryDomain && hostname === canonicalRoot;
-    const isTrustedSubdomainHost =
-      hasConfiguredPrimaryDomain &&
-      hostname.endsWith(`.${canonicalRoot}`) &&
-      /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname);
+    const explicitAllowedMediaHosts = new Set(
+      String(process.env.ALLOWED_MEDIA_PROXY_HOSTS || '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter((h) => h && !h.includes('*'))
+    );
+    const supabaseHostRaw = (() => {
+      try {
+        const u = String(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+        return u ? new URL(u).hostname.toLowerCase() : '';
+      } catch (_) {
+        return '';
+      }
+    })();
+    if (supabaseHostRaw) explicitAllowedMediaHosts.add(supabaseHostRaw);
+    const isExplicitlyAllowedHost = explicitAllowedMediaHosts.has(hostname);
     const isConfiguredDomain =
-      (isExactPrimaryHost || isTrustedSubdomainHost) &&
+      (isExactPrimaryHost || isExplicitlyAllowedHost) &&
       !parsed.port &&
-      /^\/(?:assets|uploads|media|public|images)\/[A-Za-z0-9._\-\/]+$/i.test(parsed.pathname || '') &&
+      /^\/(?:assets|uploads|media|public|images|storage\/v1\/object)\/[A-Za-z0-9._\-\/]+$/i.test(parsed.pathname || '') &&
       !(parsed.pathname || '').includes('..');
 
     if (!isCloudinary && !isConfiguredDomain && !isLocalDev) {
@@ -7460,12 +7481,8 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
       let safeDomainHost = '';
       if (isExactPrimaryHost) {
         safeDomainHost = canonicalRoot;
-      } else if (isTrustedSubdomainHost && canonicalRoot) {
-        const prefixLabels = hostname.slice(0, -canonicalRoot.length - 1).split('.').filter(Boolean);
-        const validatedLabels = prefixLabels.map((lbl) => (/^[a-z0-9-]+$/.test(lbl) ? lbl : null));
-        if (validatedLabels.length > 0 && validatedLabels.every(Boolean)) {
-          safeDomainHost = `${validatedLabels.join('.')}.${canonicalRoot}`;
-        }
+      } else if (isExplicitlyAllowedHost && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname)) {
+        safeDomainHost = hostname;
       }
       const safeDomainPath = buildSafeAssetRelativePath(parsed.pathname);
       if (!safeDomainHost || !safeDomainPath) {
@@ -7535,8 +7552,8 @@ app.get('/api/assets/secure-stream', verifyUserJWT, async (req, res) => {
 
     const contentType = (upstream.headers['content-type'] || '').toLowerCase();
     
-    // 5. Content-Type Isolation: Reject executable or active web formats (HTML/JS/SVG scripts)
-    const allowedTypes = ['image/', 'video/', 'audio/', 'application/pdf', 'application/octet-stream'];
+    // 5. Content-Type Isolation: Reject executable, generic binary, or active web formats (HTML/JS/SVG scripts)
+    const allowedTypes = ['image/', 'video/', 'audio/', 'application/pdf'];
     const isAllowedType = allowedTypes.some(type => contentType.startsWith(type)) && !contentType.includes('svg');
     if (!isAllowedType) {
       upstream.data.destroy();
@@ -8284,7 +8301,15 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
           : sanitizeStudentForPublicReview(decryptedStudent))
       : null;
 
-    const safeQuestions = (questionsData || []).map((q) => {
+    const mediaSignOpts = {
+      cloudinaryClient: cloudinary,
+      supabaseAdmin,
+      cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+      ttlSeconds: 3600,
+      onlyPrivateCloudinary: true
+    };
+    const safeQuestions = await Promise.all((questionsData || []).map(async (q) => {
+      const signedImg = q.image_url ? await resolvePrivateMediaUrl(q.image_url, mediaSignOpts) : q.image_url;
       const baseQuestion = {
         id: q.id,
         exam_id: q.exam_id,
@@ -8296,7 +8321,7 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
         question_type: q.question_type,
         type: q.type,
         question_text: q.question_text,
-        image_url: q.image_url,
+        image_url: signedImg,
         options: q.options,
         positive_marks: q.positive_marks,
         negative_marks: q.negative_marks,
@@ -8307,7 +8332,7 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
         baseQuestion.explanation = q.explanation;
       }
       return baseQuestion;
-    });
+    }));
 
     const signedResultAnswers = isAuthenticatedOwnerOrAdmin
       ? await signSubjectiveAnswersMedia(resultData.answers, {
@@ -9965,10 +9990,14 @@ const getWebRTCSignaling = async (examSessionId, studentId) => {
   const memKey = getSignalingKey(examSessionId, studentId);
   try {
     let query = supabaseAdmin.from('webrtc_signaling_state').select('*');
-    if (studentId && studentId !== 'undefined' && studentId !== 'null') {
+    const hasStudent = Boolean(studentId && studentId !== 'undefined' && studentId !== 'null');
+    const hasSession = Boolean(examSessionId && examSessionId !== 'undefined' && examSessionId !== 'null' && UUID_RE.test(String(examSessionId).trim()));
+    if (hasSession && hasStudent) {
+      query = query.eq('exam_session_id', String(examSessionId).trim()).eq('student_id', studentId);
+    } else if (hasStudent) {
       query = query.eq('student_id', studentId);
-    } else if (examSessionId && examSessionId !== 'undefined' && examSessionId !== 'null') {
-      query = query.eq('exam_session_id', examSessionId);
+    } else if (hasSession) {
+      query = query.eq('exam_session_id', String(examSessionId).trim());
     }
     const { data: existing, error } = await query
       .order('created_at', { ascending: false })
@@ -10053,7 +10082,7 @@ const updateWebRTCSignaling = async (signalingId, updates, memKeyHint = null) =>
     updatedLocal = val;
   } else {
     for (const [key, val] of signalingMemoryStore.entries()) {
-      if (val.id === signalingId || (memKeyHint && key === memKeyHint) || key.includes(signalingId)) {
+      if (val.id === signalingId || (memKeyHint && key === memKeyHint)) {
         Object.assign(val, updates, { updated_at: new Date().toISOString() });
         matchedKey = key;
         updatedLocal = val;
@@ -10269,10 +10298,106 @@ const getTURNCredentials = async () => {
   }
 };
 
+async function resolveVerifiedWebRtcContext(req) {
+  if (isAdminRole(req.role)) {
+    return { ok: true, isAdmin: true, userId: req.user?.id || req.user?.sub, examId: null, examSessionId: null, ttlSeconds: 3600 };
+  }
+  const userId = String(req.user?.id || req.user?.sub || '').trim();
+  if (!userId || !UUID_RE.test(userId)) {
+    return { ok: false, status: 401, error: 'Unauthorized WebRTC caller.' };
+  }
+  const headerExamTok = String(req.headers['x-exam-session-token'] || '').trim();
+  const bearerTok = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
+  const candidateToken = headerExamTok || (bearerTok && (bearerTok.split('.').length === 4 || bearerTok.split('.').length === 5) ? bearerTok : '');
+  if (!candidateToken) {
+    return { ok: false, status: 403, error: 'Active exam session token required for WebRTC proctoring.', code: 'EXAM_SESSION_TOKEN_REQUIRED' };
+  }
+  const tokParts = candidateToken.split('.');
+  const tokenExamId = (tokParts.length === 4 || tokParts.length === 5) ? String(tokParts[0] || '').trim() : '';
+  if (!UUID_RE.test(tokenExamId) || !verifyExamSessionToken(candidateToken, tokenExamId, userId)) {
+    return { ok: false, status: 403, error: 'Invalid or expired exam session token.', code: 'INVALID_EXAM_SESSION_TOKEN' };
+  }
+  if (await isExamSessionTokenRevoked(candidateToken, tokenExamId, userId)) {
+    return { ok: false, status: 403, error: 'Exam session token has been revoked.', code: 'REVOKED_EXAM_SESSION_TOKEN' };
+  }
+  const blockCheck = await checkCandidateBlockedForExam(userId, tokenExamId);
+  if (blockCheck.blocked) {
+    return { ok: false, status: 403, error: blockCheck.reason, code: blockCheck.code };
+  }
+
+  const rawReqSessionId = req.body?.examSessionId ?? req.query?.examSessionId;
+  const suppliedSessionId = (rawReqSessionId && rawReqSessionId !== 'undefined' && rawReqSessionId !== 'null')
+    ? String(rawReqSessionId).trim()
+    : '';
+  if (suppliedSessionId) {
+    if (!UUID_RE.test(suppliedSessionId)) {
+      return { ok: false, status: 403, error: 'Invalid examSessionId.' };
+    }
+    const { data: ownedSess } = await supabaseAdmin
+      .from('exam_sessions')
+      .select('id, expires_at, status')
+      .eq('id', suppliedSessionId)
+      .eq('student_id', userId)
+      .eq('exam_id', tokenExamId)
+      .maybeSingle();
+    if (!ownedSess || !['active', 'in_progress'].includes(String(ownedSess.status || 'active').toLowerCase())) {
+      return { ok: false, status: 403, error: 'Exam session does not belong to active candidate attempt.' };
+    }
+    const remSec = ownedSess.expires_at ? Math.max(300, Math.min(86400, Math.ceil((Date.parse(ownedSess.expires_at) - Date.now()) / 1000) + 900)) : 3600;
+    return { ok: true, isAdmin: false, userId, examId: tokenExamId, examSessionId: ownedSess.id, ttlSeconds: remSec };
+  }
+
+  const { data: activeSess } = await supabaseAdmin
+    .from('exam_sessions')
+    .select('id, expires_at, status')
+    .eq('student_id', userId)
+    .eq('exam_id', tokenExamId)
+    .eq('status', 'active')
+    .gt('expires_at', new Date().toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  let activeDraft = null;
+  if (!activeSess) {
+    const { data: draft } = await supabaseAdmin
+      .from('exam_results')
+      .select('id, started_at, exams(duration_minutes)')
+      .eq('student_id', userId)
+      .eq('exam_id', tokenExamId)
+      .eq('status', 'in_progress')
+      .order('started_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    activeDraft = draft || null;
+  }
+
+  if (!activeSess && !activeDraft) {
+    return { ok: false, status: 403, error: 'No active exam attempt found for WebRTC proctoring.' };
+  }
+  const remSec = activeSess?.expires_at
+    ? Math.max(300, Math.min(86400, Math.ceil((Date.parse(activeSess.expires_at) - Date.now()) / 1000) + 900))
+    : Math.max(300, Math.min(86400, ((Number(activeDraft?.exams?.duration_minutes) || 60) * 60) + 900));
+
+  return {
+    ok: true,
+    isAdmin: false,
+    userId,
+    examId: tokenExamId,
+    examSessionId: activeSess?.id || activeDraft?.id || null,
+    ttlSeconds: remSec
+  };
+}
+
 // Endpoint: Get WebRTC configuration with STUN / self-hosted Coturn TURN servers
 app.get('/api/webrtc-config', verifyUserJWT, async (req, res) => {
   try {
-    const userId = req.user?.id || req.user?.sub || 'candidate';
+    const rtcCtx = await resolveVerifiedWebRtcContext(req);
+    if (!rtcCtx.ok) {
+      return res.status(rtcCtx.status || 403).json({ error: rtcCtx.error, code: rtcCtx.code });
+    }
+    const userId = rtcCtx.userId || 'candidate';
+    const turnTtlSeconds = Math.max(300, Math.min(86400, Number(rtcCtx.ttlSeconds) || 3600));
     
     // 1. Resolve STUN URLs (defaults to 100% free Google, Cloudflare & Twilio global cloud STUN clusters)
     const stunUrls = process.env.WEBRTC_STUN_URL
@@ -10291,12 +10416,12 @@ app.get('/api/webrtc-config', verifyUserJWT, async (req, res) => {
       { urls: stunUrls }
     ];
 
-    // 2. Resolve TURN Configuration (Coturn REST secret > Static Env > Legacy DB)
+    // 2. Resolve TURN Configuration (short-lived Coturn REST secret in production; static creds disabled in production)
     const turnSecret = process.env.WEBRTC_TURN_SECRET;
     const turnUrl = process.env.WEBRTC_TURN_URL || process.env.TURN_SERVER_URL;
 
     if (turnSecret && turnUrl) {
-      const restCreds = generateCoturnRestCredentials(turnSecret, userId);
+      const restCreds = generateCoturnRestCredentials(turnSecret, userId, turnTtlSeconds);
       if (restCreds) {
         // Provide both UDP and TCP transport candidate URLs for strict firewalls
         const baseTurnUrl = turnUrl.split('?')[0];
@@ -10309,20 +10434,22 @@ app.get('/api/webrtc-config', verifyUserJWT, async (req, res) => {
           credential: restCreds.credential
         });
       }
-    } else if (turnUrl && (process.env.WEBRTC_TURN_USERNAME || process.env.TURN_USERNAME)) {
-      iceServers.push({
-        urls: [turnUrl],
-        username: process.env.WEBRTC_TURN_USERNAME || process.env.TURN_USERNAME,
-        credential: process.env.WEBRTC_TURN_CREDENTIAL || process.env.TURN_CREDENTIAL || ''
-      });
-    } else {
-      const turnCreds = await getTURNCredentials();
-      if (turnCreds) {
+    } else if (process.env.NODE_ENV !== 'production') {
+      if (turnUrl && (process.env.WEBRTC_TURN_USERNAME || process.env.TURN_USERNAME)) {
         iceServers.push({
-          urls: [turnCreds.turn_server_url],
-          username: turnCreds.username,
-          credential: turnCreds.credential
+          urls: [turnUrl],
+          username: process.env.WEBRTC_TURN_USERNAME || process.env.TURN_USERNAME,
+          credential: process.env.WEBRTC_TURN_CREDENTIAL || process.env.TURN_CREDENTIAL || ''
         });
+      } else {
+        const turnCreds = await getTURNCredentials();
+        if (turnCreds) {
+          iceServers.push({
+            urls: [turnCreds.turn_server_url],
+            username: turnCreds.username,
+            credential: turnCreds.credential
+          });
+        }
       }
     }
 
@@ -11033,8 +11160,13 @@ app.post('/api/exam-session/verify', verifyUserJWT, async (req, res) => {
 // Endpoint: Student register ECDH public key for E2E encryption
 app.post('/api/webrtc-signal/student-pubkey', verifyUserJWT, async (req, res) => {
   try {
-    const studentId = req.user?.id;
-    const { examSessionId, pubkey } = req.body;
+    const rtcCtx = await resolveVerifiedWebRtcContext(req);
+    if (!rtcCtx.ok) {
+      return res.status(rtcCtx.status || 403).json({ error: rtcCtx.error, code: rtcCtx.code });
+    }
+    const studentId = rtcCtx.userId;
+    const examSessionId = rtcCtx.examSessionId || req.body?.examSessionId;
+    const { pubkey } = req.body;
 
     if (!studentId || !pubkey) {
       return res.status(400).json({ error: 'Valid pubkey required' });
@@ -11066,12 +11198,12 @@ app.post('/api/webrtc-signal/student-pubkey', verifyUserJWT, async (req, res) =>
 // Endpoint: Student get Admin ECDH public key
 app.get('/api/webrtc-signal/admin-pubkey', verifyUserJWT, async (req, res) => {
   try {
-    const studentId = req.user?.id;
-    const { examSessionId } = req.query;
-
-    if (!studentId) {
-      return res.status(401).json({ error: 'Unauthorized' });
+    const rtcCtx = await resolveVerifiedWebRtcContext(req);
+    if (!rtcCtx.ok) {
+      return res.status(rtcCtx.status || 403).json({ error: rtcCtx.error, code: rtcCtx.code });
     }
+    const studentId = rtcCtx.userId;
+    const examSessionId = rtcCtx.examSessionId || req.query?.examSessionId;
 
     const signaling = await getWebRTCSignaling(examSessionId, studentId);
     if (!signaling) {
@@ -11132,8 +11264,13 @@ app.post('/api/webrtc-signal/admin-pubkey', verifyAdminJWT, async (req, res) => 
 // Endpoint: Student post SDP offer
 app.post('/api/webrtc-signal/offer', verifyUserJWT, async (req, res) => {
   try {
-    const studentId = req.user?.id;
-    const { examSessionId, offer } = req.body;
+    const rtcCtx = await resolveVerifiedWebRtcContext(req);
+    if (!rtcCtx.ok) {
+      return res.status(rtcCtx.status || 403).json({ error: rtcCtx.error, code: rtcCtx.code });
+    }
+    const studentId = rtcCtx.userId;
+    const examSessionId = rtcCtx.examSessionId || req.body?.examSessionId;
+    const { offer } = req.body;
 
     if (!studentId || !offer) {
       return res.status(400).json({ error: 'offer required' });
@@ -11168,8 +11305,13 @@ app.post('/api/webrtc-signal/offer', verifyUserJWT, async (req, res) => {
 // Endpoint: Student post ICE candidate
 app.post('/api/webrtc-signal/student-ice', verifyUserJWT, async (req, res) => {
   try {
-    const studentId = req.user?.id;
-    const { examSessionId, candidate } = req.body;
+    const rtcCtx = await resolveVerifiedWebRtcContext(req);
+    if (!rtcCtx.ok) {
+      return res.status(rtcCtx.status || 403).json({ error: rtcCtx.error, code: rtcCtx.code });
+    }
+    const studentId = rtcCtx.userId;
+    const examSessionId = rtcCtx.examSessionId || req.body?.examSessionId;
+    const { candidate } = req.body;
 
     if (!studentId || !candidate) {
       return res.status(400).json({ error: 'candidate required' });
@@ -11211,12 +11353,12 @@ app.post('/api/webrtc-signal/student-ice', verifyUserJWT, async (req, res) => {
 // Endpoint: Student poll for answer and admin ICE candidates
 app.get('/api/webrtc-signal/poll-student', verifyUserJWT, async (req, res) => {
   try {
-    const studentId = req.user?.id;
-    const { examSessionId } = req.query;
-
-    if (!studentId) {
-      return res.status(401).json({ error: 'Unauthorized' });
+    const rtcCtx = await resolveVerifiedWebRtcContext(req);
+    if (!rtcCtx.ok) {
+      return res.status(rtcCtx.status || 403).json({ error: rtcCtx.error, code: rtcCtx.code });
     }
+    const studentId = rtcCtx.userId;
+    const examSessionId = rtcCtx.examSessionId || req.query?.examSessionId;
 
     const lockKey = getSignalingKey(examSessionId, studentId);
     const payload = await withSignalingLock(lockKey, async () => {
@@ -12158,6 +12300,33 @@ async function isExamSessionTokenRevoked(token, examId, studentId) {
   return false;
 }
 
+async function signDeliveredQuestionMedia(questions = []) {
+  if (!Array.isArray(questions) || questions.length === 0) return questions;
+  const signOpts = {
+    cloudinaryClient: cloudinary,
+    supabaseAdmin,
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+    ttlSeconds: 3600,
+    onlyPrivateCloudinary: true
+  };
+  return Promise.all(questions.map(async (q) => {
+    if (!q || typeof q !== 'object') return q;
+    const next = { ...q };
+    if (next.image_url) {
+      next.image_url = await resolvePrivateMediaUrl(next.image_url, signOpts);
+    }
+    if (Array.isArray(next.options)) {
+      next.options = await Promise.all(next.options.map(async (opt) => {
+        if (opt && typeof opt === 'object' && opt.image_url) {
+          return { ...opt, image_url: await resolvePrivateMediaUrl(opt.image_url, signOpts) };
+        }
+        return opt;
+      }));
+    }
+    return next;
+  }));
+}
+
 app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) => {
   const { examId } = req.params;
   if (!UUID_RE.test(String(examId || '').trim())) {
@@ -12289,8 +12458,9 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
       res.setHeader('X-Exam-Order-Seed-Hash', orderSeedFingerprint);
     }
 
+    const signedDeliveredQuestions = await signDeliveredQuestionMedia(deliveredQuestions);
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json(deliveredQuestions);
+    res.json(signedDeliveredQuestions);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch exam questions.' });
   }
@@ -20732,8 +20902,9 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
       res.setHeader('X-Exam-Order-Seed-Hash', orderSeedFingerprint);
     }
 
+    const signedDeliveredQuestions = await signDeliveredQuestionMedia(deliveredQuestions);
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.status(200).json({ success: true, questions: deliveredQuestions, orderSeedFingerprint });
+    return res.status(200).json({ success: true, questions: signedDeliveredQuestions, orderSeedFingerprint });
   } catch (err) {
     console.error('[Fetch Exam Questions Error]:', err.message);
     return res.status(500).json({ error: 'Failed to fetch exam questions' });
