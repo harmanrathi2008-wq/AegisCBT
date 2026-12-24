@@ -673,7 +673,8 @@ export function verifyExamSessionTokenSignature(token, { env = process.env, nowM
   const sig = parts.length === 5 ? part5 : part4;
   if (!eId || !sId || !tStamp || !sig || (parts.length === 5 && !nonce)) return false;
   const ts = Number.parseInt(tStamp, 10);
-  if (!Number.isFinite(ts) || (nowMs - ts) > 24 * 60 * 60 * 1000 || ts > nowMs + 15 * 60 * 1000) return false;
+  const maxTtlMs = Math.min(12 * 60 * 60 * 1000, Math.max(60 * 60 * 1000, Number(env.EXAM_TOKEN_MAX_TTL_MS) || 8 * 60 * 60 * 1000));
+  if (!Number.isFinite(ts) || (nowMs - ts) > maxTtlMs || ts > nowMs + 2 * 60 * 1000) return false;
   const baseSecret = String(
     env.EXAM_SESSION_SECRET ||
     env.SUPER_ADMIN_SECRET ||

@@ -485,3 +485,64 @@ test('AUDIT-L0, AUDIT-L1-005/006 & AUDIT-L2-001..004 Regressions: edge CSP/CORS,
   assert.equal(Buffer.isBuffer(sentCsv), true);
   assert.ok(sentCsv.toString('utf8').includes("'=CMD|calc"));
 });
+
+test('AUDIT-L3-001..005 & AUDIT-L4-001..004 Regressions: vector CAPTCHA, verify-otp, DOB alias lock, MFA lease, CSRF & origin parity', async () => {
+  const { generateVectorCaptchaSvg } = await import('../services/vectorCaptcha.js');
+  const challenge = 'A7K9M3';
+  const svg = generateVectorCaptchaSvg(challenge);
+  assert.ok(svg.startsWith('<svg '));
+  assert.equal(/<text\b/i.test(svg), false, 'SVG CAPTCHA must render vector <path> glyphs, never plaintext <text>');
+  assert.equal(svg.includes(challenge), false, 'SVG CAPTCHA must never embed contiguous challenge text');
+  assert.ok(/<path\b/i.test(svg));
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+
+  // AUDIT-L3-001: consumeCaptchaRecord fails closed in production on Redis error
+  const captchaSlice = serverSrc.slice(serverSrc.indexOf('async function consumeCaptchaRecord'), serverSrc.indexOf('async function verifyCaptchaMiddleware'));
+  assert.ok(captchaSlice.includes("process.env.NODE_ENV === 'production'"));
+  assert.ok(captchaSlice.includes('return null;'));
+
+  // AUDIT-L3-002: /api/verify-otp uses role-aware limiter and avoids locking accounts lacking an active OTP
+  assert.ok(serverSrc.includes("app.post('/api/verify-otp', verifyOtpRoleAwareLimiter, validateVerifyOtp,"));
+  assert.ok(serverSrc.includes('identifier: hadActiveChallenge ? lookupKey : null'));
+
+  // AUDIT-L3-003: /api/student/login resolves canonical student.id before checking dob_lock/dob_login
+  const stuStart = serverSrc.indexOf("app.post('/api/student/login'");
+  const stuLoginSlice = serverSrc.slice(stuStart, stuStart + 2500);
+  assert.ok(stuLoginSlice.includes('const studentLockKey = primaryStudentId ? `sid:${primaryStudentId}`'));
+
+  // AUDIT-L3-004: /api/send-superadmin-otp drops quote permutations and returns uniform 401 schema
+  const superOtpSlice = serverSrc.slice(serverSrc.indexOf("app.post('/api/send-superadmin-otp'"), serverSrc.indexOf('const admin = matchedAdmins[0];'));
+  assert.equal(superOtpSlice.includes('attemptsRemaining: failResult.attemptsRemaining'), false);
+  assert.equal(superOtpSlice.includes('cleanIncoming'), false);
+
+  // AUDIT-L3-005: TOTP replay guard fails closed + MFA single-use mfa_consume lease
+  const totpSlice = serverSrc.slice(serverSrc.indexOf('async function verifyTotpWithDistributedReplayGuard'), serverSrc.indexOf('function createMfaTempToken'));
+  assert.equal(totpSlice.includes("({ acquired: true, reason: 'redis_unavailable' })"), false);
+  assert.ok(totpSlice.includes("if (process.env.NODE_ENV === 'production')"));
+  assert.ok(serverSrc.includes('acquireDistributedLeaseStatus(`mfa_consume:${mfaConsumeKey}`'));
+
+  // AUDIT-L4-001: CSRF closes audit-log exemption, cookie+Bearer bypass, and X-Requested-With in prod
+  const csrfSlice = serverSrc.slice(serverSrc.indexOf('function verifyCSRF'), serverSrc.indexOf('function evaluateSessionOrigin') > serverSrc.indexOf('function verifyCSRF') ? serverSrc.indexOf('function evaluateSessionOrigin') : serverSrc.indexOf("app.use('/api', verifyCSRF)"));
+  assert.equal(csrfSlice.includes("path === '/api/audit-log'"), false);
+  assert.equal(csrfSlice.includes("path === '/api/audit-log/batch'"), false);
+  assert.ok(csrfSlice.includes('!hasCookieSession && hasCsrfExemptBearerToken(req)'));
+  assert.ok(csrfSlice.includes("process.env.NODE_ENV !== 'production' && req.headers['x-requested-with']"));
+
+  // AUDIT-L4-002: /logout returns 503 on persistent revocation failure & aligned 24h JWT lifetimes
+  const logoutSlice = serverSrc.slice(serverSrc.indexOf("app.post(['/api/admin/logout'"), serverSrc.indexOf('async function logSecurityEvent'));
+  assert.ok(logoutSlice.includes('LOGOUT_REVOCATION_INCOMPLETE'));
+  assert.ok(logoutSlice.includes('res.status(503)'));
+
+  // AUDIT-L4-003: evaluateSessionOrigin({ strict: true }) + verifyAdminJWT origin checks
+  const adminJwtSlice = serverSrc.slice(serverSrc.indexOf('async function verifyAdminJWT'), serverSrc.indexOf('// Fast-path 3: Check database session_activity'));
+  assert.ok(adminJwtSlice.includes('ADMIN_ORIGIN_MISMATCH'));
+  assert.ok(adminJwtSlice.includes('strict: true'));
+
+  // AUDIT-L4-004: /questions rejects query examSessionToken, 8h max / 2m skew, Postgres revoked_tokens check
+  const qIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId/questions'");
+  const qSlice = serverSrc.slice(qIdx, qIdx + 1200);
+  assert.equal(qSlice.includes('req.query.examSessionToken'), false);
+  const revExamSlice = serverSrc.slice(serverSrc.indexOf('async function isExamSessionTokenRevoked'), serverSrc.indexOf("app.get('/api/student/exams/:examId/questions'"));
+  assert.ok(revExamSlice.includes("from('revoked_tokens')"));
+});

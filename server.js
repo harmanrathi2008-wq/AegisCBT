@@ -158,6 +158,7 @@ import {
   computeConsecutiveDayStreak,
   computeWeeklyPerformanceCurve
 } from './services/academicAnalyticsService.js';
+import { generateVectorCaptchaSvg } from './services/vectorCaptcha.js';
 import {
   randomizeQuestionsForCandidate,
   validateExamAcceptanceWindow,
@@ -1395,7 +1396,7 @@ setInterval(() => {
  * and legitimate device network shifts (e.g. WiFi <-> Mobile data with matching User-Agent)
  * while blocking token hijack replays from disparate networks with mismatched clients.
  */
-function evaluateSessionOrigin(sessionIp, sessionUa, clientIp, clientUa) {
+function evaluateSessionOrigin(sessionIp, sessionUa, clientIp, clientUa, { strict = false } = {}) {
   if (!sessionIp || !clientIp) {
     return { ok: true, reason: 'NO_IP_DATA' };
   }
@@ -1431,18 +1432,20 @@ function evaluateSessionOrigin(sessionIp, sessionUa, clientIp, clientUa) {
     }
   }
 
-  // 5. Network shifted: Check User-Agent fingerprint
+  // Privileged / admin routes MUST NOT accept cross-subnet IP shifts purely because User-Agent matches
+  if (strict) {
+    return { ok: false, reason: 'ADMIN_NETWORK_SHIFT_REJECTED' };
+  }
+
+  // 5. Network shifted (candidate/non-admin paths): Check User-Agent fingerprint
   const sUa = (sessionUa || '').trim();
   const cUa = (clientUa || '').trim();
   const uaMatch = sUa && cUa && (sUa === cUa);
 
   if (uaMatch) {
-    // Same device / browser shifted networks (e.g. mobile hotspot switched or office WiFi)
-    // ALLOW access so user is never disconnected, but report telemetry event
     return { ok: true, isNetworkShift: true, reason: 'DEVICE_MATCH_NETWORK_SHIFT' };
   }
 
-  // Mismatched IP AND mismatched User-Agent: token hijack signature
   return { ok: false, reason: 'SUSPICIOUS_CROSS_NETWORK_REPLAY' };
 }
 
@@ -1578,9 +1581,16 @@ async function verifyAdminJWT(req, res, next) {
       throw revErr;
     }
 
-    // Fast-path 1: In-memory verified admin session cache (strict admin role check, tight 30s TTL for multi-instance consistency)
+    // Fast-path 1: In-memory verified admin session cache (strict admin role + origin parity check)
+    const clientIpForAdmin = req.realIp || extractRealClientIp(req) || '';
+    const clientUaForAdmin = String(req.headers['user-agent'] || '');
     const memSession = activeAdminSessions.get(token) || activeAdminSessions.get(tokenHash);
     if (memSession && memSession.expiresAt > Date.now() && isAdminRole(memSession.role)) {
+      const originEval = evaluateSessionOrigin(memSession.origIp, memSession.origUa, clientIpForAdmin, clientUaForAdmin, { strict: true });
+      if (!originEval.ok) {
+        await logSecurityEvent('ADMIN_SESSION_ORIGIN_MISMATCH', `Rejected cross-network admin replay for ${memSession.user?.id}`, memSession.user?.id, req).catch(() => {});
+        return res.status(401).json({ error: 'Admin session origin mismatch detected. Please re-authenticate.', code: 'ADMIN_ORIGIN_MISMATCH' });
+      }
       if (memSession.user?.id && await isUserRevokedInStore(memSession.user.id)) {
         activeAdminSessions.delete(token);
         activeAdminSessions.delete(tokenHash);
@@ -1645,9 +1655,31 @@ async function verifyAdminJWT(req, res, next) {
             };
             req.user = adminUser;
             req.role = normalizedRole;
+            if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+              try {
+                const { data: saMeta } = await supabaseAdmin
+                  .from('session_activity')
+                  .select('ip_address, user_agent, is_revoked')
+                  .eq('refresh_token_hash', tokenHash)
+                  .order('created_at', { ascending: false })
+                  .limit(1)
+                  .maybeSingle();
+                if (saMeta?.is_revoked) {
+                  return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
+                }
+                if (saMeta?.ip_address) {
+                  const originEval = evaluateSessionOrigin(saMeta.ip_address, saMeta.user_agent, clientIpForAdmin, clientUaForAdmin, { strict: true });
+                  if (!originEval.ok) {
+                    return res.status(401).json({ error: 'Admin session origin mismatch detected. Please re-authenticate.', code: 'ADMIN_ORIGIN_MISMATCH' });
+                  }
+                }
+              } catch (_) {}
+            }
             activeAdminSessions.set(tokenHash, {
               user: adminUser,
               role: normalizedRole,
+              origIp: clientIpForAdmin,
+              origUa: clientUaForAdmin,
               expiresAt: Date.now() + 30 * 1000
             });
           return next();
@@ -3234,9 +3266,7 @@ function verifyCSRF(req, res, next) {
     path === '/api/telemetry/session/handshake' || relPath === '/telemetry/session/handshake' ||
     path === '/api/telemetry/heartbeat' || relPath === '/telemetry/heartbeat' ||
     path === '/api/telemetry/disconnect' || relPath === '/telemetry/disconnect' ||
-    path === '/api/telemetry/beacon' || relPath === '/telemetry/beacon' ||
-    path === '/api/audit-log' || relPath === '/audit-log' ||
-    path === '/api/audit-log/batch' || relPath === '/audit-log/batch'
+    path === '/api/telemetry/beacon' || relPath === '/telemetry/beacon'
   );
 
   // Exempt server-to-server webhook endpoints before browser Origin validation
@@ -3274,8 +3304,18 @@ function verifyCSRF(req, res, next) {
     return next();
   }
 
-  // 1. Structurally valid Authorization Bearer header present (rejects trivial `Bearer x` CSRF bypasses)
-  if (hasCsrfExemptBearerToken(req)) {
+  const cookieSeedsForCsrf = [
+    req.cookies?.hrta_session_token,
+    req.cookies?.adminToken,
+    req.cookies?.admin_token,
+    req.cookies?.studentSessionToken,
+    req.cookies?.sessionToken,
+    req.cookies?.token
+  ].filter(Boolean);
+  const hasCookieSession = cookieSeedsForCsrf.length > 0;
+
+  // 1. Structurally valid Authorization Bearer header present ONLY when no ambient auth cookie is attached
+  if (!hasCookieSession && hasCsrfExemptBearerToken(req)) {
     return next();
   }
 
@@ -3287,18 +3327,9 @@ function verifyCSRF(req, res, next) {
   const csrfToken = req.headers['x-csrf-token'];
   if (csrfToken && (!origin || isTrustedOrigin(origin))) {
     const isSubjectiveRoute = String(req.originalUrl || req.path || '').includes('/subjective-');
-    const cookieSeeds = [
-      req.cookies?.hrta_session_token,
-      req.cookies?.adminToken,
-      req.cookies?.admin_token,
-      req.cookies?.studentSessionToken,
-      req.cookies?.sessionToken,
-      req.cookies?.token
-    ].filter(Boolean);
-    const hasCookieSession = cookieSeeds.length > 0;
     const hasVerifiedTrustedOrigin = Boolean(origin && isTrustedOrigin(origin));
     const candidateSeeds = [
-      ...cookieSeeds,
+      ...cookieSeedsForCsrf,
       ...(isSubjectiveRoute && typeof req.body?.token === 'string' && req.body.token.length >= 20 ? [req.body.token] : []),
       ...(!hasCookieSession && hasVerifiedTrustedOrigin ? [
         req.headers['x-student-id'],
@@ -3313,8 +3344,12 @@ function verifyCSRF(req, res, next) {
     }
   }
 
-  // 4. Trusted origin + custom non-simple header (requires CORS preflight cross-site)
-  if (origin && isTrustedOrigin(origin) && (req.headers['x-hrta-csrf'] === '1' || req.headers['x-requested-with'])) {
+  // 4. Trusted origin + explicit custom HRTA CSRF header (drop x-requested-with waiver in production)
+  if (
+    origin &&
+    isTrustedOrigin(origin) &&
+    (req.headers['x-hrta-csrf'] === '1' || (process.env.NODE_ENV !== 'production' && req.headers['x-requested-with']))
+  ) {
     return next();
   }
 
@@ -3511,6 +3546,7 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
       ''
     ).trim();
 
+    let revocationPersistenceFailed = false;
     if (token && token.length <= 4096) {
       let isRecognizedSessionToken = false;
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -3552,26 +3588,49 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
         validTokenNegCache.delete(tokenHash);
         revokedTokenCache.add(tokenHash, 7 * 24 * 60 * 60 * 1000);
         if (isRedisConfigured()) {
-          distributedDel(`sess_cache:${tokenHash}`).catch((e) => console.warn('[Logout] Redis session cache clear warning:', e.message));
-          distributedSet(`revoked:${tokenHash}`, '1', 7 * 24 * 60 * 60).catch((e) => console.error('[Logout] Redis token revocation failed:', e.message));
+          try {
+            await distributedDel(`sess_cache:${tokenHash}`);
+          } catch (e) {
+            console.warn('[Logout] Redis session cache clear warning:', e.message);
+          }
+          try {
+            const redisSetOk = await distributedSet(`revoked:${tokenHash}`, '1', 7 * 24 * 60 * 60);
+            if (redisSetOk === false) revocationPersistenceFailed = true;
+          } catch (e) {
+            revocationPersistenceFailed = true;
+            console.error('[Logout] Redis token revocation failed:', e.message);
+          }
         }
         const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-        try {
-          const { error: revErr } = await supabaseAdmin.from('revoked_tokens').insert({ token_id: tokenHash, expires_at: expiresAt });
-          if (revErr) console.error('[Logout] Failed to persist revoked token:', revErr.message);
-        } catch (revEx) {
-          console.error('[Logout] Revoked token insert exception:', revEx.message);
-        }
-        try {
-          const { error: actErr } = await supabaseAdmin.from('session_activity').update({ is_revoked: true }).eq('refresh_token_hash', tokenHash);
-          if (actErr) console.error('[Logout] Failed to mark session_activity revoked:', actErr.message);
-        } catch (actEx) {
-          console.error('[Logout] Session activity revocation exception:', actEx.message);
+        if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+          try {
+            const { error: revErr } = await supabaseAdmin.from('revoked_tokens').insert({ token_id: tokenHash, expires_at: expiresAt });
+            if (revErr && revErr.code !== '23505') {
+              revocationPersistenceFailed = true;
+              console.error('[Logout] Failed to persist revoked token:', revErr.message);
+            }
+          } catch (revEx) {
+            revocationPersistenceFailed = true;
+            console.error('[Logout] Revoked token insert exception:', revEx.message);
+          }
+          try {
+            const { error: actErr } = await supabaseAdmin.from('session_activity').update({ is_revoked: true }).eq('refresh_token_hash', tokenHash);
+            if (actErr) console.warn('[Logout] Failed to mark session_activity revoked:', actErr.message);
+          } catch (actEx) {
+            console.warn('[Logout] Session activity revocation exception:', actEx.message);
+          }
         }
       }
     }
 
     clearAllSessionCookies();
+    if (revocationPersistenceFailed) {
+      return res.status(503).json({
+        success: false,
+        error: 'Server-side session revocation could not be persisted across replicas. Local cookies cleared; please retry logout.',
+        code: 'LOGOUT_REVOCATION_INCOMPLETE'
+      });
+    }
     return res.json({ success: true, message: 'Logged out successfully. Token revoked.' });
   } catch (err) {
     clearAllSessionCookies();
@@ -4835,40 +4894,7 @@ setInterval(() => {
 }, 30000).unref();
 
 function generateCaptchaSvg(text) {
-  const width = 160;
-  const height = 48;
-  const colors = ['#38bdf8', '#818cf8', '#c084fc', '#34d399', '#f472b6', '#fbbf24'];
-
-  // Add random wave lines for noise using CSPRNG
-  let noiseLines = '';
-  for (let i = 0; i < 4; i++) {
-    const y1 = crypto.randomInt(0, height);
-    const y2 = crypto.randomInt(0, height);
-    const qy = crypto.randomInt(0, height);
-    const stroke = colors[i % colors.length];
-    noiseLines += `<path d="M0,${y1} Q${width / 2},${qy} ${width},${y2}" stroke="${stroke}" stroke-width="1.5" fill="none" opacity="0.35"/>`;
-  }
-
-  // Draw each character with random rotation, offset, and color
-  let charsSvg = '';
-  const charSpacing = width / (text.length + 1);
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const x = Math.floor(charSpacing * (i + 0.6) + (crypto.randomInt(0, 5) - 2));
-    const y = Math.floor(32 + (crypto.randomInt(0, 7) - 3));
-    const rot = crypto.randomInt(-12, 13);
-    const color = colors[(i + 1) % colors.length];
-    charsSvg += `<text x="${x}" y="${y}" font-family="monospace, sans-serif" font-weight="900" font-size="24" fill="${color}" transform="rotate(${rot} ${x} ${y})" letter-spacing="2">${char}</text>`;
-  }
-
-  return `
-    <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-      <rect width="100%" height="100%" fill="#030712" rx="8"/>
-      <rect width="100%" height="100%" fill="none" stroke="#1f2937" stroke-width="1.5" rx="8"/>
-      ${noiseLines}
-      ${charsSvg}
-    </svg>
-  `.trim();
+  return generateVectorCaptchaSvg(text);
 }
 
 app.get('/api/security/captcha', authLimiter, async (req, res) => {
@@ -4936,6 +4962,9 @@ async function consumeCaptchaRecord(captchaId) {
       await distributedDel(`captcha:${cleanId}`);
     } catch (err) {
       console.warn('[CAPTCHA] Redis consume warning:', err.message);
+      if (process.env.NODE_ENV === 'production') {
+        return null; // Fail closed in production so CAPTCHA challenges cannot replay across pods
+      }
     }
   }
   return record || null;
@@ -5135,11 +5164,24 @@ async function verifyTotpWithDistributedReplayGuard(token, secret, window = 1) {
     const replayKeyId = crypto.createHmac('sha256', totpReplayHmacKey).update(String(secret)).digest('hex').slice(0, 16);
     const replayHash = crypto.createHash('sha256').update(`${replayKeyId}:${cleanToken}`).digest('hex');
     const ttlSec = Math.max(60, (window + 1) * 30);
-    const dist = await getDistributedStoreModule().catch(() => null);
-    if (dist?.acquireDistributedLeaseStatus) {
-      const lease = await dist.acquireDistributedLeaseStatus(`totp_replay:${replayHash}`, ttlSec).catch(() => ({ acquired: true, reason: 'redis_unavailable' }));
-      if (!lease.acquired && lease.reason === 'already_held') {
-        console.warn('[TOTP Security] Distributed replay attack blocked.');
+    try {
+      const dist = await getDistributedStoreModule();
+      if (dist?.acquireDistributedLeaseStatus) {
+        const lease = await dist.acquireDistributedLeaseStatus(`totp_replay:${replayHash}`, ttlSec);
+        if (!lease.acquired) {
+          if (lease.reason === 'already_held') {
+            console.warn('[TOTP Security] Distributed replay attack blocked.');
+            return false;
+          }
+          if (process.env.NODE_ENV === 'production') {
+            console.warn('[TOTP Security] Fail-closed on distributed replay guard unavailability:', lease.reason);
+            return false;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[TOTP Security] Distributed replay check error:', err?.message || 'error');
+      if (process.env.NODE_ENV === 'production') {
         return false;
       }
     }
@@ -5216,16 +5258,35 @@ async function resolveMfaTempToken(tempToken, expectedSetup = false) {
   return null;
 }
 
+const inFlightMfaConsumes = new Set();
+
 async function revokeMfaTempToken(tempToken, tokenHash) {
   mfaStore.delete(tempToken);
-  if (!tokenHash) return;
+  if (!tokenHash) return { ok: true };
   revokedTokenCache.add(tokenHash, 10 * 60 * 1000);
-  try {
-    await supabaseAdmin.from('revoked_tokens').insert({
-      token_id: tokenHash,
-      expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString()
-    });
-  } catch (_) {}
+  let persistedOk = true;
+  if (isRedisConfigured()) {
+    try {
+      const rOk = await distributedSet(`revoked:${tokenHash}`, '1', 600);
+      if (rOk === false) persistedOk = false;
+    } catch (_) {
+      persistedOk = false;
+    }
+  }
+  if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+    try {
+      const { error: revErr } = await supabaseAdmin.from('revoked_tokens').insert({
+        token_id: tokenHash,
+        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString()
+      });
+      if (revErr && revErr.code !== '23505') {
+        persistedOk = false;
+      }
+    } catch (_) {
+      persistedOk = false;
+    }
+  }
+  return { ok: persistedOk };
 }
 
 // VERIFY MFA
@@ -5308,18 +5369,44 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
       });
     }
 
-    // Resolve primary signing secret before single-use revocation so config issues cannot lock out verified admins
+    // Resolve primary signing secret before single-use consumption so config issues cannot lock out verified admins
     const jwtSecret = getPrimaryJwtSecret(process.env);
     if (!jwtSecret) {
       return res.status(500).json({ error: 'Authentication signing key is not configured.' });
     }
 
+    // Atomic single-use MFA consumption lock across local concurrency & Redis replicas
+    const mfaConsumeKey = stored.jti || stored.tokenHash;
+    if (!mfaConsumeKey || inFlightMfaConsumes.has(mfaConsumeKey)) {
+      return res.status(400).json({ error: 'MFA session has already been consumed. Please log in again.' });
+    }
+    inFlightMfaConsumes.add(mfaConsumeKey);
+    try {
+      if (isRedisConfigured()) {
+        const dist = await getDistributedStoreModule().catch(() => null);
+        if (dist?.acquireDistributedLeaseStatus) {
+          const consumeLease = await dist.acquireDistributedLeaseStatus(`mfa_consume:${mfaConsumeKey}`, 360);
+          if (!consumeLease.acquired) {
+            inFlightMfaConsumes.delete(mfaConsumeKey);
+            return res.status(400).json({ error: 'MFA session has already been consumed. Please log in again.' });
+          }
+        }
+      }
+
+      // Single-use MFA tempToken revocation across replicas
+      const revokeRes = await revokeMfaTempToken(tempToken, stored.tokenHash);
+      if (!revokeRes.ok && process.env.NODE_ENV === 'production') {
+        inFlightMfaConsumes.delete(mfaConsumeKey);
+        return res.status(503).json({ error: 'MFA session revocation storage unavailable. Please retry.' });
+      }
+    } catch (consumeErr) {
+      inFlightMfaConsumes.delete(mfaConsumeKey);
+      return res.status(503).json({ error: 'MFA session verification temporarily unavailable.' });
+    }
+
     // Record verified login success in Aegis
     recordAuthOutcome({ ip, account: stored.userEmail, success: true });
     await recordAegisSuccess({ ip, deviceFingerprint, identifier: stored.userEmail });
-
-    // Single-use MFA tempToken revocation across replicas
-    await revokeMfaTempToken(tempToken, stored.tokenHash);
 
     let logId = null;
     try {
@@ -5361,7 +5448,7 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
       console.error("Failed to insert admin MFA login audit log:", auditErr.message);
     }
 
-    // Generate and register signed JWT session token (env-configured secret only)
+    // Generate and register signed JWT session token (env-configured secret only, aligned to 24h cookie TTL)
     const sessionToken = jwt.sign(
       {
         id: stored.userId,
@@ -5373,7 +5460,7 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
         isAdmin: true
       },
       jwtSecret,
-      { algorithm: 'HS256', expiresIn: '7d' }
+      { algorithm: 'HS256', expiresIn: '24h' }
     );
     const tokenHash = crypto.createHash('sha256').update(sessionToken).digest('hex');
 
@@ -5381,6 +5468,8 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
       activeAdminSessions.set(tokenHash, {
         user: { id: stored.userId, email: stored.userEmail, role: stored.role, name: stored.displayName },
         role: stored.role,
+        origIp: ip,
+        origUa: req.headers['user-agent'] || '',
         expiresAt: Date.now() + 30 * 1000
       });
     }
@@ -5393,7 +5482,7 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
           refresh_token_hash: tokenHash,
           ip_address: ip,
           user_agent: req.headers['user-agent'] || 'Unknown',
-          expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+          expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
         });
     } catch (e) {
       console.warn("Could not insert session activity during MFA verification:", e.message);
@@ -5726,37 +5815,11 @@ app.post('/api/send-superadmin-otp', adminAuthLimiter, async (req, res) => {
     }
 
     // =
-    // STEP 3: SOVEREIGN MASTER SECRET KEY & EXECUTIVE ROLE CHECK
+    // STEP 3: SOVEREIGN MASTER SECRET KEY & EXECUTIVE ROLE CHECK (Uniform Response Schema)
     // =
     const incomingKey = String(secretKey || '').trim();
-    const cleanIncoming = incomingKey.replace(/^["']|["']$/g, '').trim();
     const rawEnvSecret = String(process.env.SUPER_ADMIN_SECRET || SUPER_ADMIN_SECRET || '').trim();
-    const cleanEnvSecret = rawEnvSecret.replace(/^["']|["']$/g, '').trim();
-
-    const isMatch = cleanEnvSecret && (
-      secureCompareStrings(incomingKey, rawEnvSecret) ||
-      secureCompareStrings(cleanIncoming, cleanEnvSecret) ||
-      secureCompareStrings(incomingKey, cleanEnvSecret) ||
-      secureCompareStrings(cleanIncoming, rawEnvSecret)
-    );
-
-    if (!isMatch) {
-      recordAuthOutcome({ ip, account: cleanEmail, success: false });
-      sendSuperAdminLoginSecurityAlert({ status: 'FAILED_INVALID_SECRET', email: cleanEmail, reason: 'Invalid SuperAdmin Secret Key entered', req }).catch(() => {});
-      const failResult = await recordAegisFailure({ ip, deviceFingerprint, identifier: cleanEmail, stage: 'otp' });
-      if (failResult.locked) {
-        return res.status(423).json({
-          error: failResult.reason,
-          code: 'AEGIS_TERMINAL_LOCKED',
-          remainingSeconds: failResult.remainingSeconds,
-          strikeLevel: failResult.strikeLevel
-        });
-      }
-      return res.status(401).json({
-        error: 'Unauthorized executive credentials.',
-        attemptsRemaining: failResult.attemptsRemaining
-      });
-    }
+    const isMatch = Boolean(rawEnvSecret) && secureCompareStrings(incomingKey, rawEnvSecret);
 
     const normalizedCleanEmail = String(cleanEmail || '').trim().toLowerCase();
     const escapedCleanEmail = sanitizePostgrestValue(normalizedCleanEmail).replace(/[\\%_]/g, '\\$&');
@@ -5772,9 +5835,14 @@ app.post('/api/send-superadmin-otp', adminAuthLimiter, async (req, res) => {
       (a) => String(a.email || '').trim().toLowerCase() === normalizedCleanEmail
     );
 
-    if (error || matchedAdmins.length === 0) {
+    if (!isMatch || error || matchedAdmins.length === 0) {
       recordAuthOutcome({ ip, account: cleanEmail, success: false });
-      sendSuperAdminLoginSecurityAlert({ status: 'FAILED_UNAUTHORIZED', email: cleanEmail, reason: 'Non-existent or non-superadmin email target', req }).catch(() => {});
+      sendSuperAdminLoginSecurityAlert({
+        status: !isMatch ? 'FAILED_INVALID_SECRET' : 'FAILED_UNAUTHORIZED',
+        email: cleanEmail,
+        reason: !isMatch ? 'Invalid SuperAdmin Secret Key entered' : 'Non-existent or non-superadmin email target',
+        req
+      }).catch(() => {});
       const failResult = await recordAegisFailure({ ip, deviceFingerprint, identifier: cleanEmail, stage: 'otp' });
       if (failResult.locked) {
         return res.status(423).json({
@@ -6115,7 +6183,14 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
 });
 
 // VERIFY OTP ()
-app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => {
+const verifyOtpRoleAwareLimiter = (req, res, next) => {
+  const reqRole = String(req.body?.role || '').trim().toLowerCase();
+  if (isAdminRole(reqRole)) {
+    return adminAuthLimiter(req, res, next);
+  }
+  return authLimiter(req, res, next);
+};
+app.post('/api/verify-otp', verifyOtpRoleAwareLimiter, validateVerifyOtp, async (req, res) => {
   // Support both 'identifier' and legacy 'email' from frontend payload
   const incomingIdentifier = req.body.identifier || req.body.email;
   const otp = String(req.body.otp || '').trim();
@@ -6167,6 +6242,7 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
 
   let verified = false;
   let dbLockedOut = false;
+  let dbVerifyCode = '';
   let stored = otpStore.get(lookupKey);
 
   // 1. Try DB-backed central OTP service first
@@ -6177,6 +6253,7 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
       purpose,
       otp
     });
+    dbVerifyCode = String(dbVerify?.code || '');
     if (dbVerify.success) {
       verified = true;
     } else if (dbVerify.code === 'MAX_ATTEMPTS_EXCEEDED') {
@@ -6185,6 +6262,12 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
   } catch (err) {
     console.warn('[Verify OTP] DB verification check warning:', err.message);
   }
+
+  const hadActiveChallenge = Boolean(
+    stored ||
+    dbLockedOut ||
+    (dbVerifyCode && dbVerifyCode !== 'EXPIRED_OR_NOT_FOUND' && dbVerifyCode !== 'MISSING_FIELDS')
+  );
 
   // 2. Hardened memory verification fallback (purpose-isolated, max-attempt capped, cross-alias purged)
   let memPurgedKeys = [];
@@ -6224,11 +6307,20 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
       }
       purgeOtpStoreGroup(otpStore, lookupKey);
     }
-    const failResult = await recordAegisFailure({ ip, deviceFingerprint, identifier: lookupKey, stage: 'otp' });
+    // Only strike the account-level Aegis jail when an active OTP challenge actually existed for this target;
+    // unauthenticated probes against accounts with no pending OTP are penalized by caller IP/device only.
+    const failResult = await recordAegisFailure({
+      ip,
+      deviceFingerprint,
+      identifier: hadActiveChallenge ? lookupKey : null,
+      stage: 'otp'
+    });
     if (failResult.locked) {
-      const lockedPurged = purgeOtpStoreGroup(otpStore, lookupKey);
-      for (const aliasKey of lockedPurged) {
-        invalidateCentralOtp({ supabase: supabaseAdmin, recipient: aliasKey, purpose }).catch(() => {});
+      if (hadActiveChallenge) {
+        const lockedPurged = purgeOtpStoreGroup(otpStore, lookupKey);
+        for (const aliasKey of lockedPurged) {
+          invalidateCentralOtp({ supabase: supabaseAdmin, recipient: aliasKey, purpose }).catch(() => {});
+        }
       }
       return res.status(423).json({
         error: failResult.reason,
@@ -6401,7 +6493,7 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
     name: stored.displayName || stored.userEmail,
     isAdmin: callerIsAdmin
   };
-  const sessionToken = jwt.sign(tokenPayload, jwtSecret, { algorithm: 'HS256', expiresIn: '7d' });
+  const sessionToken = jwt.sign(tokenPayload, jwtSecret, { algorithm: 'HS256', expiresIn: '24h' });
   const tokenHash = crypto.createHash('sha256').update(sessionToken).digest('hex');
 
   // ONLY register verified admin sessions in activeAdminSessions (never student tokens!)
@@ -6409,6 +6501,8 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
     activeAdminSessions.set(tokenHash, {
       user: { id: stored.userId, email: stored.userEmail, role: stored.role, name: stored.displayName },
       role: stored.role,
+      origIp: ip,
+      origUa: req.headers['user-agent'] || '',
       expiresAt: Date.now() + 30 * 1000
     });
   }
@@ -6421,7 +6515,7 @@ app.post('/api/verify-otp', authLimiter, validateVerifyOtp, async (req, res) => 
         refresh_token_hash: tokenHash,
         ip_address: ip,
         user_agent: req.headers['user-agent'] || 'Unknown',
-        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() // 7 days
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
       });
   } catch (e) {
     console.warn("Could not insert session activity during OTP verification:", e.message);
@@ -9716,7 +9810,16 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
           distributedDel(`sess_cache:${tokHash}`),
           distributedSet(`revoked:${tokHash}`, '1', 86400),
           distributedSet(`revoked:exam_sess_tok:${tokHash}`, '1', 86400)
-        ])
+        ]),
+        ...(isSupabaseConfigured && !supabaseAdmin?.isStub && submitTokenHashes.length > 0
+          ? [supabaseAdmin.from('revoked_tokens').upsert(
+              submitTokenHashes.map((tokHash) => ({
+                token_id: tokHash,
+                expires_at: new Date(revokedAtMs + 12 * 60 * 60 * 1000).toISOString()
+              })),
+              { onConflict: 'token_id' }
+            )]
+          : [])
       ]);
     } catch (_) {}
 
@@ -11377,8 +11480,13 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     }
     const ip = req.realIp || extractRealClientIp(req) || 'Unknown';
 
-    // 1. Progressive Distributed Account Lockout Check (enforced across horizontal pods)
-    const lockStatus = await isAccountLockedDistributed({ targetId: canonicalLockKey, lockPrefix: 'dob_lock' });
+    // Resolve candidate FIRST so all aliases (HRTA-XXXXXX, XXXXXX, rollNo, email) share one canonical student.id lockout bucket
+    const students = await resolveStudentByIdentifier(cleanAppId);
+    const primaryStudentId = students && students.length > 0 ? String(students[0].id || '').trim() : '';
+    const studentLockKey = primaryStudentId ? `sid:${primaryStudentId}` : `unknown:${ip}:${canonicalLockKey}`;
+
+    // 1. Progressive Distributed Account Lockout Check (unified across all aliases & horizontal pods)
+    const lockStatus = await isAccountLockedDistributed({ targetId: studentLockKey, lockPrefix: 'dob_lock' });
     if (lockStatus.locked) {
       res.setHeader('Retry-After', lockStatus.retryAfter);
       return res.status(423).json({
@@ -11389,14 +11497,12 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
       });
     }
 
-    // 2. Dual-Layer Rate Limiting: generous shared exam-hall NAT IP ceiling + tight 3/min per Application ID
+    // 2. Dual-Layer Rate Limiting: generous shared exam-hall NAT IP ceiling + tight 3/min per canonical student identity
     const dualCheck = await checkDualRateLimit({
       ip,
-      targetId: canonicalLockKey,
+      targetId: studentLockKey,
       ipPrefix: 'dob_login:ip',
       targetPrefix: 'dob_login:app',
-      // Keep a generous aggregate ceiling for exam-hall NATs; the canonical app ID
-      // bucket above remains the tight brute-force control (3 attempts/minute).
       ipMax: Number(process.env.AUTH_NAT_IP_MAX_PER_MIN) || 3000,
       targetMax: 3,
       windowSeconds: 60,
@@ -11413,13 +11519,10 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
       });
     }
 
-    // Query student by universal lookup helper (supports any ID format)
-    const students = await resolveStudentByIdentifier(cleanAppId);
-
     if (!students || students.length === 0) {
-      recordAuthOutcome({ ip, account: canonicalLockKey, success: false });
+      recordAuthOutcome({ ip, account: studentLockKey, success: false });
       const failRecord = await recordFailedAttempt({
-        targetId: canonicalLockKey,
+        targetId: studentLockKey,
         lockPrefix: 'dob_lock',
         maxFails: 5,
         lockDurationSeconds: 900
@@ -11452,9 +11555,9 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     }
 
     if (!matchedStudent) {
-      recordAuthOutcome({ ip, account: canonicalLockKey, success: false });
+      recordAuthOutcome({ ip, account: studentLockKey, success: false });
       const failRecord = await recordFailedAttempt({
-        targetId: canonicalLockKey,
+        targetId: studentLockKey,
         lockPrefix: 'dob_lock',
         maxFails: 5,
         lockDurationSeconds: 900
@@ -11476,8 +11579,8 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
     }
 
     // Clear failed attempts counter upon successful login
-    await clearFailedAttempts({ targetId: canonicalLockKey, lockPrefix: 'dob_lock' });
-    recordAuthOutcome({ ip, account: canonicalLockKey, success: true });
+    await clearFailedAttempts({ targetId: studentLockKey, lockPrefix: 'dob_lock' });
+    recordAuthOutcome({ ip, account: studentLockKey, success: true });
 
     // Return decrypted student data for frontend sessionStorage
     const decryptedStudent = decryptStudent(matchedStudent);
@@ -11494,7 +11597,7 @@ app.post('/api/student/login', authLimiter, verifyTurnstileToken, async (req, re
         refresh_token_hash: tokenHash,
         ip_address: ip,
         user_agent: userAgent,
-        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
       });
 
     if (sessionInsertErr) {
@@ -11868,8 +11971,9 @@ function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
   const timestamp = parseInt(timestampStr, 10);
   if (isNaN(timestamp)) return false;
 
-  // 24-hour validity window with 15 min future clock skew tolerance
-  if (Date.now() - timestamp > 24 * 60 * 60 * 1000 || timestamp > Date.now() + 15 * 60 * 1000) {
+  // Bounded 8-hour default validity window (configurable <= 12h) with 2 min future clock skew tolerance
+  const maxTtlMs = Math.min(12 * 60 * 60 * 1000, Math.max(60 * 60 * 1000, Number(process.env.EXAM_TOKEN_MAX_TTL_MS) || 8 * 60 * 60 * 1000));
+  if (Date.now() - timestamp > maxTtlMs || timestamp > Date.now() + 2 * 60 * 1000) {
     return false;
   }
 
@@ -11936,21 +12040,38 @@ async function isExamSessionTokenRevoked(token, examId, studentId) {
   const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
   if (revokedTokenCache.has(tokenHash)) return true;
   try {
-    const singleRevoked = await distributedGet(`revoked:exam_sess_tok:${tokenHash}`);
-    if (singleRevoked) {
-      revokedTokenCache.add(tokenHash, 24 * 60 * 60 * 1000);
-      return true;
+    if (isRedisConfigured()) {
+      const singleRevoked = await distributedGet(`revoked:exam_sess_tok:${tokenHash}`);
+      if (singleRevoked) {
+        revokedTokenCache.add(tokenHash, 12 * 60 * 60 * 1000);
+        return true;
+      }
+      const cutoffRaw = await distributedGet(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
+      if (cutoffRaw) {
+        const cutoffMs = Number(cutoffRaw);
+        if (Number.isFinite(cutoffMs) && tokenTs <= cutoffMs) {
+          return true;
+        }
+      }
     }
-    const cutoffRaw = await distributedGet(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
-    if (cutoffRaw) {
-      const cutoffMs = Number(cutoffRaw);
-      if (Number.isFinite(cutoffMs) && tokenTs <= cutoffMs) {
+    // Always verify DB revocation fallback when Supabase is configured (closes non-Redis multi-pod fail-open)
+    if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+      const { data: revRow, error: revErr } = await supabaseAdmin
+        .from('revoked_tokens')
+        .select('token_id')
+        .eq('token_id', tokenHash)
+        .maybeSingle();
+      if (revErr) {
+        throw revErr;
+      }
+      if (revRow?.token_id) {
+        revokedTokenCache.add(tokenHash, 12 * 60 * 60 * 1000);
         return true;
       }
     }
   } catch (err) {
     console.warn('[ExamSessionRevocation] Distributed check failed:', sanitizeForLog(err?.message || 'error', 160));
-    if (process.env.NODE_ENV === 'production' && isRedisConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
       return true; // Fail closed in production when revocation store errors
     }
   }
@@ -11969,9 +12090,9 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
       return res.status(403).json({ error: 'Access Denied: You are not assigned or enrolled in this exam.' });
     }
 
-    // Terminal access check for student role (SEC-05): always require valid, non-revoked examSessionToken
+    // Terminal access check for student role (SEC-05): always require valid, non-revoked header-only examSessionToken
     if (!isAdminRole(req.role)) {
-      const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '') || req.query.examSessionToken;
+      const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
       const isValidToken = verifyExamSessionToken(examSessionToken, examId, studentId);
 
       if (!isValidToken) {
