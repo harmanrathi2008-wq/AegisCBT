@@ -1,4 +1,4 @@
-import { getAuthToken, generateDynamicCsrf } from './authToken';
+import { getAuthToken, getInMemoryExamSessionToken, generateDynamicCsrf } from './authToken';
 import { sendSequencedProctoringEvent } from './proctoringTelemetryClient';
 
 export const API_BASE_URL = (() => {
@@ -113,12 +113,11 @@ export async function apiClient(endpoint, options = {}) {
 
   let loginLogId = '';
   let studentId = '';
-  let examSessionToken = '';
+  let examSessionToken = getInMemoryExamSessionToken();
   let clientCsrfSeed = '';
   try {
     loginLogId = sessionStorage.getItem('loginLogId') || '';
     studentId = sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId') || '';
-    examSessionToken = sessionStorage.getItem('examSessionToken') || '';
     clientCsrfSeed = sessionStorage.getItem('hrta_client_csrf') || '';
   } catch (_) {}
 

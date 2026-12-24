@@ -221,7 +221,8 @@ test('6. Exam acceptance window honors accommodations/extraTimeMinutes and block
 
 test('7. SVG sanitizer strips script, foreignObject, and unsafe URI schemes in xlink:href/href', () => {
   const dirty = `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><foreignObject><div>x</div></foreignObject><a xlink:href="javascript:alert(2)"><path d="M0 0L10 10" onload="alert(3)"/></a></svg>`;
-  const clean = sanitizeSvgContent(dirty);
+  assert.equal(sanitizeSvgContent(dirty), '');
+  const clean = sanitizeSvgContent(dirty, { domPurify: { isSupported: true, sanitize: (s) => s } });
   assert.doesNotMatch(clean, /<script/i);
   assert.doesNotMatch(clean, /<foreignObject/i);
   assert.doesNotMatch(clean, /javascript:/i);

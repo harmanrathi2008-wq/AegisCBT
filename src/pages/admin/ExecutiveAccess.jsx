@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { apiClient } from '../../lib/api';
+import { setInMemoryAuthTokens } from '../../lib/authToken';
 import { useDynamicTabFavicon } from '../../lib/faviconManager';
 import '../../styles/landing.css';
 import { Lock, AlertTriangle, ArrowLeft, KeyRound, Smartphone, RefreshCw } from 'lucide-react';
@@ -142,13 +143,13 @@ export default function ExecutiveAccess() {
     if (!loginData?.sessionToken || loginData.mfaRequired || loginData.mfaSetupRequired || loginData.isPartial) {
       return false;
     }
+    // Store raw admin JWT strictly in-memory (HttpOnly cookie handles persistent reload authentication)
+    setInMemoryAuthTokens({
+      sessionToken: loginData.sessionToken,
+      adminToken: loginData.sessionToken
+    });
     sessionStorage.setItem('role', loginData.role);
     sessionStorage.setItem('userId', loginData.userId);
-    if (loginData.userEmail) sessionStorage.setItem('userEmail', loginData.userEmail);
-    sessionStorage.setItem('userName', loginData.userName || loginData.fullName || 'Administrator');
-    sessionStorage.setItem('sessionToken', loginData.sessionToken);
-    sessionStorage.setItem('adminToken', loginData.sessionToken);
-    sessionStorage.setItem('admin_token', loginData.sessionToken);
     sessionStorage.setItem('loginTime', new Date().toISOString());
     return true;
   };

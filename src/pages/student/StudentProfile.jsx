@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { apiClient } from '@/lib/api'
+import { clearInMemoryAuthTokens } from '@/lib/authToken'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { User, LogOut, Save, Award, ArrowLeft, ShieldCheck, AlertTriangle } from 'lucide-react'
@@ -122,8 +123,12 @@ export default function StudentProfile() {
     }
   }
 
-  const handleLogout = () => {
-    sessionStorage.clear()
+  const handleLogout = async () => {
+    try {
+      await apiClient('/api/student/logout', { method: 'POST', body: JSON.stringify({}) })
+    } catch (_) {}
+    clearInMemoryAuthTokens()
+    try { sessionStorage.clear() } catch (_) {}
     navigate('/login')
     toast.success('Logged out successfully')
   }

@@ -94,7 +94,8 @@ test('3. isTrustedCorsOrigin blocks untrusted wildcard subdomains unless explici
 
 test('4. svgSanitizer blocks protocol-relative //evil.com URLs while keeping safe single-slash paths', () => {
   const dirty = '<svg xmlns="http://www.w3.org/2000/svg"><a href="//evil.example/phish"><rect width="10" height="10"/></a><a href="/safe/page"><circle r="4"/></a></svg>';
-  const cleaned = sanitizeSvgContent(dirty);
+  assert.equal(sanitizeSvgContent(dirty), '');
+  const cleaned = sanitizeSvgContent(dirty, { domPurify: { isSupported: true, sanitize: (s) => s } });
   assert.equal(cleaned.includes('//evil.example'), false);
   assert.equal(cleaned.includes('/safe/page'), true);
 });
@@ -309,7 +310,7 @@ test('10. CodeQL hardening: pinned SSRF DNS guard, strict Cloudinary URL host ch
 
   assert.equal(sanitizeImportCell('<scr<script>ipt>Physics 101</script foo>'), 'Physics 101');
   assert.ok(!/<script/i.test(sanitizeString('<scr<script>ipt>alert(1)</script foo>')));
-  assert.ok(!/<script/i.test(sanitizeSvgContent('<svg><scr<script>ipt>alert(1)</script foo><rect/></svg>')));
+  assert.ok(!/<script/i.test(sanitizeSvgContent('<svg><scr<script>ipt>alert(1)</script foo><rect/></svg>', { domPurify: { isSupported: true, sanitize: (s) => s } })));
 
   const srv = readRel('server.js');
   const streamIdx = srv.indexOf("app.get('/api/assets/secure-stream'");

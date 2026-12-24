@@ -7,6 +7,8 @@
  * Standards: RFC 8989 / Cloudflare Hyperdrive Observability
  */
 
+import { getAuthToken } from './authToken';
+
 const STORAGE_TRACKING_KEY = 'hrta_sovereign_tracking_id';
 const STORAGE_TOKEN_KEY = 'hrta_sovereign_session_token';
 const STORAGE_GEO_KEY = 'hrta_sovereign_geo_cache';
@@ -79,19 +81,14 @@ export function syncUrlTraceParam() {
   return;
 }
 
-function getTelemetryAuthHeaders() {
+async function getTelemetryAuthHeaders() {
   const headers = {
     'Content-Type': 'application/json',
     'X-HRTA-CSRF': '1',
     'X-HRTA-Telemetry-Active': '1'
   };
   try {
-    const token =
-      sessionStorage.getItem('adminToken') ||
-      sessionStorage.getItem('sessionToken') ||
-      sessionStorage.getItem('studentSessionToken') ||
-      sessionStorage.getItem('examSessionToken') ||
-      '';
+    const token = await getAuthToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -105,11 +102,10 @@ export async function initializeSovereignTrackingSession(pathname = window.locat
 
   try {
     const storedTrace = sessionStorage.getItem(STORAGE_TRACKING_KEY);
-    const storedToken = sessionStorage.getItem(STORAGE_TOKEN_KEY);
 
     const payload = {
       trackingId: storedTrace || undefined,
-      sessionToken: storedToken || undefined,
+      sessionToken: currentSessionToken || undefined,
       route: pathname,
       referrer: document.referrer || 'direct',
       screen: `${window.screen?.width || 0}x${window.screen?.height || 0}`
@@ -117,7 +113,7 @@ export async function initializeSovereignTrackingSession(pathname = window.locat
 
     const canUseSameOriginProxy = !import.meta.env?.DEV || Boolean(import.meta.env?.VITE_API_PROXY_TARGET);
     const targetUrl = getTelemetryUrl('/api/telemetry/session/handshake');
-    const authHeaders = getTelemetryAuthHeaders();
+    const authHeaders = await getTelemetryAuthHeaders();
     let res = null;
 
     try {
@@ -146,7 +142,6 @@ export async function initializeSovereignTrackingSession(pathname = window.locat
         currentTrackingId = data.trackingId;
         currentSessionToken = data.sessionToken;
         sessionStorage.setItem(STORAGE_TRACKING_KEY, data.trackingId);
-        if (data.sessionToken) sessionStorage.setItem(STORAGE_TOKEN_KEY, data.sessionToken);
         if (data.geo) sessionStorage.setItem(STORAGE_GEO_KEY, JSON.stringify(data.geo));
 
         isHandshakeComplete = true;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { getAuthToken } from "../../lib/authToken";
+import { getAuthToken, setInMemoryAuthTokens } from "../../lib/authToken";
 import { apiClient } from "../../lib/api";
 import { resolveSessionTerminalNodeId } from "../../lib/clientNodeIdentity";
 import { useDynamicTabFavicon } from "../../lib/faviconManager";
@@ -21,15 +21,10 @@ export default function ExamLogin() {
   });
   const [exam, setExam] = useState(null);
   const [applicationId, setApplicationId] = useState(() => {
-    const sessionAppId = sessionStorage.getItem('appId') || sessionStorage.getItem('application_id');
-    if (sessionAppId) return sessionAppId;
     try {
-      const legacy = localStorage.getItem('studentAppId');
-      if (legacy) {
-        sessionStorage.setItem('appId', legacy);
-        localStorage.removeItem('studentAppId');
-        return legacy;
-      }
+      sessionStorage.removeItem('appId');
+      sessionStorage.removeItem('application_id');
+      localStorage.removeItem('studentAppId');
     } catch (_) {}
     return "";
   });
@@ -73,10 +68,8 @@ export default function ExamLogin() {
           return;
         }
 
-        // Self-healing fallback: if studentSessionToken is missing, attempt to recover from Supabase session
-        if (!sessionStorage.getItem("studentSessionToken")) {
-          await getAuthToken();
-        }
+        // Recover active session token in-memory if not present
+        await getAuthToken();
 
         const isRawUuid = (val) => {
           if (!val || typeof val !== 'string') return false;
@@ -84,13 +77,11 @@ export default function ExamLogin() {
         };
 
         const resolveCleanAppId = (cand, uid) => {
-          let legacyLocal = null;
+          const legacyLocal = null;
           try {
-            legacyLocal = localStorage.getItem('studentAppId');
-            if (legacyLocal) {
-              sessionStorage.setItem('appId', legacyLocal);
-              localStorage.removeItem('studentAppId');
-            }
+            sessionStorage.removeItem('appId');
+            sessionStorage.removeItem('application_id');
+            localStorage.removeItem('studentAppId');
           } catch (_) {}
           const candidates = [
             sessionStorage.getItem('appId'),
@@ -169,10 +160,6 @@ export default function ExamLogin() {
         if (!candidateData.application_id || isRawUuid(candidateData.application_id)) {
           candidateData.application_id = finalCleanAppId;
         }
-
-        // Cache clean Application ID across current session
-        sessionStorage.setItem('appId', finalCleanAppId);
-        sessionStorage.setItem('application_id', finalCleanAppId);
 
         setStudent(candidateData);
         setExam(targetExam);
@@ -261,20 +248,17 @@ export default function ExamLogin() {
       }
 
       if (requiresFaceStep) {
-        // Step 1 only: DO NOT issue 100% full exam session token on partial verification
-        sessionStorage.removeItem('examSessionToken');
-        sessionStorage.setItem('partialExamToken', verifyData.partialExamToken || '');
+        // Step 1 only: store short-lived partial token strictly in memory
+        setInMemoryAuthTokens({ examSessionToken: '', partialExamToken: verifyData.partialExamToken || '' });
         sessionStorage.setItem('face_verification_pending', 'true');
         navigate(`/student/exam/${examId}/verify-face`);
       } else {
-        // Full Verification (Proctoring OFF or Direct Access): issue 100% full token
+        // Full Verification (Proctoring OFF or Direct Access): store examSessionToken in memory only
         sessionStorage.removeItem('face_verification_pending');
-        sessionStorage.removeItem('partialExamToken');
-        if (verifyData.examSessionToken) {
-          sessionStorage.setItem('examSessionToken', verifyData.examSessionToken);
-          sessionStorage.setItem('studentSessionToken', verifyData.examSessionToken);
-          sessionStorage.setItem('sessionToken', verifyData.examSessionToken);
-        }
+        setInMemoryAuthTokens({
+          partialExamToken: '',
+          ...(verifyData.examSessionToken ? { examSessionToken: verifyData.examSessionToken } : {})
+        });
         navigate(`/student/exam/${examId}/instructions`);
       }
     } catch (err) {

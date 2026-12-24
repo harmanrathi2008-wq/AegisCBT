@@ -360,11 +360,13 @@ export default function HRTAChat({ batchId: propBatchId, batchName: propBatchNam
         body: JSON.stringify({
           batchId: activeBatchId,
           conversationId: activeConversationId,
-          messages: updatedMessages.map((m) => ({
-            role: m.role,
-            content: m.content,
-            images: m.images || []
-          })),
+          messages: [
+            {
+              role: 'user',
+              content: userMessage.content,
+              images: userMessage.images || []
+            }
+          ],
           subject: effectiveSubject,
           images,
           attachments: uploadedAttachments

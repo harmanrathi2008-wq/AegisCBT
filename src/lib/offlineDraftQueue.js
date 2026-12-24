@@ -1,3 +1,5 @@
+import { getInMemoryExamSessionToken } from './authToken.js';
+
 /**
  * Encrypted, session-bound offline exam drafts.
  * Answer data is encrypted with WebCrypto before it reaches IndexedDB. There is
@@ -87,6 +89,8 @@ function base64ToBytes(value) {
 
 function getExamSessionToken(explicitToken = '') {
   if (explicitToken) return String(explicitToken);
+  const memToken = getInMemoryExamSessionToken();
+  if (memToken) return memToken;
   try {
     const storage = globalThis.sessionStorage;
     return storage?.getItem('examSessionToken')

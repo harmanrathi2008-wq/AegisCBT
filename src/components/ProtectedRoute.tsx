@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { apiClient } from '../lib/api';
+import { clearInMemoryAuthTokens } from '../lib/authToken';
 
 const SESSION_CLEAR_KEYS = [
   'role',
@@ -21,6 +22,7 @@ const SESSION_CLEAR_KEYS = [
 ];
 
 function purgeClientAuthStorage() {
+  clearInMemoryAuthTokens();
   try {
     SESSION_CLEAR_KEYS.forEach((k) => sessionStorage.removeItem(k));
   } catch (_) {}
@@ -149,15 +151,6 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
           }
           effectiveRole = check.derivedRole;
         } else {
-          const { data: { session } } = await supabase.auth.getSession();
-          if (!session?.access_token) {
-            if (isMounted) {
-              setIsAuthorized(false);
-              setRedirectPath('/login');
-              setIsVerifying(false);
-            }
-            return;
-          }
           effectiveRole = normalizeRoleName(rawRole) || 'student';
         }
 

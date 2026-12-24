@@ -3545,6 +3545,7 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
     res.clearCookie('admin_token', { ...COOKIE_OPTIONS, maxAge: 0 });
     res.clearCookie('sessionToken', { ...COOKIE_OPTIONS, maxAge: 0 });
     res.clearCookie('studentSessionToken', { ...COOKIE_OPTIONS, maxAge: 0 });
+    res.clearCookie('hrta_exam_session_token', { ...COOKIE_OPTIONS, maxAge: 0 });
   };
 
   try {
@@ -9362,6 +9363,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
 
     if (!isAdminRole(req.role)) {
       const examSessionToken = req.headers['x-exam-session-token']
+        || req.cookies?.hrta_exam_session_token
         || req.body?.examSessionToken
         || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
       if (!verifyExamSessionToken(examSessionToken, draft.exam_id, user.id)) {
@@ -9858,6 +9860,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
     try {
       if (user?.id) activeExamSessions.delete(user.id);
     } catch (_) {}
+    res.clearCookie('hrta_exam_session_token', { ...COOKIE_OPTIONS, maxAge: 0 });
 
     // Emit signed outbound webhook (non-blocking, SSRF-protected)
     outboundWebhookManager.emit('exam.submitted', {
@@ -10306,7 +10309,7 @@ async function resolveVerifiedWebRtcContext(req) {
   if (!userId || !UUID_RE.test(userId)) {
     return { ok: false, status: 401, error: 'Unauthorized WebRTC caller.' };
   }
-  const headerExamTok = String(req.headers['x-exam-session-token'] || '').trim();
+  const headerExamTok = String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || '').trim();
   const bearerTok = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
   const candidateToken = headerExamTok || (bearerTok && (bearerTok.split('.').length === 4 || bearerTok.split('.').length === 5) ? bearerTok : '');
   if (!candidateToken) {
@@ -10565,7 +10568,7 @@ app.post('/api/webrtc/livekit-token', verifyUserJWT, livekitTokenLimiter, async 
     }
 
     // Candidate (Student) Flow — Strict Pre-Flight Authorization & Verified Stage 1/2 Exam Session Token
-    const candidateExamSessToken = String(req.headers['x-exam-session-token'] || req.body?.examSessionToken || '').trim();
+    const candidateExamSessToken = String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || req.body?.examSessionToken || '').trim();
     let hasVerifiedExamStageToken = (
       req.user?.tokenType === 'exam_session' &&
       String(req.user?.examId || '').trim() === cleanExamId
@@ -10931,6 +10934,7 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       .digest('hex');
     const examSessionToken = `${examId}.${studentId}.${finalTimestamp}.${finalNonce}.${finalSig}`;
 
+    res.cookie('hrta_exam_session_token', examSessionToken, { ...COOKIE_OPTIONS, maxAge: 8 * 60 * 60 * 1000 });
     res.json({
       success: true,
       snapshotUrl: clientSnapshotUrl,
@@ -12341,7 +12345,7 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
 
     // Terminal access check for student role (SEC-05): always require valid, non-revoked header-only examSessionToken
     if (!isAdminRole(req.role)) {
-      const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
+      const examSessionToken = req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
       const isValidToken = verifyExamSessionToken(examSessionToken, examId, studentId);
 
       if (!isValidToken) {
@@ -12742,6 +12746,7 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
 
     const examSessionToken = `${examId}.${student.id || studentId}.${timestamp}.${nonce}.${signature}`;
 
+    res.cookie('hrta_exam_session_token', examSessionToken, { ...COOKIE_OPTIONS, maxAge: 8 * 60 * 60 * 1000 });
     return res.json({
       success: true,
       isPartial: false,
@@ -12790,7 +12795,7 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
   const { examId } = req.params;
   const studentId = req.user?.id;
   const examSessionToken = !isAdminRole(req.role)
-    ? String(req.headers['x-exam-session-token'] || req.body?.examSessionToken || '')
+    ? String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || req.body?.examSessionToken || '')
     : '';
   if (!UUID_RE.test(String(examId || '').trim())) {
     return res.status(400).json({ error: 'Invalid exam ID format.' });
@@ -13119,7 +13124,7 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
 app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res) => {
   const { examId } = req.params;
   const studentId = req.user?.id;
-  const examSessionToken = String(req.headers['x-exam-session-token'] || req.body?.examSessionToken || '');
+  const examSessionToken = String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || req.body?.examSessionToken || '');
   const { draftId, answers, currentIndex, timeLeft, question_statuses, revision, clientTimestamp } = req.body || {};
 
   if (!UUID_RE.test(String(examId || '').trim()) || !UUID_RE.test(String(draftId || '').trim())) {
@@ -20786,7 +20791,7 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
     // SEC-05 Terminal Session Barrier for non-admin callers (header-only; matches /api/student/exams/:examId/questions;
     // direct_access waives DOB/access-code ONLY at login and must never bypass Stage-2 face verification or revocation)
     if (!isAdminRole(req.role)) {
-      const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
+      const examSessionToken = req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
       const isValidToken = verifyExamSessionToken(examSessionToken, id, studentId);
 
       if (!isValidToken) {

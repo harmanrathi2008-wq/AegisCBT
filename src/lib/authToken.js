@@ -8,9 +8,76 @@
  * - Dynamically derives CSRF tokens per session without exposing static public constants.
  */
 
-import { supabase } from './supabase';
+// Lazy-load Supabase browser client inside getAuthToken() so Node ESM tests can import authToken.js cleanly without resolving TypeScript './supabase'.
 
 export const CANONICAL_CSRF_NAMESPACE = 'HRTA_CSRF_V3';
+
+// Ephemeral process-tab memory vault — raw JWTs & exam tokens are NEVER persisted in Web Storage
+const inMemoryAuthTokens = {
+  sessionToken: '',
+  studentSessionToken: '',
+  adminToken: '',
+  examSessionToken: '',
+  partialExamToken: ''
+};
+
+const SENSITIVE_STORAGE_TOKEN_KEYS = [
+  'sessionToken',
+  'studentSessionToken',
+  'adminToken',
+  'admin_token',
+  'hrta_session_token',
+  'examSessionToken',
+  'partialExamToken',
+  'token',
+  'hrta_sovereign_session_token',
+  'userEmail',
+  'userName',
+  'appId',
+  'application_id'
+];
+
+export function setInMemoryAuthTokens({
+  sessionToken,
+  studentSessionToken,
+  adminToken,
+  examSessionToken,
+  partialExamToken
+} = {}) {
+  if (sessionToken !== undefined) inMemoryAuthTokens.sessionToken = String(sessionToken || '');
+  if (studentSessionToken !== undefined) inMemoryAuthTokens.studentSessionToken = String(studentSessionToken || '');
+  if (adminToken !== undefined) inMemoryAuthTokens.adminToken = String(adminToken || '');
+  if (examSessionToken !== undefined) inMemoryAuthTokens.examSessionToken = String(examSessionToken || '');
+  if (partialExamToken !== undefined) inMemoryAuthTokens.partialExamToken = String(partialExamToken || '');
+}
+
+export function getInMemoryExamSessionToken() {
+  return inMemoryAuthTokens.examSessionToken || '';
+}
+
+export function getInMemoryPartialExamToken() {
+  return inMemoryAuthTokens.partialExamToken || '';
+}
+
+export function clearInMemoryAuthTokens({ keepMainSession = false } = {}) {
+  inMemoryAuthTokens.examSessionToken = '';
+  inMemoryAuthTokens.partialExamToken = '';
+  if (!keepMainSession) {
+    inMemoryAuthTokens.sessionToken = '';
+    inMemoryAuthTokens.studentSessionToken = '';
+    inMemoryAuthTokens.adminToken = '';
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      for (const k of SENSITIVE_STORAGE_TOKEN_KEYS) {
+        if (keepMainSession && ['sessionToken', 'studentSessionToken', 'adminToken', 'admin_token', 'hrta_session_token'].includes(k)) {
+          continue;
+        }
+        sessionStorage.removeItem(k);
+      }
+    }
+  } catch (_) {}
+}
 
 export async function generateDynamicCsrf(seed = 'hrta_csrf_seed') {
   try {
@@ -49,37 +116,25 @@ export async function getAuthToken() {
   let token = '';
 
   if (isAdminContext) {
-    token = (
-      safeSessionGet('adminToken') ||
-      safeSessionGet('admin_token') ||
-      safeSessionGet('sessionToken') ||
-      safeSessionGet('hrta_session_token') ||
-      ''
-    );
+    token = inMemoryAuthTokens.adminToken || inMemoryAuthTokens.sessionToken || '';
   } else if (isExamContext) {
-    token = (
-      safeSessionGet('examSessionToken') ||
-      safeSessionGet('studentSessionToken') ||
-      safeSessionGet('sessionToken') ||
-      ''
-    );
+    token = inMemoryAuthTokens.examSessionToken || inMemoryAuthTokens.studentSessionToken || inMemoryAuthTokens.sessionToken || '';
   }
 
   if (!token) {
     token = (
-      safeSessionGet('adminToken') ||
-      safeSessionGet('sessionToken') ||
-      safeSessionGet('studentSessionToken') ||
-      safeSessionGet('admin_token') ||
-      safeSessionGet('examSessionToken') ||
-      safeSessionGet('hrta_session_token') ||
+      inMemoryAuthTokens.adminToken ||
+      inMemoryAuthTokens.sessionToken ||
+      inMemoryAuthTokens.studentSessionToken ||
+      inMemoryAuthTokens.examSessionToken ||
       ''
     );
   }
 
-  // Fallback to active in-memory Supabase session
-  if (!token) {
+  // Fallback to active in-memory Supabase session (HttpOnly cookie authenticates browser sessions across reloads)
+  if (!token && typeof window !== 'undefined') {
     try {
+      const { supabase } = await import('./supabase');
       const { data } = await supabase.auth.getSession();
       if (data?.session?.access_token) {
         token = data.session.access_token;

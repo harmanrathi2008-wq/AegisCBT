@@ -415,7 +415,8 @@ test('9. Resend v6 compatibility, CI Postgres table parity, SSRF path hardening,
   const { sanitizeString } = await import('../middleware/inputSanitizer.js');
 
   const nestedSvg = '<svg><scr<scr<script>ipt>ipt>alert(1)</script foo="bar"></script><a xlink:href="jav&#x61;script:alert(2)"><rect onload="x" width="1"/></a></svg>';
-  const cleanSvg = sanitizeSvgContent(nestedSvg);
+  assert.equal(sanitizeSvgContent(nestedSvg), '');
+  const cleanSvg = sanitizeSvgContent(nestedSvg, { domPurify: { isSupported: true, sanitize: (s) => s } });
   assert.equal(/<script|javascript:|onload\s*=/i.test(cleanSvg), false);
   assert.ok(cleanSvg.includes('<rect'));
 

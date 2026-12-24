@@ -12,12 +12,15 @@ import { v2 as cloudinary } from 'cloudinary';
 import aiService from '../services/ai/aiService.js';
 import tursoService from '../services/ai/tursoService.js';
 import { isTursoConfigured } from '../config/turso.js';
-import { escapeHtml, sanitizePostgrestValue, stripSqlLikeWildcards, isAdminRole, isActiveEnrollmentStatus, getPrimaryJwtSecret, deriveScopedHmacKey } from '../../../services/securityUtils.js';
+import { escapeHtml, sanitizePostgrestValue, stripSqlLikeWildcards, isAdminRole, isActiveEnrollmentStatus, getPrimaryJwtSecret, deriveScopedHmacKey, validateSafeImageDataUrl } from '../../../services/securityUtils.js';
 import { sanitizeStudentAssetSlug, validateSafeCloudinaryUrl, parseCloudinaryAssetPath } from '../../../services/securityHardeningHelpers.js';
 import { decryptData } from '../../../services/cryptoService.js';
 import { invalidateAccessPolicyCache } from '../../../services/accessPolicyService.js';
 import { evaluateBatchAccessState } from '../../../services/paymentService.js';
-import { setBoundedMapEntry, isRedisConfigured, distributedGetJson, distributedSetJson } from '../../../services/distributedStore.js';
+import { setBoundedMapEntry, isRedisConfigured, distributedGetJson, distributedGetJsonWithStatus, distributedSetJson } from '../../../services/distributedStore.js';
+import { auditLogQueue } from '../../../services/auditLogQueue.js';
+
+const isSuperAdminRole = (role) => String(role || '').trim().toLowerCase() === 'super_admin';
 import {
   localInFlightCache,
   localDailyCountCache,
@@ -73,7 +76,11 @@ export async function verifyTurnstileIfPresent(token, clientIp, options = {}) {
     process.env.CLOUDFLARE_TURNSTILE_SECRET ||
     ''
   ).trim();
-  const requireToken = options.requireToken ?? (process.env.AI_REQUIRE_TURNSTILE === 'true');
+  const requireToken = options.requireToken ?? (
+    process.env.AI_REQUIRE_TURNSTILE !== undefined
+      ? process.env.AI_REQUIRE_TURNSTILE === 'true'
+      : process.env.NODE_ENV === 'production'
+  );
   const trimmedToken = typeof token === 'string' ? token.trim() : '';
 
   if (requireToken) {
@@ -90,10 +97,14 @@ export async function verifyTurnstileIfPresent(token, clientIp, options = {}) {
 
   if (isRedisConfigured()) {
     try {
-      const distUsed = await distributedGetJson(`ai:turnstile:used:${tokenHash}`);
-      if (distUsed) return false;
+      const distRes = await distributedGetJsonWithStatus(`ai:turnstile:used:${tokenHash}`);
+      if (!distRes.ok && process.env.NODE_ENV === 'production') {
+        return false;
+      }
+      if (distRes.value) return false;
     } catch (err) {
       console.warn('[AI Turnstile] Redis replay lookup warning:', err.message);
+      if (process.env.NODE_ENV === 'production') return false;
     }
   }
 
@@ -590,25 +601,88 @@ async function checkAndReserveQuota(studentId, userRole, supabaseAdmin, requeste
     }
   }
 
-  // 2. CHEATING SHIELD: Block AI doubt solver if candidate has an active in-progress exam
-  if (supabaseAdmin && isUuid) {
+  // 2. CHEATING SHIELD: Fail-closed verification that candidate has NO active exam in progress
+  const activeCheckUuids = Array.from(
+    new Set([actualStudentId, ...candidateKeys].map((id) => String(id || '').trim()).filter((id) => UUID_REGEX.test(id)))
+  );
+  if (!supabaseAdmin || supabaseAdmin.isStub || activeCheckUuids.length === 0) {
+    if (process.env.NODE_ENV === 'production' || !isAdminRole(userRole)) {
+      return {
+        allowed: false,
+        disabled: true,
+        status: 503,
+        error: 'Unable to verify active exam status. AI Doubt Solving is temporarily unavailable.'
+      };
+    }
+  } else {
     try {
-      const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
-      const { data: activeExam } = await supabaseAdmin
+      const { data: activeExamRows, error: activeExamErr } = await supabaseAdmin
         .from('exam_results')
-        .select('id, exam_id')
-        .eq('student_id', actualStudentId)
+        .select('id, exam_id, started_at, marks_adjustments, exams(duration_minutes, end_datetime)')
+        .in('student_id', activeCheckUuids)
         .eq('status', 'in_progress')
-        .gt('started_at', fourHoursAgo)
-        .limit(1);
-      if (activeExam && activeExam.length > 0) {
+        .limit(10);
+
+      if (activeExamErr) {
+        return {
+          allowed: false,
+          disabled: true,
+          status: 503,
+          error: 'Unable to verify active exam status. AI Doubt Solving is temporarily unavailable.'
+        };
+      }
+
+      const nowMs = Date.now();
+      const hasLiveExamAttempt = Array.isArray(activeExamRows) && activeExamRows.some((row) => {
+        const startMs = row?.started_at ? Date.parse(row.started_at) : nowMs;
+        const endMs = row?.exams?.end_datetime ? Date.parse(row.exams.end_datetime) : NaN;
+        const baseDurMin = Math.max(240, Number(row?.exams?.duration_minutes) || 240);
+        const extraMin = Math.max(0, Number(row?.marks_adjustments?.accommodations?.extraTimeMinutes) || 0);
+        const maxWindowMs = (baseDurMin + extraMin + 120) * 60_000;
+        const withinAttemptWindow = !Number.isFinite(startMs) || (nowMs - startMs <= maxWindowMs);
+        const withinScheduleEnd = Number.isFinite(endMs) && nowMs <= endMs + 15 * 60_000;
+        return withinAttemptWindow || withinScheduleEnd;
+      });
+
+      if (hasLiveExamAttempt) {
         return {
           allowed: false,
           disabled: true,
           error: 'HRTA AI Doubt Solving is strictly disabled while an examination is actively in progress.'
         };
       }
-    } catch (_) {}
+
+      const { data: activeSessRows, error: activeSessErr } = await supabaseAdmin
+        .from('exam_sessions')
+        .select('id')
+        .in('student_id', activeCheckUuids)
+        .eq('status', 'active')
+        .gt('expires_at', new Date(nowMs).toISOString())
+        .limit(1);
+
+      if (activeSessErr && activeSessErr.code !== '42P01' && !/relation .* does not exist/i.test(String(activeSessErr.message || ''))) {
+        return {
+          allowed: false,
+          disabled: true,
+          status: 503,
+          error: 'Unable to verify active exam session status. AI Doubt Solving is temporarily unavailable.'
+        };
+      }
+      if (Array.isArray(activeSessRows) && activeSessRows.length > 0) {
+        return {
+          allowed: false,
+          disabled: true,
+          error: 'HRTA AI Doubt Solving is strictly disabled while an examination session is active.'
+        };
+      }
+    } catch (_) {
+      return {
+        allowed: false,
+        disabled: true,
+        status: 503,
+        error: 'Unable to verify active exam status. AI Doubt Solving is temporarily unavailable.'
+      };
+    }
   }
 
   // 3. SERIALIZE QUOTA EVALUATION & SLOT RESERVATION PER STUDENT (prevents concurrent race double-spend)
@@ -1495,8 +1569,15 @@ router.post('/chat', async (req, res) => {
       });
     }
 
-    // SEC-HIGH-001: Pre-LLM Guardrail + per-turn size check across ALL turns
+    // SEC-HIGH-001: Pre-LLM Guardrail + strict user-role enforcement (blocks assistant role spoofing)
     for (const msg of chatMessages) {
+      const roleNormalized = String(msg?.role || '').trim().toLowerCase();
+      if (roleNormalized !== 'user') {
+        return res.status(400).json({
+          success: false,
+          error: 'Only user turns may be submitted; prior assistant responses are loaded server-side.'
+        });
+      }
       const turnText = extractMessageText(msg?.content);
       if (turnText.length > 5000) {
         return res.status(400).json({
@@ -1515,24 +1596,38 @@ router.post('/chat', async (req, res) => {
     }
 
     const isAdmin = isAdminRole(userRole);
+    const callerOwnershipIds = studentId ? await getCandidateStudentIds(req) : [];
 
-    // Reject unverified or non-owned remote image URLs to prevent blind SSRF & cross-tenant asset probing
+    // Reconstruct authoritative multi-turn history from Turso when continuing a saved conversation
+    let authoritativeHistory = [];
+    if (conversationId && studentId && callerOwnershipIds.length > 0) {
+      try {
+        const storedMsgs = await tursoService.getMessagesForStudentConversation(String(conversationId).trim(), callerOwnershipIds);
+        if (Array.isArray(storedMsgs) && storedMsgs.length > 0) {
+          authoritativeHistory = storedMsgs
+            .slice(-20)
+            .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+            .map((m) => ({ role: m.role, content: m.content }));
+        }
+      } catch (_) {}
+    }
+    const llmMessages = [...authoritativeHistory, ...chatMessages.slice(-4).map((m) => ({ role: 'user', content: m.content }))];
+
+    // Reject unverified or non-owned remote image URLs & enforce magic-byte verification on base64 images
     const configuredCloud = String(process.env.CLOUDINARY_CLOUD_NAME || '').trim();
     const rawImagesList = Array.isArray(images) ? images : [];
-    const needsOwnershipLookup = !isAdmin && Boolean(studentId) && rawImagesList.some(
-      (img) => typeof img === 'string' && !/^data:image\//i.test(img.trim())
-    );
-    const ownershipIds = needsOwnershipLookup
-      ? await getCandidateStudentIds(req)
-      : [];
+    const ownershipIds = callerOwnershipIds;
 
     const safeImages = [];
     for (const img of rawImagesList) {
       if (safeImages.length >= 3) break;
       if (typeof img !== 'string') continue;
       const t = img.trim();
-      if (/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/i.test(t)) {
-        if (t.length <= 8_500_000) safeImages.push(t);
+      if (/^data:/i.test(t)) {
+        const imgCheck = validateSafeImageDataUrl(t, { minBytes: 12, maxBytes: 8_500_000, allowGif: false });
+        if (imgCheck.valid && ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(imgCheck.mimeType)) {
+          safeImages.push(imgCheck.dataUri);
+        }
         continue;
       }
       const parsedAsset = parseCloudinaryAssetPath(t, configuredCloud);
@@ -1548,7 +1643,7 @@ router.post('/chat', async (req, res) => {
     if (Array.isArray(images) && images.length > 0 && safeImages.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'Only authenticated Cloudinary image URLs owned by your account or raster JPEG/PNG/WebP uploads are accepted.'
+        error: 'Only authenticated Cloudinary image URLs owned by your account or verified raster JPEG/PNG/WebP uploads are accepted.'
       });
     }
 
@@ -1565,7 +1660,7 @@ router.post('/chat', async (req, res) => {
 
       reservation = await checkAndReserveQuota(studentId, userRole, req.app?.locals?.supabaseAdmin, targetBatch, req);
       if (!reservation || !reservation.allowed) {
-        return res.status(reservation?.disabled ? 403 : 429).json({
+        return res.status(reservation?.status || (reservation?.disabled ? 403 : 429)).json({
           success: false,
           error: reservation?.error || 'Daily HRTA AI quota limit reached. Access resets at 12:00 AM IST.',
           disabled: !!reservation?.disabled,
@@ -1589,7 +1684,7 @@ router.post('/chat', async (req, res) => {
     let releaseOutcome = null;
     try {
       result = await aiService.chat({
-        messages: chatMessages,
+        messages: llmMessages,
         subject: subject || 'General',
         images: safeImages
       });
@@ -1746,19 +1841,14 @@ async function handleDoubtSolverRequest(req, res) {
         });
       }
       const trimmedB64 = base64Image.trim();
-      const dataPrefixMatch = trimmedB64.match(/^data:([^;,\s]+);base64,(.+)$/is);
-      if (dataPrefixMatch) {
-        const inlineMime = String(dataPrefixMatch[1] || '').toLowerCase();
-        if (!ALLOWED_AI_IMAGE_MIMES.has(inlineMime) || !/^[A-Za-z0-9+/=\r\n]+$/.test(dataPrefixMatch[2])) {
-          return res.status(400).json({
-            success: false,
-            error: 'Invalid or unsupported embedded image payload.'
-          });
-        }
-      } else if (!/^[A-Za-z0-9+/=\r\n]+$/.test(trimmedB64)) {
+      const candidateDataUri = /^data:/i.test(trimmedB64)
+        ? trimmedB64
+        : `data:${normalizedMime || 'image/png'};base64,${trimmedB64}`;
+      const magicCheck = validateSafeImageDataUrl(candidateDataUri, { minBytes: 12, maxBytes: 7_000_000, allowGif: false });
+      if (!magicCheck.valid || !ALLOWED_AI_IMAGE_MIMES.has(magicCheck.mimeType)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid base64 image payload.'
+          error: magicCheck.error || 'Invalid or unsupported embedded image payload (magic-byte check failed).'
         });
       }
     }
@@ -1785,7 +1875,7 @@ async function handleDoubtSolverRequest(req, res) {
 
       reservation = await checkAndReserveQuota(studentId, userRole, req.app?.locals?.supabaseAdmin, targetBatch, req);
       if (!reservation || !reservation.allowed) {
-        return res.status(reservation?.disabled ? 403 : 429).json({
+        return res.status(reservation?.status || (reservation?.disabled ? 403 : 429)).json({
           success: false,
           error: reservation?.error || 'Daily HRTA AI quota limit reached. Access resets at 12:00 AM IST.',
           disabled: !!reservation?.disabled,
@@ -2064,8 +2154,8 @@ router.get('/admin/quotas', async (req, res) => {
 router.post('/admin/quotas', async (req, res) => {
   try {
     const userRole = req.role || req.user?.role;
-    if (!isAdminRole(userRole)) {
-      return res.status(403).json({ success: false, error: 'Access denied: Administrator role required.' });
+    if (!isSuperAdminRole(userRole)) {
+      return res.status(403).json({ success: false, error: 'Access denied: Superadmin privileges required.' });
     }
 
     const supabaseAdmin = req.app?.locals?.supabaseAdmin;
@@ -2131,6 +2221,15 @@ router.post('/admin/quotas', async (req, res) => {
     }
 
     const updatedDefault = await getGlobalDefaultQuota(supabaseAdmin);
+    if (supabaseAdmin && !supabaseAdmin.isStub) {
+      Promise.resolve(auditLogQueue.enqueue({
+        eventType: 'AI_QUOTA_GOVERNANCE_UPDATED',
+        description: `Superadmin (${userRole}) updated AI quotas: default=${newDefaultQuota ?? 'unchanged'}, batchId=${batchId || 'none'}, batchLimit=${batchLimit ?? 'unchanged'}`,
+        userId: req.user?.id || null,
+        ip: req.realIp || req.ip || 'Unknown',
+        userAgent: req.headers['user-agent'] || 'AdminConsole'
+      }, supabaseAdmin)).catch(() => {});
+    }
 
     return res.json({
       success: true,
@@ -2146,8 +2245,8 @@ router.post('/admin/quotas', async (req, res) => {
 router.post('/admin/quotas/override', async (req, res) => {
   try {
     const userRole = req.role || req.user?.role;
-    if (!isAdminRole(userRole)) {
-      return res.status(403).json({ success: false, error: 'Access denied: Administrator role required.' });
+    if (!isSuperAdminRole(userRole)) {
+      return res.status(403).json({ success: false, error: 'Access denied: Superadmin privileges required.' });
     }
 
     const supabaseAdmin = req.app?.locals?.supabaseAdmin;
@@ -2215,6 +2314,15 @@ router.post('/admin/quotas/override', async (req, res) => {
         }, { onConflict: 'student_id' });
     }
     await invalidateAccessPolicyCache(resolvedUuid);
+    if (supabaseAdmin && !supabaseAdmin.isStub) {
+      Promise.resolve(auditLogQueue.enqueue({
+        eventType: 'AI_STUDENT_QUOTA_OVERRIDE_UPDATED',
+        description: `Superadmin set AI quota override limit=${cleanLimit} for candidate=${resolvedUuid}`,
+        userId: req.user?.id || null,
+        ip: req.realIp || req.ip || 'Unknown',
+        userAgent: req.headers['user-agent'] || 'AdminConsole'
+      }, supabaseAdmin)).catch(() => {});
+    }
 
     return res.json({
       success: true,
@@ -2233,8 +2341,8 @@ router.post('/admin/quotas/override', async (req, res) => {
 router.post('/admin/quotas/reset-student', async (req, res) => {
   try {
     const userRole = req.role || req.user?.role;
-    if (!isAdminRole(userRole)) {
-      return res.status(403).json({ success: false, error: 'Access denied: Administrator role required.' });
+    if (!isSuperAdminRole(userRole)) {
+      return res.status(403).json({ success: false, error: 'Access denied: Superadmin privileges required.' });
     }
 
     const supabaseAdmin = req.app?.locals?.supabaseAdmin;
@@ -2289,6 +2397,15 @@ router.post('/admin/quotas/reset-student', async (req, res) => {
 
     if (studentCtx?.email) {
       dispatchQuotaEmail(req, studentCtx.email, studentCtx.full_name, 'RESET');
+    }
+    if (supabaseAdmin && !supabaseAdmin.isStub) {
+      Promise.resolve(auditLogQueue.enqueue({
+        eventType: 'AI_STUDENT_QUOTA_RESET',
+        description: `Superadmin reset AI quota lock for candidate=${resolvedUuid}`,
+        userId: req.user?.id || null,
+        ip: req.realIp || req.ip || 'Unknown',
+        userAgent: req.headers['user-agent'] || 'AdminConsole'
+      }, supabaseAdmin)).catch(() => {});
     }
 
     return res.json({

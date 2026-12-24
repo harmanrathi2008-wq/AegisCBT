@@ -3,7 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'r
 import { Toaster } from 'sonner'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { apiClient, API_BASE_URL } from './lib/api'
-import { generateDynamicCsrf } from './lib/authToken'
+import { generateDynamicCsrf, getAuthToken } from './lib/authToken'
 import { recordRouteTelemetry, getOrCreateTraceId } from './lib/universalTelemetry'
 import { ConfirmDialogHost } from './components/ui/ConfirmDialog'
 import AegisPageTurn from './components/AegisPageTurn'
@@ -89,7 +89,7 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function' && !wind
             token = authHeader.split(' ')[1];
           }
           if (!token) {
-            token = sessionStorage.getItem('studentSessionToken') || sessionStorage.getItem('adminToken') || sessionStorage.getItem('sessionToken') || '';
+            token = await getAuthToken();
           }
           if (!token) {
             token = sessionStorage.getItem('examStudentId') || sessionStorage.getItem('userId') || '';

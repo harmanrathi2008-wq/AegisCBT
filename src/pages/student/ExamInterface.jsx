@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import QRCode from "qrcode";
 import { supabase } from "../../lib/supabase";
-import { getAuthToken, generateDynamicCsrf } from "../../lib/authToken";
+import { getAuthToken, getInMemoryExamSessionToken, generateDynamicCsrf, clearInMemoryAuthTokens } from "../../lib/authToken";
 import { apiClient, API_BASE_URL } from "../../lib/api";
 import { toast } from "sonner";
 import { confirmDialog } from "../../components/ui/ConfirmDialog";
@@ -125,10 +125,7 @@ export default function ExamInterface() {
   const tabSwitchCountRef = React.useRef(0);
 
   const sessionTokenRef = React.useRef(
-    sessionStorage.getItem('examSessionToken') ||
-    sessionStorage.getItem('studentSessionToken') ||
-    sessionStorage.getItem('sessionToken') ||
-    ''
+    getInMemoryExamSessionToken() || ''
   );
   const csrfTokenRef = React.useRef('');
 
@@ -178,12 +175,7 @@ export default function ExamInterface() {
   };
 
   React.useEffect(() => {
-    const localToken = (
-      sessionStorage.getItem('examSessionToken') ||
-      sessionStorage.getItem('studentSessionToken') ||
-      sessionStorage.getItem('sessionToken') ||
-      ''
-    );
+    const localToken = getInMemoryExamSessionToken() || sessionTokenRef.current || '';
     if (localToken) {
       sessionTokenRef.current = localToken;
       updateCsrfToken(localToken);
@@ -434,20 +426,11 @@ export default function ExamInterface() {
   const current = (questions && questions.length > 0) ? (questions[currentIdx] || questions[0] || {}) : {};
 
   function getHeaders() {
-    const token = (
-      sessionTokenRef.current ||
-      sessionStorage.getItem('examSessionToken') ||
-      sessionStorage.getItem('studentSessionToken') ||
-      sessionStorage.getItem('sessionToken') ||
-      ''
-    );
+    const token = getInMemoryExamSessionToken() || sessionTokenRef.current || '';
     const loginLogId = sessionStorage.getItem('loginLogId') || '';
     return {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-      'x-exam-session-token': token,
-      'x-session-token': token,
-      'x-student-session-token': token,
+      ...(token ? { 'Authorization': `Bearer ${token}`, 'x-exam-session-token': token, 'x-session-token': token, 'x-student-session-token': token } : {}),
       'X-Session-ID': loginLogId,
       'X-HRTA-CSRF': '1',
       'X-CSRF-Token': csrfTokenRef.current
@@ -661,7 +644,9 @@ export default function ExamInterface() {
         console.error("Error completing personal assignment:", e);
       }
 
-      // Clear local auto-save cache, timers, and biometric captures
+      // Clear local auto-save cache, timers, biometric captures, and ephemeral exam tokens
+      clearInMemoryAuthTokens({ keepMainSession: true });
+      sessionTokenRef.current = '';
       const dlKey = `exam_deadline_${userId}_${examId}`;
       sessionStorage.removeItem(dlKey);
       localStorage.removeItem(dlKey);
@@ -818,14 +803,11 @@ export default function ExamInterface() {
           return;
         }
 
-        // Multi-strategy token resolution: try every available source
-        token = sessionStorage.getItem("studentSessionToken") || '';
+        // Multi-strategy token resolution using in-memory vault + HttpOnly cookies
+        token = getInMemoryExamSessionToken() || sessionTokenRef.current || '';
         if (!token) {
           try {
             token = await getAuthToken();
-            if (token) {
-              sessionStorage.setItem("studentSessionToken", token);
-            }
           } catch (e) {
             console.warn("[HRTA] Token resolution fallback failed:", e.message);
           }
@@ -838,11 +820,11 @@ export default function ExamInterface() {
           let attempt = 1;
           for (; attempt <= retries; attempt++) {
             try {
-              const currentToken = sessionStorage.getItem("studentSessionToken") || token;
-              const examSessionToken = sessionStorage.getItem('examSessionToken');
+              const currentToken = sessionTokenRef.current || token;
+              const examSessionToken = getInMemoryExamSessionToken();
               const headers = { 
                 ...options.headers, 
-                'Authorization': `Bearer ${currentToken}`, 
+                ...(currentToken ? { 'Authorization': `Bearer ${currentToken}` } : {}),
                 'x-student-id': userId,
                 'X-CSRF-Token': csrfTokenRef.current,
                 ...(examSessionToken ? { 'x-exam-session-token': examSessionToken } : {})
@@ -850,7 +832,7 @@ export default function ExamInterface() {
               if (options.body) headers['Content-Type'] = headers['Content-Type'] || 'application/json';
 
               const requestStartedAt = Date.now();
-              const res = await fetch(url, { ...options, headers });
+              const res = await fetch(url, { ...options, credentials: 'include', headers });
               const serverTimeMs = Number(res.headers.get('X-Server-Time-Ms'));
               if (Number.isFinite(serverTimeMs) && serverTimeMs > 0) {
                 clockOffsetMsRef.current = serverTimeMs - ((requestStartedAt + Date.now()) / 2);
@@ -865,7 +847,6 @@ export default function ExamInterface() {
                   const freshToken = await getAuthToken();
                   if (freshToken && freshToken !== currentToken) {
                     token = freshToken;
-                    sessionStorage.setItem("studentSessionToken", token);
                     sessionTokenRef.current = token;
                     await updateCsrfToken(token);
                     continue;
@@ -2332,10 +2313,10 @@ export default function ExamInterface() {
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`,
+              ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
               'X-HRTA-CSRF': '1',
-              ...(sessionStorage.getItem('examSessionToken')
-                ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+              ...(getInMemoryExamSessionToken()
+                ? { 'x-exam-session-token': getInMemoryExamSessionToken() }
                 : {})
             },
             body: payload,
@@ -2376,16 +2357,17 @@ export default function ExamInterface() {
 
       setSyncing(true);
       try {
-        const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+        const token = sessionTokenRef.current || '';
+        const examSessTok = getInMemoryExamSessionToken();
         const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/save-draft`, {
           method: 'POST',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
             'X-HRTA-CSRF': '1',
-            ...(sessionStorage.getItem('examSessionToken')
-              ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+            ...(examSessTok
+              ? { 'x-exam-session-token': examSessTok }
               : {})
           },
           body: JSON.stringify(draftPayload)
@@ -2426,20 +2408,21 @@ export default function ExamInterface() {
   useEffect(() => {
     if (!draftId || !isOnline) return;
     let cancelled = false;
-    const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+    const token = sessionTokenRef.current || '';
     const reconnectTimer = setTimeout(() => flushOfflineDraft({
       examId,
       draftId,
       sendFn: async (queuedPayload) => {
+        const examSessTok = getInMemoryExamSessionToken();
         const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/save-draft`, {
           method: 'POST',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
             'X-HRTA-CSRF': '1',
-            ...(sessionStorage.getItem('examSessionToken')
-              ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+            ...(examSessTok
+              ? { 'x-exam-session-token': examSessTok }
               : {})
           },
           body: JSON.stringify(queuedPayload)
@@ -2515,18 +2498,19 @@ export default function ExamInterface() {
     const runSync = async () => {
       if (!active || isSubmittedRef.current) return;
       try {
-        const token = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
+        const token = sessionTokenRef.current || '';
         const mergedAnswers = { ...(committedResponsesRef.current || {}), ...(responsesRef.current || {}) };
         draftRevisionRef.current += 1;
+        const examSessTok = getInMemoryExamSessionToken();
         await fetch(`${API_BASE_URL}/api/student/exams/${examId}/save-draft`, {
           method: 'POST',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
             'X-HRTA-CSRF': '1',
-            ...(sessionStorage.getItem('examSessionToken')
-              ? { 'x-exam-session-token': sessionStorage.getItem('examSessionToken') }
+            ...(examSessTok
+              ? { 'x-exam-session-token': examSessTok }
               : {})
           },
           body: JSON.stringify({
@@ -2888,8 +2872,8 @@ export default function ExamInterface() {
     setQrJti('');
 
     try {
-      const tokenHeader = await getAuthToken() || sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
-      const examSessTok = sessionStorage.getItem('examSessionToken') || '';
+      const tokenHeader = await getAuthToken() || sessionTokenRef.current || '';
+      const examSessTok = getInMemoryExamSessionToken();
       const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/subjective-token?t=${Date.now()}`, {
         method: 'POST',
         credentials: 'include',
@@ -2929,8 +2913,8 @@ export default function ExamInterface() {
   const cancelSubjectiveQrModal = async () => {
     if (qrJti) {
       try {
-        const tokenHeader = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
-        const examSessTok = sessionStorage.getItem('examSessionToken') || '';
+        const tokenHeader = sessionTokenRef.current || await getAuthToken() || '';
+        const examSessTok = getInMemoryExamSessionToken();
         await fetch(`${API_BASE_URL}/api/student/exams/subjective-revoke-token`, {
           method: 'POST',
           credentials: 'include',
@@ -2977,8 +2961,8 @@ export default function ExamInterface() {
 
     try {
       // 1. Get temporary single-purpose token for upload
-      const tokenHeader = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
-      const examSessTok = sessionStorage.getItem('examSessionToken') || '';
+      const tokenHeader = sessionTokenRef.current || await getAuthToken() || '';
+      const examSessTok = getInMemoryExamSessionToken();
       const tokenRes = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/subjective-token`, {
         method: 'POST',
         credentials: 'include',
@@ -3066,8 +3050,8 @@ export default function ExamInterface() {
     if (!confirmed) return;
 
     try {
-      const tokenHeader = sessionTokenRef.current || sessionStorage.getItem('studentSessionToken') || '';
-      const examSessTok = sessionStorage.getItem('examSessionToken') || '';
+      const tokenHeader = sessionTokenRef.current || await getAuthToken() || '';
+      const examSessTok = getInMemoryExamSessionToken();
       const res = await fetch(`${API_BASE_URL}/api/student/exams/${examId}/subjective-image`, {
         method: 'DELETE',
         credentials: 'include',

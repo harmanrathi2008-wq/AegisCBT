@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { ArrowRight, RefreshCw, Phone, Mail, Shield, MapPin, X, KeyRound, Lock, AlertTriangle, BookOpen, GraduationCap, FileText, Layers3 } from 'lucide-react';
 import { apiClient, SUPPORT_EMAIL, ADMIN_EMAIL } from '../lib/api';
+import { setInMemoryAuthTokens, clearInMemoryAuthTokens } from '../lib/authToken';
 import { useDynamicTabFavicon } from '../lib/faviconManager';
 import AegisCrystalStage from '../components/AegisCrystalStage';
 import AmbientLightField from '../components/AmbientLightField';
@@ -26,6 +27,7 @@ const LOGIN_SESSION_KEYS = [
 ];
 
 const clearLoginState = () => {
+  clearInMemoryAuthTokens();
   LOGIN_SESSION_KEYS.forEach((key) => sessionStorage.removeItem(key));
   sessionStorage.removeItem('appId');
   sessionStorage.removeItem('application_id');
@@ -93,27 +95,17 @@ const MainLogin = () => {
       return false;
     }
 
+    // Store raw JWTs strictly in-memory (HttpOnly cookie carries persistent auth across reloads)
+    setInMemoryAuthTokens({
+      sessionToken: loginData.sessionToken,
+      studentSessionToken: loginData.sessionToken
+    });
     sessionStorage.setItem('role', loginData.role);
     sessionStorage.setItem('userId', loginData.userId);
-    if (loginData.userEmail) sessionStorage.setItem('userEmail', loginData.userEmail);
-    const nameToSave = loginData.userName || loginData.fullName || loginData.displayName || '';
-    if (nameToSave) {
-      sessionStorage.setItem('userName', nameToSave);
-    }
-    // Save candidate Application ID strictly in ephemeral sessionStorage
-    const cleanCandidateAppId = applicationId ? applicationId.trim() : (loginData.applicationId || loginData.appId || '');
-    if (cleanCandidateAppId) {
-      sessionStorage.setItem('appId', cleanCandidateAppId);
-      sessionStorage.setItem('application_id', cleanCandidateAppId);
-      try {
-        localStorage.removeItem('studentAppId');
-      } catch (_) {}
-    }
     if (loginData.loginLogId) sessionStorage.setItem('loginLogId', loginData.loginLogId);
-    if (loginData.sessionToken) {
-      sessionStorage.setItem('sessionToken', loginData.sessionToken);
-      sessionStorage.setItem('studentSessionToken', loginData.sessionToken);
-    }
+    try {
+      localStorage.removeItem('studentAppId');
+    } catch (_) {}
     sessionStorage.setItem('loginTime', new Date().toISOString());
     return true;
   };

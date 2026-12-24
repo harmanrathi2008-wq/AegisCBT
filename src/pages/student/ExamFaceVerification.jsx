@@ -12,6 +12,7 @@ import {
   Check
 } from 'lucide-react';
 import { apiClient } from '../../lib/api';
+import { getInMemoryExamSessionToken, getInMemoryPartialExamToken, setInMemoryAuthTokens } from '../../lib/authToken';
 import { resolveSessionTerminalNodeId } from '../../lib/clientNodeIdentity';
 import { useDynamicTabFavicon } from '../../lib/faviconManager';
 import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
@@ -220,8 +221,8 @@ export default function ExamFaceVerification() {
 
     try {
       const studentId = sessionStorage.getItem('userId') || sessionStorage.getItem('studentId') || applicationId;
-      const examSessionToken = sessionStorage.getItem('examSessionToken') || '';
-      const partialExamToken = sessionStorage.getItem('partialExamToken') || '';
+      const examSessionToken = getInMemoryExamSessionToken();
+      const partialExamToken = getInMemoryPartialExamToken();
 
       try {
         localStorage.removeItem('capturedFaceUrl');
@@ -262,9 +263,10 @@ export default function ExamFaceVerification() {
       sessionStorage.setItem('capturedFaceUrl', verifiedUrl);
 
       if (json.examSessionToken) {
-        sessionStorage.setItem('examSessionToken', json.examSessionToken);
-        sessionStorage.setItem('studentSessionToken', json.examSessionToken);
-        sessionStorage.removeItem('partialExamToken');
+        setInMemoryAuthTokens({
+          examSessionToken: json.examSessionToken,
+          partialExamToken: ''
+        });
         sessionStorage.removeItem('face_verification_pending');
       }
 

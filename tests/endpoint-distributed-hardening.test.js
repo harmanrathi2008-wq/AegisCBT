@@ -148,9 +148,10 @@ test('urlSafety rejects javascript/data/vbscript URIs even with defaultHttps ena
   assert.equal(safeMarkdownUrlTransform('mailto:support@example.com'), 'mailto:support@example.com');
 });
 
-test('svgSanitizer strips active SVG tags and external <use>/<image> SSRF references while keeping local fragments', () => {
+test('svgSanitizer fails closed without DOMPurify and strips active SVG tags/SSRF refs in linear sanitizer', () => {
   const dirty = '<svg><script>alert(1)</script><foreignObject><b>hi</b></foreignObject><animate attributeName="href"/><use href="https://evil.example/leak.svg#p"/><use href="#local-shape"/><image xlink:href="http://169.254.169.254/latest"/><rect width="10" height="10"/></svg>';
-  const cleaned = sanitizeSvgContent(dirty);
+  assert.equal(sanitizeSvgContent(dirty), '');
+  const cleaned = sanitizeSvgContent(dirty, { domPurify: { isSupported: true, sanitize: (s) => s } });
 
   assert.equal(/<script/i.test(cleaned), false);
   assert.equal(/<foreignObject/i.test(cleaned), false);
