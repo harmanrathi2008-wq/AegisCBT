@@ -546,3 +546,84 @@ test('AUDIT-L3-001..005 & AUDIT-L4-001..004 Regressions: vector CAPTCHA, verify-
   const revExamSlice = serverSrc.slice(serverSrc.indexOf('async function isExamSessionTokenRevoked'), serverSrc.indexOf("app.get('/api/student/exams/:examId/questions'"));
   assert.ok(revExamSlice.includes("from('revoked_tokens')"));
 });
+
+test('AUDIT-L5-001..006 Regressions: retake consumption, open exam status, blocked gate, grading strictness, BFLA & review oracle', async () => {
+  const { sanitizeExamResultUpdatePayload, evaluateExamQuestions } = await import('../services/securityHardeningHelpers.js');
+
+  // AUDIT-L5-003: sanitizeExamResultUpdatePayload strips server-owned forensic/accommodation keys
+  const tamperedAdj = sanitizeExamResultUpdatePayload({
+    marks_adjustments: {
+      '11111111-1111-4111-8111-111111111111': 4,
+      ai_risk_score: 0,
+      server_behavioral_signals: [],
+      submission_sha256: 'forged',
+      accommodations: { extraTimeMultiplier: 5, telemetryExempt: true },
+      integrity_flags: []
+    }
+  });
+  assert.equal(tamperedAdj.valid, true);
+  assert.equal(tamperedAdj.payload.marks_adjustments.ai_risk_score, undefined);
+  assert.equal(tamperedAdj.payload.marks_adjustments.server_behavioral_signals, undefined);
+  assert.equal(tamperedAdj.payload.marks_adjustments.submission_sha256, undefined);
+  assert.equal(tamperedAdj.payload.marks_adjustments.accommodations, undefined);
+  assert.equal(tamperedAdj.payload.marks_adjustments.integrity_flags, undefined);
+  assert.equal(tamperedAdj.payload.marks_adjustments['11111111-1111-4111-8111-111111111111'], 4);
+
+  // AUDIT-L5-005: strict numerical parsing, exact integer match, single-choice array len===1, clamped overrides
+  const gradeCheck = evaluateExamQuestions({
+    questions: [
+      { id: 'q-int', question_type: 'numerical_integer', correct_answer: '42', positive_marks: 4, negative_marks: 1 },
+      { id: 'q-int-garbage', question_type: 'numerical_integer', correct_answer: '42', positive_marks: 4, negative_marks: 1 },
+      { id: 'q-mcq-multi-hack', question_type: 'mcq_single', options: [{ text: 'A' }, { text: 'B' }], correct_answer: JSON.stringify(['A']), positive_marks: 4, negative_marks: 1 },
+      { id: 'q-override-clamp', question_type: 'mcq_single', options: [{ text: 'A' }], correct_answer: JSON.stringify(['A']), positive_marks: 4, negative_marks: 1 }
+    ],
+    answers: {
+      'q-int': '42.01',
+      'q-int-garbage': '42abc',
+      'q-mcq-multi-hack': ['A', 'B'],
+      'q-override-clamp': 'A'
+    },
+    marksAdjustments: {
+      'q-override-clamp': 999
+    }
+  });
+  assert.equal(gradeCheck.evaluatedQuestions[0].is_correct, false, '42.01 must fail numerical_integer 42');
+  assert.equal(gradeCheck.evaluatedQuestions[1].is_correct, false, '42abc must fail strict numerical regex');
+  assert.equal(gradeCheck.evaluatedQuestions[2].is_correct, false, 'Multi-option array must fail mcq_single');
+  assert.equal(gradeCheck.evaluatedQuestions[3].marks_awarded, 4, 'Non-manual numeric override must be clamped to positive_marks');
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+
+  // AUDIT-L5-001: consumeRetakeGrants consumes both personal_assignments and exam_late_requests
+  assert.ok(serverSrc.includes('async function consumeRetakeGrants'));
+  assert.ok(serverSrc.includes("direct_access: false, status: 'consumed'"));
+  assert.ok(serverSrc.includes('await consumeRetakeGrants({ studentId, examId });'));
+  assert.ok(serverSrc.includes('hasRetakeGrant = Boolean(isCallerAdmin);'));
+
+  // AUDIT-L5-002: draft/questions/verify-exam-login/batches enforce isExamOpenForCandidates
+  assert.ok(serverSrc.includes('function isExamOpenForCandidates'));
+  const questions2Idx = serverSrc.indexOf("app.get('/api/exams/:id/questions'");
+  const questions2Slice = serverSrc.slice(questions2Idx, questions2Idx + 3000);
+  assert.equal(questions2Slice.includes('req.query.examSessionToken'), false);
+  assert.ok(questions2Slice.includes('isExamOpenForCandidates(exam)'));
+  assert.ok(questions2Slice.includes('checkCandidateBlockedForExam(studentId, id)'));
+
+  // AUDIT-L5-003: server DELETE/reset results require SuperAdmin + StepUp2FA + AuditReason
+  assert.match(serverSrc, /app\.delete\('\/api\/admin\/results\/:submissionId',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireStepUp2FA,\s*requireAuditReason,/);
+  assert.match(serverSrc, /app\.post\('\/api\/admin\/results\/:submissionId\/reset',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireStepUp2FA,\s*requireAuditReason,/);
+
+  // AUDIT-L5-004: upload-face-snapshot enforces blocked check, single-use partialToken, and leaves students.snapshot_url intact
+  const faceIdx = serverSrc.indexOf("app.post('/api/student/upload-face-snapshot'");
+  const faceSlice = serverSrc.slice(faceIdx, faceIdx + 6500);
+  assert.ok(faceSlice.includes('checkCandidateBlockedForExam(studentId, examId)'));
+  assert.ok(faceSlice.includes('partialTokenHashToConsume'));
+  assert.equal(faceSlice.includes("from('students')\n        .update({ snapshot_url") || faceSlice.includes("from('students')\r\n        .update({ snapshot_url"), false);
+
+  // AUDIT-L5-006: /review returns 401 before DB query when unauthenticated; /send-scorecard-email rate-limited
+  const revIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId/review'");
+  const revSlice = serverSrc.slice(revIdx, revIdx + 3500);
+  const authGuardPos = revSlice.indexOf('if (!isAuthorized && !resolvedUserId)');
+  const examResQueryPos = revSlice.indexOf("from('exam_results')");
+  assert.ok(authGuardPos > 0 && examResQueryPos > authGuardPos);
+  assert.ok(serverSrc.includes("targetPrefix: 'scorecard_email:res'"));
+});

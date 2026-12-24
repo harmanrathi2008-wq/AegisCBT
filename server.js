@@ -8443,6 +8443,12 @@ app.get('/api/student/exams/:examId/review', async (req, res) => {
   }
 
   try {
+    if (!isAuthorized && !resolvedUserId) {
+      return res.status(401).json({
+        error: 'Authentication or valid scorecard verification token is required.'
+      });
+    }
+
     // 3. Locate the target result safely without fragile embedded joins
     let resultData = null;
 
@@ -9823,25 +9829,13 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       ]);
     } catch (_) {}
 
-    // Mark personal assignment completed if active
+    // Consume BOTH active retake grants (personal_assignments AND exam_late_requests)
     try {
-      const retakeCandidateIds = Array.from(new Set(
-        [authoritativeStudentId, user?.id].filter(Boolean).map((v) => String(v).trim())
-      ));
-      const { data: activeAssigns } = await supabaseAdmin
-        .from('personal_assignments')
-        .select('id')
-        .in('student_id', retakeCandidateIds.length > 0 ? retakeCandidateIds : [user.id])
-        .eq('exam_id', draft.exam_id)
-        .eq('status', 'active');
-
-      const assignIds = (activeAssigns || []).map((a) => a.id).filter(Boolean);
-      if (assignIds.length > 0) {
-        await supabaseAdmin
-          .from('personal_assignments')
-          .update({ status: 'completed', updated_at: new Date().toISOString() })
-          .in('id', assignIds);
-      }
+      await consumeRetakeGrants({
+        studentId: authoritativeStudentId,
+        examId: draft.exam_id,
+        userId: user?.id
+      });
     } catch (e) {
       console.error('Error completing personal assignment in background:', e.message);
     }
@@ -10623,10 +10617,27 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       return res.status(400).json({ error: 'Missing or invalid parameters: valid examId UUID and imageData are required.' });
     }
 
-    // 1. Verify student enrollment/authorization for this exam
+    // 1. Verify student enrollment/authorization & active/non-blocked status for this exam
     const isAuthorized = await isStudentAuthorizedForExam(studentId, examId, req.role);
     if (!isAuthorized) {
       return res.status(403).json({ error: 'Access Denied: You are not authorized or enrolled in this exam.' });
+    }
+
+    let uploadExamRecord = null;
+    if (!isAdminRole(req.role)) {
+      const blockCheck = await checkCandidateBlockedForExam(studentId, examId);
+      if (blockCheck.blocked) {
+        return res.status(403).json({ error: blockCheck.reason, code: blockCheck.code });
+      }
+      const { data: exRow } = await supabaseAdmin
+        .from('exams')
+        .select('id, status, start_datetime, end_datetime, lifetime_access, duration_minutes')
+        .eq('id', String(examId).trim())
+        .maybeSingle();
+      uploadExamRecord = exRow || null;
+      if (!isExamOpenForCandidates(uploadExamRecord)) {
+        return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
+      }
     }
 
     const examSigningKey = getExamSessionSigningKey();
@@ -10634,31 +10645,57 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       return res.status(500).json({ error: 'Server signing secret is not configured.' });
     }
 
-    // 2. Enforce Stage 1 completion (cryptographic partialExamToken, existing valid examSessionToken, or approved direct pass)
+    // 2. Enforce Stage 1 completion (single-use partialExamToken, existing valid examSessionToken, or approved direct pass)
+    let partialTokenHashToConsume = '';
     if (!isAdminRole(req.role)) {
-      const partialToken = req.headers['x-partial-exam-token'] || bodyPartialToken || '';
+      const partialToken = String(req.headers['x-partial-exam-token'] || bodyPartialToken || '').trim();
       const existingExamToken = req.headers['x-exam-session-token'] || '';
 
-      const hasValidPartial = verifyPartialExamToken(partialToken, examId, studentId, examSigningKey);
-      const hasValidFull = verifyExamSessionToken(existingExamToken, examId, studentId);
+      let hasValidPartial = verifyPartialExamToken(partialToken, examId, studentId, examSigningKey);
+      if (hasValidPartial) {
+        partialTokenHashToConsume = crypto.createHash('sha256').update(`partial:${partialToken}`).digest('hex');
+        if (
+          revokedTokenCache.has(partialTokenHashToConsume) ||
+          await isTokenRevokedInStore(partialTokenHashToConsume).catch(() => process.env.NODE_ENV === 'production')
+        ) {
+          hasValidPartial = false;
+        }
+      }
+      const hasValidFull = verifyExamSessionToken(existingExamToken, examId, studentId) &&
+        !(await isExamSessionTokenRevoked(existingExamToken, examId, studentId));
 
       let hasDirectPass = false;
-      if (!hasValidPartial && !hasValidFull) {
-        const [assignmentRes, lateReqRes] = await Promise.all([
-          supabaseAdmin.from('personal_assignments').select('direct_access, bypass_secret_code').eq('student_id', studentId).eq('exam_id', examId).eq('status', 'active').maybeSingle(),
-          supabaseAdmin.from('exam_late_requests').select('status, direct_access').eq('student_id', studentId).eq('exam_id', examId).maybeSingle()
-        ]);
-        hasDirectPass = Boolean(
-          (assignmentRes.data && (assignmentRes.data.direct_access || assignmentRes.data.bypass_secret_code)) ||
-          (lateReqRes.data && lateReqRes.data.status === 'approved' && lateReqRes.data.direct_access)
-        );
-      }
+      let hasPersonalOverride = false;
+      let isLateApproved = false;
+      const [assignmentRes, lateReqRes] = await Promise.all([
+        supabaseAdmin.from('personal_assignments').select('direct_access, bypass_secret_code').eq('student_id', studentId).eq('exam_id', examId).eq('status', 'active').maybeSingle(),
+        supabaseAdmin.from('exam_late_requests').select('status, direct_access').eq('student_id', studentId).eq('exam_id', examId).eq('status', 'approved').maybeSingle()
+      ]);
+      hasPersonalOverride = Boolean(assignmentRes.data);
+      isLateApproved = Boolean(lateReqRes.data);
+      hasDirectPass = Boolean(
+        (assignmentRes.data && (assignmentRes.data.direct_access || assignmentRes.data.bypass_secret_code)) ||
+        (lateReqRes.data && lateReqRes.data.direct_access)
+      );
 
       if (!hasValidPartial && !hasValidFull && !hasDirectPass) {
         return res.status(403).json({
           error: 'Stage 1 exam login verification is required before biometric face capture.',
           code: 'PARTIAL_EXAM_TOKEN_REQUIRED'
         });
+      }
+
+      if (uploadExamRecord) {
+        const winCheck = validateExamAcceptanceWindow({
+          exam: uploadExamRecord,
+          nowMs: Date.now(),
+          hasPersonalOverride,
+          isLateApproved,
+          gracePeriodMs: 10 * 60 * 1000
+        });
+        if (!winCheck.allowed) {
+          return res.status(403).json({ error: winCheck.reason, code: winCheck.code });
+        }
       }
 
       const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
@@ -10773,16 +10810,29 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
       console.warn('[proctor_snapshots] DB insert warning:', snapInsertErr.message);
     }
 
-    await Promise.allSettled([
+    // Store capture strictly scoped to current attempt & proctor_snapshots (do not overwrite master students.snapshot_url)
+    const upgradeWrites = [
       supabaseAdmin.from('exam_results')
         .update({ face_snapshot_url: snapshotUrl })
         .eq('student_id', String(studentId))
         .eq('exam_id', String(examId))
-        .eq('status', 'in_progress'),
-      supabaseAdmin.from('students')
-        .update({ snapshot_url: snapshotUrl })
-        .eq('id', String(studentId))
-    ]);
+        .eq('status', 'in_progress')
+    ];
+    if (partialTokenHashToConsume) {
+      revokedTokenCache.add(partialTokenHashToConsume, 1800 * 1000);
+      if (isRedisConfigured()) {
+        upgradeWrites.push(distributedSet(`revoked:${partialTokenHashToConsume}`, '1', 1800));
+      }
+      if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+        upgradeWrites.push(
+          supabaseAdmin.from('revoked_tokens').upsert(
+            [{ token_id: partialTokenHashToConsume, expires_at: new Date(Date.now() + 1800 * 1000).toISOString() }],
+            { onConflict: 'token_id' }
+          )
+        );
+      }
+    }
+    await Promise.allSettled(upgradeWrites);
 
     // 7. Upgrade verified Stage 1 + Stage 2 capture to full authoritative examSessionToken
     const finalTimestamp = Date.now();
@@ -11953,6 +12003,75 @@ app.get('/api/student/exams/:examId', (req, res, next) => {
   }
 });
 
+// Shared Exam Publication, Block & Retake-Grant Helpers (Layer 5)
+function isExamOpenForCandidates(exam) {
+  if (!exam || typeof exam !== 'object') return false;
+  const normalizedStatus = String(exam.status || '').trim().toLowerCase();
+  return ['published', 'active', 'live'].includes(normalizedStatus);
+}
+
+async function checkCandidateBlockedForExam(studentId, examId) {
+  const cleanStudentId = String(studentId || '').trim();
+  const cleanExamId = String(examId || '').trim();
+  if (!cleanStudentId) {
+    return { blocked: true, code: 'UNAUTHORIZED', reason: 'Candidate authentication required.' };
+  }
+  if (await isStudentSuspendedOrBanned(cleanStudentId)) {
+    return { blocked: true, code: 'STUDENT_DISABLED', reason: 'Your candidate account is disabled or suspended.' };
+  }
+  if (!isSupabaseConfigured || supabaseAdmin?.isStub || !cleanExamId) {
+    return { blocked: false };
+  }
+  const [blockedAttemptRes, activeLockRes] = await Promise.all([
+    supabaseAdmin
+      .from('exam_results')
+      .select('id')
+      .eq('student_id', cleanStudentId)
+      .eq('exam_id', cleanExamId)
+      .eq('status', 'blocked')
+      .limit(1),
+    supabaseAdmin
+      .from('proctor_locks')
+      .select('id')
+      .eq('student_id', cleanStudentId)
+      .eq('exam_id', cleanExamId)
+      .eq('status', 'locked')
+      .limit(1)
+  ]);
+  if (blockedAttemptRes?.data?.length) {
+    return { blocked: true, code: 'ATTEMPT_BLOCKED', reason: 'Your examination attempt has been blocked by an administrator.' };
+  }
+  if (activeLockRes?.data?.length) {
+    return { blocked: true, code: 'PROCTOR_LOCKED', reason: 'Your examination session is currently locked by the proctoring authority.' };
+  }
+  return { blocked: false };
+}
+
+async function consumeRetakeGrants({ studentId, examId, userId = null } = {}) {
+  if (!examId || !isSupabaseConfigured || supabaseAdmin?.isStub) return;
+  const retakeCandidateIds = Array.from(new Set(
+    [studentId, userId].filter(Boolean).map((v) => String(v).trim())
+  ));
+  if (retakeCandidateIds.length === 0) return;
+
+  const nowIso = new Date().toISOString();
+  await Promise.allSettled([
+    supabaseAdmin
+      .from('personal_assignments')
+      .update({ status: 'completed', updated_at: nowIso })
+      .in('student_id', retakeCandidateIds)
+      .eq('exam_id', examId)
+      .eq('status', 'active'),
+    supabaseAdmin
+      .from('exam_late_requests')
+      .update({ direct_access: false, status: 'consumed', updated_at: nowIso })
+      .in('student_id', retakeCandidateIds)
+      .eq('exam_id', examId)
+      .eq('status', 'approved')
+      .eq('direct_access', true)
+  ]);
+}
+
 // EXAM TERMINAL SESSION VALIDATION (SEC-05)
 function verifyExamSessionToken(token, expectedExamId, expectedStudentId) {
   if (!token || typeof token !== 'string') return false;
@@ -12127,8 +12246,15 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
       return res.status(404).json({ error: 'Exam not found.' });
     }
 
-    // 2. Enforce server-authoritative schedule window (both start and end) for candidates
+    // 2. Enforce exam open status, blocked check, and server-authoritative schedule window for candidates
     if (!isAdminRole(req.role)) {
+      if (!isExamOpenForCandidates(exam)) {
+        return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
+      }
+      const blockCheck = await checkCandidateBlockedForExam(studentId, examId);
+      if (blockCheck.blocked) {
+        return res.status(403).json({ error: blockCheck.reason, code: blockCheck.code });
+      }
       const [personalBypassRes, lateApprovedRes] = await Promise.all([
         supabaseAdmin
           .from('personal_assignments')
@@ -12298,6 +12424,9 @@ app.post('/api/student/exams/:examId/verify-exam-login', verifyUserJWT, async (r
 
     if (!exam) {
       return res.status(404).json({ error: 'Exam not found or unavailable.' });
+    }
+    if (!isAdminRole(req.role) && !isExamOpenForCandidates(exam)) {
+      return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
     }
 
     exam.duration_minutes = exam.duration_minutes || exam.duration || 180;
@@ -12596,21 +12725,25 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
       let effectiveSubmittedCount = existingAttempts.filter(a => isExamResultCompleted(a.status)).length;
       let attemptNumber = effectiveSubmittedCount + 1;
 
-      // Fetch exam duration, total marks & max_attempts
+      // Fetch exam status, duration, total marks & max_attempts
       const { data: exam, error: examErr } = await supabaseAdmin
         .from('exams')
-        .select('total_marks, duration_minutes, max_attempts, start_datetime, end_datetime, lifetime_access')
+        .select('status, total_marks, duration_minutes, max_attempts, start_datetime, end_datetime, lifetime_access')
         .eq('id', examId)
         .single();
       if (examErr) throw examErr;
+
+      if (!isCallerAdmin && !isExamOpenForCandidates(exam)) {
+        return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
+      }
 
       const durationMinutes = exam ? (exam.duration_minutes || 180) : 180;
       const maxAttempts = Math.max(1, Number(exam?.max_attempts) || 1);
       const serverNow = new Date().toISOString();
 
-      const hasPersonalOverride = Boolean(activeAssignRes.data && activeAssignRes.data.length > 0);
-      const isLateApproved = Boolean(approvedLateRes.data && approvedLateRes.data.length > 0);
-      const hasRetakeGrant = Boolean(isCallerAdmin || hasPersonalOverride || isLateApproved);
+      let hasPersonalOverride = Boolean(activeAssignRes.data && activeAssignRes.data.length > 0);
+      let isLateApproved = Boolean(approvedLateRes.data && approvedLateRes.data.length > 0);
+      let hasRetakeGrant = Boolean(isCallerAdmin || hasPersonalOverride || isLateApproved);
 
       // 2. Fetch existing in-progress draft for this student and exam
       const { data: existingDrafts, error: draftErr } = await supabaseAdmin
@@ -12738,6 +12871,11 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
                 distributedSet(`revoked:exam_sess_before:${examId}:${sKey}`, String(revokedAtMs), 86400)
               )
             ]);
+            // Consume active retake grants on expired-attempt auto-close so a fresh draft cannot immediately re-open
+            await consumeRetakeGrants({ studentId, examId });
+            hasPersonalOverride = false;
+            isLateApproved = false;
+            hasRetakeGrant = Boolean(isCallerAdmin);
           } catch (closeErr) {
             console.error('[Draft Auto-Close Error]:', sanitizeForLog(closeErr?.message || 'close failed', 200));
             return res.status(503).json({ error: 'Unable to finalize expired exam attempt. Please retry.' });
@@ -12755,12 +12893,18 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
         });
       }
 
-      if (!isCallerAdmin && exam && !exam.lifetime_access && exam.end_datetime && !hasPersonalOverride && !isLateApproved) {
-        const endMs = Date.parse(exam.end_datetime);
-        if (Number.isFinite(endMs) && Date.now() > endMs) {
+      if (!isCallerAdmin && exam) {
+        const newDraftWindowCheck = validateExamAcceptanceWindow({
+          exam,
+          nowMs: Date.now(),
+          hasPersonalOverride,
+          isLateApproved,
+          gracePeriodMs: 5 * 60 * 1000
+        });
+        if (!newDraftWindowCheck.allowed) {
           return res.status(403).json({
-            error: 'This examination schedule window has ended.',
-            code: 'EXAM_WINDOW_CLOSED'
+            error: newDraftWindowCheck.reason,
+            code: newDraftWindowCheck.code
           });
         }
       }
@@ -16862,12 +17006,13 @@ app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) =
           ? existingSub.marks_adjustments
           : {};
         const preservedMeta = {};
-        for (const metaKey of ['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown']) {
-          if (prevAdj[metaKey] !== undefined && sanitized.marks_adjustments[metaKey] === undefined) {
+        for (const metaKey of ['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown', 'accommodations', 'integrity_flags']) {
+          if (prevAdj[metaKey] !== undefined) {
             preservedMeta[metaKey] = prevAdj[metaKey];
           }
         }
-        sanitized.marks_adjustments = { ...preservedMeta, ...sanitized.marks_adjustments };
+        // Server forensic metadata & accommodations always overwrite any client-supplied keys
+        sanitized.marks_adjustments = { ...sanitized.marks_adjustments, ...preservedMeta };
 
         // Synchronize numeric per-question overrides into subjective_scores unless explicitly supplied
         if (sanitized.subjective_scores === undefined) {
@@ -16937,12 +17082,13 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
         ? targetSub.marks_adjustments
         : {};
       const preservedMeta = {};
-      for (const metaKey of ['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown']) {
-        if (prevAdj[metaKey] !== undefined && payload.marks_adjustments[metaKey] === undefined) {
+      for (const metaKey of ['ai_risk_score', 'server_behavioral_signals', 'submission_sha256', 'accuracy', 'subject_breakdown', 'accommodations', 'integrity_flags']) {
+        if (prevAdj[metaKey] !== undefined) {
           preservedMeta[metaKey] = prevAdj[metaKey];
         }
       }
-      payload.marks_adjustments = { ...preservedMeta, ...payload.marks_adjustments };
+      // Server forensic metadata & accommodations always overwrite any client-supplied keys
+      payload.marks_adjustments = { ...payload.marks_adjustments, ...preservedMeta };
       if (payload.subjective_scores === undefined) {
         const syncedSubj = targetSub.subjective_scores && typeof targetSub.subjective_scores === 'object'
           ? { ...targetSub.subjective_scores }
@@ -17045,8 +17191,8 @@ app.post('/api/admin/results/:submissionId/unpublish', verifyAdminJWT, async (re
   }
 });
 
-// Admin Delete Result / Reset Attempt Endpoint
-app.delete('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) => {
+// Admin Delete Result / Reset Attempt Endpoint (SuperAdmin + Step-Up 2FA + Audit Reason required)
+app.delete('/api/admin/results/:submissionId', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, async (req, res) => {
   const submissionId = String(req.params.submissionId || '').trim();
   if (!UUID_RE.test(submissionId)) {
     return res.status(400).json({ error: 'Invalid submissionId format.' });
@@ -17068,8 +17214,8 @@ app.delete('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) 
   }
 });
 
-// Admin Reset Result Attempt Endpoint (POST alias for frontend compatibility)
-app.post('/api/admin/results/:submissionId/reset', verifyAdminJWT, async (req, res) => {
+// Admin Reset Result Attempt Endpoint (POST alias — SuperAdmin + Step-Up 2FA + Audit Reason required)
+app.post('/api/admin/results/:submissionId/reset', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, async (req, res) => {
   const submissionId = String(req.params.submissionId || '').trim();
   if (!UUID_RE.test(submissionId)) {
     return res.status(400).json({ error: 'Invalid submissionId format.' });
@@ -20577,10 +20723,10 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
       return res.status(403).json({ error: 'Access Denied: You are not assigned or enrolled in this exam.' });
     }
 
-    // SEC-05 Terminal Session Barrier for non-admin callers (matches /api/student/exams/:examId/questions;
+    // SEC-05 Terminal Session Barrier for non-admin callers (header-only; matches /api/student/exams/:examId/questions;
     // direct_access waives DOB/access-code ONLY at login and must never bypass Stage-2 face verification or revocation)
     if (!isAdminRole(req.role)) {
-      const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '') || req.query.examSessionToken;
+      const examSessionToken = req.headers['x-exam-session-token'] || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '');
       const isValidToken = verifyExamSessionToken(examSessionToken, id, studentId);
 
       if (!isValidToken) {
@@ -20614,8 +20760,15 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
       return res.status(404).json({ error: 'Exam not found.' });
     }
 
-    // Enforce server-authoritative schedule window for candidates
+    // Enforce open status, blocked check, and server-authoritative schedule window for candidates
     if (!isAdminRole(req.role)) {
+      if (!isExamOpenForCandidates(exam)) {
+        return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
+      }
+      const blockCheck = await checkCandidateBlockedForExam(studentId, id);
+      if (blockCheck.blocked) {
+        return res.status(403).json({ error: blockCheck.reason, code: blockCheck.code });
+      }
       const [personalBypassRes, lateApprovedRes] = await Promise.all([
         supabaseAdmin
           .from('personal_assignments')
@@ -21687,8 +21840,9 @@ app.get(['/api/student/batches/:batchId/exams', '/api/student/batch/:batchId/exa
       }
     }
 
-    // Map subject category, exam type, and submission/publish status (scrubbing exam secret codes for students)
-    const enrichedExams = (examList || []).map(exam => {
+    // Map subject category, exam type, and submission/publish status (scrubbing exam secret codes & filtering draft/archived exams for students)
+    const visibleExams = isAdmin ? (examList || []) : (examList || []).filter(isExamOpenForCandidates);
+    const enrichedExams = visibleExams.map(exam => {
       const safeExam = isAdmin ? exam : sanitizeExamForCandidate(exam);
       const acc = (accessEntries || []).find(a => a.exam_id === exam.id) || {};
       const resData = resultsMap.get(exam.id);
@@ -22006,26 +22160,62 @@ app.post('/api/send-scorecard-email', verifyUserJWT, async (req, res) => {
       });
     }
 
-    // Generate cryptographic single-use token (HKDF domain-separated key)
+    // Rate-limit scorecard email dispatches per (caller, result_id) to prevent outbox/email amplification (2 per 10 minutes)
+    if (!isAdminCaller) {
+      const emailIp = req.realIp || extractRealClientIp(req) || 'unknown';
+      const emailLimit = await checkDualRateLimit({
+        ip: emailIp,
+        targetId: `${callerId}:${cleanResultId}`,
+        ipPrefix: 'scorecard_email:ip',
+        targetPrefix: 'scorecard_email:res',
+        ipMax: 30,
+        targetMax: 2,
+        windowSeconds: 600,
+        supabaseAdmin
+      });
+      if (!emailLimit.allowed) {
+        res.setHeader('Retry-After', emailLimit.retryAfter || 600);
+        return res.status(429).json({
+          error: 'Too many scorecard email requests for this result. Please wait before requesting another email.',
+          code: 'SCORECARD_EMAIL_RATE_LIMITED'
+        });
+      }
+    }
+
+    // Reuse an existing valid unexpired scorecard token when available instead of inserting duplicates
     const tokenHmacKey = getScorecardEmailHmacKey();
     if (!tokenHmacKey) {
       return res.status(500).json({ error: 'Server token signing configuration is missing.' });
     }
-    const signedToken = crypto.createHmac('sha256', tokenHmacKey)
-      .update(`${result_id}_${result.student_id}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`)
-      .digest('hex');
+    const minReuseCutoff = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const { data: existingScorecardTok } = await supabaseAdmin
+      .from('scorecard_tokens')
+      .select('signed_token, expires_at')
+      .eq('result_id', cleanResultId)
+      .eq('student_id', result.student_id)
+      .gt('expires_at', minReuseCutoff)
+      .order('expires_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(); // 30 days validity
+    let signedToken = existingScorecardTok?.signed_token || '';
+    if (!signedToken) {
+      signedToken = crypto.createHmac('sha256', tokenHmacKey)
+        .update(`${result_id}_${result.student_id}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`)
+        .digest('hex');
 
-    // Store in scorecard_tokens table
-    const { error: tokenInsertError } = await supabaseAdmin.from('scorecard_tokens').insert([{
-      result_id,
-      student_id: result.student_id,
-      signed_token: signedToken,
-      expires_at: expiresAt
-    }]);
-    if (tokenInsertError) {
-      throw tokenInsertError;
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(); // 30 days validity
+
+      // Store in scorecard_tokens table
+      const { error: tokenInsertError } = await supabaseAdmin.from('scorecard_tokens').insert([{
+        result_id,
+        student_id: result.student_id,
+        signed_token: signedToken,
+        expires_at: expiresAt
+      }]);
+      if (tokenInsertError) {
+        throw tokenInsertError;
+      }
     }
 
     const publicVerificationUrl = `${CANONICAL_FRONTEND_ORIGIN}/scorecard/verify?token=${signedToken}`;

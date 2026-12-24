@@ -354,6 +354,16 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     sanitized[field] = bounds.integer ? Math.trunc(num) : Math.round(num * 100) / 100;
   }
 
+const RESERVED_MARKS_ADJUSTMENT_KEYS = new Set([
+  'ai_risk_score',
+  'server_behavioral_signals',
+  'submission_sha256',
+  'accuracy',
+  'subject_breakdown',
+  'accommodations',
+  'integrity_flags'
+]);
+
   if (updates.marks_adjustments !== undefined) {
     if (
       updates.marks_adjustments !== null &&
@@ -366,8 +376,16 @@ export function sanitizeExamResultUpdatePayload(updates = {}, { forcePublish = f
     } else {
       const safeAdjMap = new Map();
       for (const [k, v] of Object.entries(updates.marks_adjustments)) {
-        if (!k || UNSAFE_PROP_KEYS.has(k)) continue;
-        safeAdjMap.set(k, v);
+        if (!k || k.length > 128 || UNSAFE_PROP_KEYS.has(k) || RESERVED_MARKS_ADJUSTMENT_KEYS.has(k)) continue;
+        if (v === undefined || v === null || v === '') {
+          safeAdjMap.set(k, null);
+          continue;
+        }
+        const num = Number(v);
+        if (!Number.isFinite(num) || num < -1000 || num > 1000) {
+          return { valid: false, error: `Invalid numeric adjustment for ${k}.` };
+        }
+        safeAdjMap.set(k, Math.round(num * 100) / 100);
       }
       sanitized.marks_adjustments = Object.fromEntries(safeAdjMap);
     }
@@ -592,7 +610,8 @@ export function evaluateExamQuestions({
     let marksAwarded = 0;
 
     if (!isDropped && hasNumericOverride && !isManualGradedQuestionType(qType)) {
-      marksAwarded = numericOverrideVal;
+      const minAllowedOverride = negMarks > 0 ? -negMarks : 0;
+      marksAwarded = Math.min(posMarks, Math.max(minAllowedOverride, numericOverrideVal));
       isCorrect = marksAwarded > 0;
       totalScore += marksAwarded;
       subjectBreakdown[subjectName].gained_marks += marksAwarded;
@@ -670,22 +689,31 @@ export function evaluateExamQuestions({
         }
 
         if (qType === 'numerical_integer' || qType === 'numerical_decimal' || qType === 'numerical') {
-          const sNum = parseFloat(studentAnswer);
-          if (isNaN(sNum)) {
+          const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+          const STRICT_INT_RE = /^[+-]?\d+$/;
+          const trimmedAns = typeof studentAnswer === 'object' ? '' : String(studentAnswer ?? '').trim();
+          const parsedRange = parseNumericalRangeSafe(q.correct_answer);
+          const isValidSyntax = (qType === 'numerical_integer' && !parsedRange)
+            ? STRICT_INT_RE.test(trimmedAns)
+            : STRICT_NUMBER_RE.test(trimmedAns);
+          const sNum = isValidSyntax ? Number(trimmedAns) : Number.NaN;
+          if (!Number.isFinite(sNum)) {
             wrongCount++;
             subjectBreakdown[subjectName].incorrect++;
             marksAwarded = negMarks > 0 ? -negMarks : 0;
             totalScore -= negMarks;
             subjectBreakdown[subjectName].gained_marks -= negMarks;
           } else {
-            const parsedRange = parseNumericalRangeSafe(q.correct_answer);
             let correctMatch = false;
             if (parsedRange) {
               const eps = 1e-9;
               correctMatch = sNum >= parsedRange.min - eps && sNum <= parsedRange.max + eps;
             } else {
-              const cNum = parseFloat(String(q.correct_answer ?? '').trim());
-              correctMatch = !isNaN(cNum) && Math.abs(sNum - cNum) < 0.0101;
+              const cTrim = String(q.correct_answer ?? '').trim();
+              const cNum = STRICT_NUMBER_RE.test(cTrim) ? Number(cTrim) : Number.NaN;
+              correctMatch = Number.isFinite(cNum) && (qType === 'numerical_integer'
+                ? sNum === cNum
+                : Math.abs(sNum - cNum) < 0.0101);
             }
             if (correctMatch) {
               isCorrect = true;
@@ -732,8 +760,8 @@ export function evaluateExamQuestions({
             }
           }
         } else {
-          // mcq_single, true_false, single
-          if (selectedList.length > 0 && correctList.includes(selectedList[0])) {
+          // mcq_single, true_false, single: require strictly 1 selected option
+          if (selectedList.length === 1 && correctList.includes(selectedList[0])) {
             isCorrect = true;
             correctCount++;
             subjectBreakdown[subjectName].correct++;
