@@ -627,3 +627,101 @@ test('AUDIT-L5-001..006 Regressions: retake consumption, open exam status, block
   assert.ok(authGuardPos > 0 && examResQueryPos > authGuardPos);
   assert.ok(serverSrc.includes("targetPrefix: 'scorecard_email:res'"));
 });
+
+test('AUDIT-L6-001..004 & AUDIT-L7-002..005 Regressions: Redis fail-closed locks/revocation, blind index, AAD crypto, prod secret validation, audit queue & OTP', async () => {
+  const dist = await import('../services/distributedStore.js');
+  const cryptoSvc = await import('../services/cryptoService.js');
+  const { auditLogQueue } = await import('../services/auditLogQueue.js');
+  const otpSvc = await import('../services/otpService.js');
+
+  dist.resetRedisCircuitForTests();
+  const prodRedisEnv = {
+    NODE_ENV: 'production',
+    UPSTASH_REDIS_REST_URL: 'https://redis.aegis.test',
+    UPSTASH_REDIS_REST_TOKEN: 'test-token'
+  };
+  const failFetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+
+  // AUDIT-L6-001: distributedGetStrict throws and distributedGetWithStatus signals ok:false on Redis failure
+  const statusRes = await dist.distributedGetWithStatus('revoked:tok-1', { env: prodRedisEnv, fetchImpl: failFetch });
+  assert.equal(statusRes.ok, false);
+  await assert.rejects(
+    () => dist.distributedGetStrict('revoked:exam_sess_tok:abc', { env: prodRedisEnv, fetchImpl: failFetch }),
+    (err) => err?.code === 'REDIS_UNAVAILABLE' && err?.status === 503
+  );
+
+  // AUDIT-L6-002: withDistributedLock defaults to fail-closed in production when Redis is unavailable
+  await assert.rejects(
+    () => dist.withDistributedLock('approve_app:test-uuid', async () => 'ran', { env: prodRedisEnv, fetchImpl: failFetch }),
+    (err) => err?.code === 'DISTRIBUTED_LOCK_UNAVAILABLE' && err?.status === 503
+  );
+  dist.resetRedisCircuitForTests();
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const aiRoutesSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/aiRoutes.js'), 'utf8');
+
+  assert.ok(serverSrc.includes('distributedGetWithStatus(`revoked:${tokenHash}`)'));
+  assert.ok(serverSrc.includes('distributedGetStrict(`revoked:exam_sess_tok:${tokenHash}`)'));
+  assert.ok(serverSrc.includes(".eq('status', 'PENDING')\n      .select('id')") || serverSrc.includes(".eq('status', 'PENDING')"));
+
+  // AUDIT-L6-004: Zero full-table decryption scan on live lookup paths & version-agnostic v<n>: regex
+  assert.equal(serverSrc.includes('MAX_SCAN_PAGES'), false);
+  assert.equal(aiRoutesSrc.includes('maxPages = 200'), false);
+  assert.equal(serverSrc.includes("startsWith('v1:')"), false);
+
+  // AUDIT-L7-002: v2 AAD-bound ciphertext enforces matching AAD and production blocks plaintext passthrough
+  const v2Cipher = cryptoSvc.encryptData('alice@example.com', 'student', { aad: 'students:id-A:email' });
+  assert.ok(v2Cipher.startsWith('v2:'), 'Expected v2 AAD envelope');
+  assert.equal(cryptoSvc.decryptData(v2Cipher, 'student', { aad: 'students:id-A:email' }), 'alice@example.com');
+  assert.throws(() => cryptoSvc.decryptData(v2Cipher, 'student', { aad: 'students:id-B:email' }), /Decryption failed/);
+  assert.throws(() => cryptoSvc.decryptData(v2Cipher, 'student'), /AAD context is required/);
+
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.throws(() => cryptoSvc.decryptData('injected@example.com', 'student'), /plaintext payload rejected/i);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+
+  // AUDIT-L7-003: validateProductionSecrets enforces DATA_ENCRYPTION_KEY, distinct secrets, and no scratch/key_rotation.json persistence
+  const validProdEnv = {
+    NODE_ENV: 'production',
+    SUPER_ADMIN_SECRET: 'A1_super_admin_secret_0123456789abcdef',
+    JWT_SECRET: 'B2_jwt_secret_0123456789abcdefghijklmnop',
+    SUPABASE_SERVICE_ROLE_KEY: 'C3_service_role_key_0123456789abcdefghij',
+    SERVER_SECRET: 'D4_server_pepper_0123456789abcdefghijklm',
+    AUDIT_SECRET: 'E5_audit_hmac_secret_0123456789abcdefghi',
+    APP_HMAC_SECRET: 'F6_app_hmac_secret_0123456789abcdefghijk',
+    EXAM_SESSION_SECRET: 'G7_exam_sess_secret_0123456789abcdefghij',
+    OTP_HMAC_SECRET: 'H8_otp_hmac_secret_0123456789abcdefghijk',
+    DATA_ENCRYPTION_KEY: 'I9_data_enc_key_0123456789abcdefghijklmn'
+  };
+  assert.deepEqual(cryptoSvc.validateProductionSecrets(validProdEnv), { valid: true });
+  assert.throws(() => cryptoSvc.validateProductionSecrets({ ...validProdEnv, DATA_ENCRYPTION_KEY: '' }), /DATA_ENCRYPTION_KEY/);
+  assert.throws(() => cryptoSvc.validateProductionSecrets({ ...validProdEnv, AUDIT_SECRET: validProdEnv.JWT_SECRET }), /must all be distinct/);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'services/cryptoService.js'), 'utf8').includes('key_rotation.json'), false);
+  assert.equal(serverSrc.includes('key_rotation.json'), false);
+
+  // AUDIT-L7-004: /re-sign disabled, auditLogQueue throws on DB error, WORM decoupled from APP_HMAC_SECRET
+  assert.ok(serverSrc.includes("code: 'AUDIT_LOG_RESIGN_DISABLED'"));
+  const origClient = auditLogQueue.supabaseClient;
+  auditLogQueue.setClient({
+    from() {
+      return {
+        select() { return this; },
+        order() { return this; },
+        limit() { return this; },
+        maybeSingle: async () => ({ data: null, error: { message: 'connection refused', code: 'ECONNREFUSED' } })
+      };
+    }
+  });
+  await assert.rejects(() => auditLogQueue.getLatestHeadFromDb(), /Failed to query latest audit chain head/);
+  auditLogQueue.setClient(origClient);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'services/auditLogQueue.js'), 'utf8').includes('APP_HMAC_SECRET'), false);
+
+  // AUDIT-L7-005: legacy unsalted SHA-256 OTP fallback removed
+  assert.equal(fs.readFileSync(path.join(ROOT, 'services/otpService.js'), 'utf8').includes('hashOtpLegacy'), false);
+  assert.equal(typeof otpSvc.verifyOtp, 'function');
+});

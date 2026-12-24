@@ -52,38 +52,46 @@ class AuditLogQueue {
   }
 
   async getLatestHeadFromDb() {
-    if (!this.supabaseClient) return { signature: '', entryHash: '', createdAt: '' };
-    try {
-      const { data: lastLog, error } = await this.supabaseClient
-        .from('signed_audit_logs')
-        .select('signature, entry_hash, created_at, seq_num')
-        .order('seq_num', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!error && lastLog) {
-        return {
-          signature: lastLog.signature || '',
-          entryHash: lastLog.entry_hash || '',
-          createdAt: lastLog.created_at || ''
-        };
-      }
-      // Compatibility fallback for DBs that have not yet run Migration 39
-      const { data: legacyLog } = await this.supabaseClient
-        .from('signed_audit_logs')
-        .select('signature, created_at')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return {
-        signature: legacyLog?.signature || '',
-        entryHash: '',
-        createdAt: legacyLog?.created_at || ''
-      };
-    } catch (err) {
-      console.warn('[Audit Log Queue] Failed to query latest head from DB:', err.message);
+    if (!this.supabaseClient) {
+      throw new Error('Supabase client not initialized in AuditLogQueue.');
     }
-    return { signature: '', entryHash: '', createdAt: '' };
+    const { data: lastLog, error } = await this.supabaseClient
+      .from('signed_audit_logs')
+      .select('signature, entry_hash, created_at, seq_num')
+      .order('seq_num', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!error) {
+      return {
+        signature: lastLog?.signature || '',
+        entryHash: lastLog?.entry_hash || '',
+        createdAt: lastLog?.created_at || ''
+      };
+    }
+
+    const errCode = String(error.code || '');
+    const errMsg = String(error.message || '');
+    const isMissingColumnSchema = errCode === '42703' || errCode === 'PGRST204' || /column .* does not exist/i.test(errMsg);
+    if (!isMissingColumnSchema) {
+      throw new Error(`Failed to query latest audit chain head from DB: ${errMsg || errCode || 'unknown error'}`);
+    }
+
+    // Compatibility fallback ONLY for pre-Migration-39 DBs lacking seq_num/entry_hash
+    const { data: legacyLog, error: legacyErr } = await this.supabaseClient
+      .from('signed_audit_logs')
+      .select('signature, created_at')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (legacyErr) {
+      throw new Error(`Failed to query legacy audit chain head from DB: ${legacyErr.message || legacyErr.code || 'unknown error'}`);
+    }
+    return {
+      signature: legacyLog?.signature || '',
+      entryHash: '',
+      createdAt: legacyLog?.created_at || ''
+    };
   }
 
   async _acquireChainLock(maxWaitMs = 2500, ownerId = `audit:${crypto.randomUUID()}`) {
@@ -111,7 +119,7 @@ class AuditLogQueue {
 
   async _emitExternalWormCheckpoint(record) {
     if (!String(process.env.AUDIT_WORM_WEBHOOK_URL || '').trim()) return;
-    if (!String(process.env.AUDIT_WORM_SECRET || process.env.APP_HMAC_SECRET || '').trim()) {
+    if (!String(process.env.AUDIT_WORM_SECRET || '').trim()) {
       if (this.wormPending.length >= MAX_WORM_PENDING_RECORDS) {
         this.wormPending.shift();
         this.wormFailedCount++;
@@ -125,7 +133,7 @@ class AuditLogQueue {
       });
       if (!this.wormMissingSecretWarned) {
         this.wormMissingSecretWarned = true;
-        console.error('[Audit WORM] AUDIT_WORM_SECRET or APP_HMAC_SECRET is required; checkpoints are retained in the bounded in-memory queue.');
+        console.error('[Audit WORM] Dedicated AUDIT_WORM_SECRET is required when AUDIT_WORM_WEBHOOK_URL is set; checkpoints are retained in the bounded in-memory queue.');
       }
       return;
     }
@@ -155,7 +163,13 @@ class AuditLogQueue {
       created_at: new Date().toISOString()
     };
     const wormUrl = String(process.env.AUDIT_WORM_WEBHOOK_URL || '').trim();
-    const secret = String(process.env.AUDIT_WORM_SECRET || process.env.APP_HMAC_SECRET || '').trim();
+    const secret = String(process.env.AUDIT_WORM_SECRET || '').trim();
+    if (!secret) {
+      this.wormFailedCount++;
+      const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
+      this.wormPending.push(...records.slice(0, room));
+      return;
+    }
     const body = JSON.stringify(payload);
     const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
     const deliver = async () => {

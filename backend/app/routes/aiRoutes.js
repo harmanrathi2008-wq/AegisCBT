@@ -245,7 +245,7 @@ async function dispatchQuotaEmail(req, toEmail, studentName, type, details = {})
 
 function decryptStudentFieldSafe(value) {
   if (!value || typeof value !== 'string') return value || '';
-  if (value.startsWith('v1:') || value.includes(':')) {
+  if (/^v\d+:/.test(value) || value.includes(':')) {
     try {
       const dec = decryptData(value, 'student');
       if (dec) return dec;
@@ -304,31 +304,7 @@ async function findStudentByEncryptedEmail(targetEmail, supabaseAdmin) {
     } catch (_) {}
   }
 
-  // 3. Keyset-paginated encrypted email fallback (avoids 5,000-row cliff for 100k tenants)
-  const pageSize = 500;
-  const maxPages = 200;
-  let cursorId = null;
-  for (let page = 0; page < maxPages; page++) {
-    let query = supabaseAdmin
-      .from('students')
-      .select('id, application_id, roll_no, email, status, full_name')
-      .not('email', 'is', null)
-      .order('id', { ascending: true })
-      .limit(pageSize);
-    if (cursorId) {
-      query = query.gt('id', cursorId);
-    }
-    const { data: rows, error } = await query;
-    if (error || !Array.isArray(rows) || rows.length === 0) break;
-    for (const row of rows) {
-      const decEmail = String(decryptStudentFieldSafe(row?.email) || '').trim().toLowerCase();
-      if (decEmail === normalized) {
-        return row;
-      }
-    }
-    cursorId = rows[rows.length - 1].id;
-    if (!cursorId || rows.length < pageSize) break;
-  }
+  // 3. No full-table O(N) decryption scan on live request path (prevents DB/CPU DoS and email timing oracle)
   return null;
 }
 

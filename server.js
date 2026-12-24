@@ -56,6 +56,7 @@ import {
   verifyLogChain, 
   verifyLogChainDetailed,
   getAuditSecret,
+  validateProductionSecrets,
   rotateEncryptionKeys, 
   checkAutoKeyRotation 
 } from './services/cryptoService.js';
@@ -228,6 +229,8 @@ import {
   setBoundedMapEntry,
   isRedisConfigured,
   distributedGet,
+  distributedGetWithStatus,
+  distributedGetStrict,
   distributedSet,
   distributedGetJson,
   distributedSetJson,
@@ -430,6 +433,7 @@ if (isProduction) {
   if (String(process.env.AUDIT_SECRET).trim() === String(process.env.SUPER_ADMIN_SECRET).trim()) {
     throw new Error('[CRITICAL SECURITY CONFIGURATION] AUDIT_SECRET and SUPER_ADMIN_SECRET must be distinct cryptographic keys in production.');
   }
+  validateProductionSecrets(process.env);
 } else {
   // In development/test mode only: initialize dynamic CSPRNG keys if omitted (Zero Static Predictability)
   if (!process.env.SUPER_ADMIN_SECRET || process.env.SUPER_ADMIN_SECRET.trim() === '') {
@@ -448,6 +452,16 @@ if (isProduction) {
   }
   if (!process.env.APP_HMAC_SECRET || process.env.APP_HMAC_SECRET.trim() === '') {
     process.env.APP_HMAC_SECRET = crypto.randomBytes(32).toString('hex');
+  }
+  if (!process.env.EXAM_SESSION_SECRET || process.env.EXAM_SESSION_SECRET.trim() === '') {
+    process.env.EXAM_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+  }
+  if (!process.env.OTP_HMAC_SECRET || process.env.OTP_HMAC_SECRET.trim() === '') {
+    process.env.OTP_HMAC_SECRET = crypto.randomBytes(32).toString('hex');
+  }
+  if ((!process.env.DATA_ENCRYPTION_KEY || process.env.DATA_ENCRYPTION_KEY.trim() === '') &&
+      (!process.env.STUDENT_DATA_ENCRYPTION_KEY || process.env.STUDENT_DATA_ENCRYPTION_KEY.trim() === '')) {
+    process.env.DATA_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
   }
 }
 
@@ -1508,16 +1522,16 @@ async function isTokenRevokedInStore(tokenHash) {
   // Redis check (fast cross-pod revocation propagation)
   if (isRedisConfigured()) {
     try {
-      const redisVal = await distributedGet(`revoked:${tokenHash}`);
-      if (redisVal === '1') {
+      const redisLookup = await distributedGetWithStatus(`revoked:${tokenHash}`);
+      if (redisLookup.ok && redisLookup.value === '1') {
         revokedTokenCache.add(tokenHash, 24 * 60 * 60 * 1000);
         validTokenNegCache.delete(tokenHash);
         return true;
       }
-      // If Redis responded cleanly and key isn't revoked, honor short negative cache to avoid DB hits
-      if (validTokenNegCache.has(tokenHash)) return false;
+      // Only honor negative cache when Redis responded cleanly; on Redis error bypass NegCache and query L3 DB
+      if (redisLookup.ok && validTokenNegCache.has(tokenHash)) return false;
     } catch (e) {
-      console.warn('[RevocationStore] Redis check error:', e.message);
+      console.warn('[RevocationStore] Redis check error (bypassing neg-cache to query DB):', e.message);
     }
   } else if (validTokenNegCache.has(tokenHash)) {
     return false;
@@ -3730,7 +3744,7 @@ function encryptStudent(student) {
   let cleanDob = student.date_of_birth || null;
   if (cleanDob && typeof cleanDob === 'string') {
     if (cleanDob.includes('T')) cleanDob = cleanDob.split('T')[0];
-    if (cleanDob.startsWith('v1:')) {
+    if (/^v\d+:/.test(cleanDob)) {
       try { cleanDob = decryptData(cleanDob, 'student'); } catch (_) { cleanDob = null; }
     }
   }
@@ -3945,7 +3959,7 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
     if (cachedRow) {
       const dec = sanitizeDecryptedStudent(cachedRow, originalAppNo);
       let sEmail = dec.email || '';
-      if (sEmail.startsWith('v1:')) {
+      if (/^v\d+:/.test(sEmail)) {
         try { sEmail = decryptData(sEmail, 'student'); } catch (_) {}
       }
       if (sEmail && sEmail.toLowerCase() === cleanEmail) {
@@ -3956,61 +3970,8 @@ async function findStudentsByEmailBounded(targetEmail, originalAppNo = null) {
     distributedDel(blindKey).catch(() => {});
   }
 
-  // d) Keyset-paginated narrow-projection fallback (avoids 5,000-row cliff & OOM)
-  const PAGE_SIZE = 500;
-  const MAX_SCAN_PAGES = 200; // Up to 100,000 rows safely
-  const matchedIds = [];
-  let cursorId = null;
-  for (let page = 0; page < MAX_SCAN_PAGES; page++) {
-    let query = supabaseAdmin
-      .from('students')
-      .select('id, email')
-      .not('email', 'is', null)
-      .order('id', { ascending: true })
-      .limit(PAGE_SIZE);
-    if (cursorId) {
-      query = query.gt('id', cursorId);
-    }
-
-    const { data: batch, error: batchErr } = await query;
-    if (batchErr || !batch || batch.length === 0) break;
-
-    for (const row of batch) {
-      let sEmail = row.email || '';
-      if (sEmail.startsWith('v1:')) {
-        try { sEmail = decryptData(sEmail, 'student'); } catch (_) {}
-      }
-      if (sEmail && sEmail.toLowerCase() === cleanEmail) {
-        matchedIds.push(row.id);
-      }
-    }
-    cursorId = batch[batch.length - 1].id;
-    if (matchedIds.length > 0 || batch.length < PAGE_SIZE) break;
-  }
-
-  if (matchedIds.length === 0) return [];
-
-  // Fetch full row(s) only for matched IDs, seed Redis index & lazily backfill email_blind_hash
-  const { data: fullRows } = await supabaseAdmin
-    .from('students')
-    .select('*')
-    .in('id', matchedIds.slice(0, 5));
-
-  if (!fullRows || fullRows.length === 0) return [];
-  distributedSet(blindKey, String(fullRows[0].id), 24 * 60 * 60).catch(() => {});
-  if (dbBlindHash) {
-    supabaseAdmin
-      .from('students')
-      .update({ email_blind_hash: dbBlindHash })
-      .in('id', matchedIds.slice(0, 5))
-      .then(() => {})
-      .catch(() => {});
-  }
-  return fullRows.map((s) => {
-    const dec = sanitizeDecryptedStudent(s, originalAppNo);
-    dec.email = cleanEmail;
-    return dec;
-  });
+  // d) O(1) indexed lookup only — no live full-table decryption scan (use scripts/backfill-email-blind-hash.mjs for legacy rows)
+  return [];
 }
 
 function seedStudentEmailBlindIndex(email, studentId) {
@@ -4176,7 +4137,7 @@ export async function resolveStudentByIdentifier(rawIdentifier) {
           .maybeSingle();
         if (linkedStudent) {
           const dec = sanitizeDecrypted(linkedStudent, appData.application_no);
-          if (!dec.email || dec.email.startsWith('v1:') || !dec.email.includes('@')) {
+          if (!dec.email || /^v\d+:/.test(dec.email) || !dec.email.includes('@')) {
             dec.email = appData.email || dec.email;
           }
           return [dec];
@@ -6060,7 +6021,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
   }
 
   // Fallback: If student.email was somehow empty, lookup from linked application
-  if (!targetEmail || !targetEmail.includes('@') || targetEmail.startsWith('v1:')) {
+  if (!targetEmail || !targetEmail.includes('@') || /^v\d+:/.test(targetEmail)) {
     try {
       const safeAppId = sanitizePostgrestValue(stripSqlLikeWildcards(cleanAppId));
       const appOrFilters = [];
@@ -6086,7 +6047,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
     } catch (_) {}
   }
 
-  if (!targetEmail || !targetEmail.includes('@') || targetEmail.startsWith('v1:')) {
+  if (!targetEmail || !targetEmail.includes('@') || /^v\d+:/.test(targetEmail)) {
     console.error('[Student OTP] Unable to find valid plaintext email for student ID:', student.id);
     return res.status(500).json({ error: 'Could not resolve registered email for this candidate. Please contact support.' });
   }
@@ -12160,12 +12121,12 @@ async function isExamSessionTokenRevoked(token, examId, studentId) {
   if (revokedTokenCache.has(tokenHash)) return true;
   try {
     if (isRedisConfigured()) {
-      const singleRevoked = await distributedGet(`revoked:exam_sess_tok:${tokenHash}`);
+      const singleRevoked = await distributedGetStrict(`revoked:exam_sess_tok:${tokenHash}`);
       if (singleRevoked) {
         revokedTokenCache.add(tokenHash, 12 * 60 * 60 * 1000);
         return true;
       }
-      const cutoffRaw = await distributedGet(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
+      const cutoffRaw = await distributedGetStrict(`revoked:exam_sess_before:${examId}:${String(studentId).trim().toLowerCase()}`);
       if (cutoffRaw) {
         const cutoffMs = Number(cutoffRaw);
         if (Number.isFinite(cutoffMs) && tokenTs <= cutoffMs) {
@@ -14303,7 +14264,7 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
         priorUserId = priorRow.user_id;
       }
       if (priorRow?.email) {
-        priorEmail = priorRow.email.startsWith('v1:') ? decryptData(priorRow.email, 'student') : priorRow.email;
+        priorEmail = /^v\d+:/.test(priorRow.email) ? decryptData(priorRow.email, 'student') : priorRow.email;
       }
     } catch (_) {}
     
@@ -14408,7 +14369,7 @@ app.delete('/api/admin/students/:id', verifyAdminJWT, requireSuperAdmin, require
         .maybeSingle();
       existingRow = data || null;
       if (existingRow?.email) {
-        deletedEmail = existingRow.email.startsWith('v1:') ? decryptData(existingRow.email, 'student') : existingRow.email;
+        deletedEmail = /^v\d+:/.test(existingRow.email) ? decryptData(existingRow.email, 'student') : existingRow.email;
       }
     } catch (_) {}
 
@@ -15417,7 +15378,7 @@ app.post('/api/admin/applications/:id/approve', verifyAdminJWT, requireSuperAdmi
       }
     }
 
-    // Update Application Record
+    // Atomic conditional DB status transition (.eq('status', 'PENDING')) alongside distributed lock
     const appUpdates = {
       status: 'APPROVED',
       reviewed_at: new Date().toISOString()
@@ -15428,14 +15389,32 @@ app.post('/api/admin/applications/:id/approve', verifyAdminJWT, requireSuperAdmi
       appUpdates.reviewed_by = req.user.id;
     }
 
-    const { error: updateAppErr } = await supabaseAdmin
+    const { data: claimedApproveRow, error: updateAppErr } = await supabaseAdmin
       .from('student_applications')
       .update(appUpdates)
-      .eq('id', id);
+      .eq('id', id)
+      .eq('status', 'PENDING')
+      .select('id')
+      .maybeSingle();
 
     if (updateAppErr) {
       console.warn('[Admin Approve] Application status update warning:', updateAppErr.message);
-      await supabaseAdmin.from('student_applications').update({ status: 'APPROVED' }).eq('id', id);
+      const { data: fallbackClaim } = await supabaseAdmin
+        .from('student_applications')
+        .update({ status: 'APPROVED' })
+        .eq('id', id)
+        .eq('status', 'PENDING')
+        .select('id')
+        .maybeSingle();
+      if (!fallbackClaim) {
+        if (newStudent?.id) await supabaseAdmin.from('students').delete().eq('id', newStudent.id).catch(() => {});
+        if (authProv.created && authUserId) await supabaseAdmin.auth.admin.deleteUser(authUserId).catch(() => {});
+        return res.status(409).json({ error: 'Application was already processed concurrently.' });
+      }
+    } else if (!claimedApproveRow) {
+      if (newStudent?.id) await supabaseAdmin.from('students').delete().eq('id', newStudent.id).catch(() => {});
+      if (authProv.created && authUserId) await supabaseAdmin.auth.admin.deleteUser(authUserId).catch(() => {});
+      return res.status(409).json({ error: 'Application was already processed concurrently.' });
     }
 
     // Dispatch Automated Approval Email Directly via Resend (enqueue to outbox ONLY if direct send fails — prevents duplicate emails)
@@ -15487,12 +15466,15 @@ app.post('/api/admin/applications/:id/approve', verifyAdminJWT, requireSuperAdmi
           student: newStudent ? sanitizeStudentForCandidate(decryptStudent(newStudent)) : null
         });
       },
-      { ttlSeconds: 20, waitTimeoutMs: 5000, failOpenOnRedisError: true }
+      { ttlSeconds: 20, waitTimeoutMs: 5000, failOpenOnRedisError: process.env.NODE_ENV !== 'production' }
     );
   } catch (err) {
     console.error('[Admin Approve] Error:', err.message);
     if (err?.code === 'DISTRIBUTED_LOCK_TIMEOUT') {
       return res.status(409).json({ error: 'Application approval is already being processed. Please wait a moment.' });
+    }
+    if (err?.code === 'DISTRIBUTED_LOCK_UNAVAILABLE') {
+      return res.status(503).json({ error: 'Distributed lock service unavailable. Please retry shortly.' });
     }
     return res.status(500).json({ error: 'Failed to approve application.' });
   }
@@ -15913,14 +15895,6 @@ async function loadSharedKeyRotationMetadata() {
       }
     } catch (_) {}
   }
-  if (process.env.NODE_ENV !== 'production') {
-    const rotationStatePath = path.resolve('scratch/key_rotation.json');
-    if (fs.existsSync(rotationStatePath)) {
-      try {
-        return JSON.parse(fs.readFileSync(rotationStatePath, 'utf8'));
-      } catch (_) {}
-    }
-  }
   return { activeVersion: getActiveKeyVersion() || 'v1', lastRotated: Date.now() };
 }
 
@@ -16289,96 +16263,12 @@ app.get('/api/admin/audit-logs/verify', verifyAdminJWT, requireSuperAdmin, async
   }
 });
 
-// Superadmin Maintenance: Re-Sign Historical Audit Logs sequentially with Active Secret Key
-app.post('/api/admin/audit-logs/re-sign', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, async (req, res) => {
-  try {
-    const { data: logs, error } = await supabaseAdmin
-      .from('signed_audit_logs')
-      .select('*')
-      .order('created_at', { ascending: true });
-
-    if (error) throw error;
-    if (!logs || logs.length === 0) {
-      return res.json({ success: true, message: 'No records to re-sign.' });
-    }
-
-    const activeSecret = getAuditSecret();
-    let prevSig = '';
-    let prevHash = '';
-    const reSignedRecords = [];
-
-    for (let i = 0; i < logs.length; i++) {
-      const log = logs[i];
-      const logContent = {
-        event_type: log.event_type,
-        description: log.description,
-        user_id: log.user_id,
-        ip_address: log.ip_address,
-        user_agent: log.user_agent
-      };
-
-      const newSig = signLogEntry(logContent, prevSig, activeSecret);
-      const newEntryHash = computeAuditEntryHash(logContent, prevHash);
-      reSignedRecords.push({
-        id: log.id,
-        previous_signature: prevSig,
-        signature: newSig,
-        prev_hash: prevHash,
-        entry_hash: newEntryHash,
-        key_version: 'v2'
-      });
-      prevSig = newSig;
-      prevHash = newEntryHash;
-    }
-
-    // Try batch update RPC first
-    const { error: rpcErr } = await supabaseAdmin.rpc('batch_update_signed_audit_logs', {
-      records: reSignedRecords
-    });
-
-    if (rpcErr) {
-      for (const item of reSignedRecords) {
-        const { error: rowUpdateErr } = await supabaseAdmin
-          .from('signed_audit_logs')
-          .update({
-            previous_signature: item.previous_signature,
-            signature: item.signature,
-            prev_hash: item.prev_hash,
-            entry_hash: item.entry_hash,
-            key_version: item.key_version
-          })
-          .eq('id', item.id);
-        if (rowUpdateErr) {
-          return res.status(409).json({
-            error: 'Audit log records are append-only immutable in database and cannot be rewritten in place.',
-            code: 'AUDIT_LOG_IMMUTABLE',
-            details: rowUpdateErr.message
-          });
-        }
-      }
-    }
-
-    auditLogQueue.resetCache();
-    console.log(`[Audit Log Maintenance] Re-signed ${reSignedRecords.length} records successfully with active secret key.`);
-
-    const { data: updatedLogs } = await supabaseAdmin
-      .from('signed_audit_logs')
-      .select('*')
-      .order('created_at', { ascending: true });
-
-    const verification = verifyLogChainDetailed(updatedLogs || []);
-
-    return res.json({
-      success: true,
-      message: `Successfully re-signed ${reSignedRecords.length} audit logs.`,
-      isChainValid: verification.isValid,
-      verification
-    });
-  } catch (err) {
-    console.error('[Audit Log Re-Sign Error]:', err.message);
-    console.error('[Re-sign Audit Logs Error]:', err.message);
-    res.status(500).json({ error: 'Failed to re-sign audit logs.' });
-  }
+// Superadmin Maintenance: Historical Audit Log Re-Signing Strictly Disabled (Append-Only Immutability)
+app.post('/api/admin/audit-logs/re-sign', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, (req, res) => {
+  return res.status(403).json({
+    error: 'In-place audit log re-signing is strictly disabled by Aegis append-only immutability policy.',
+    code: 'AUDIT_LOG_RESIGN_DISABLED'
+  });
 });
 
 // Superadmin Maintenance: Audit Log Chain Immutability (Log Deletion & Resets Strictly Disabled)
@@ -22228,7 +22118,7 @@ app.post('/api/send-scorecard-email', verifyUserJWT, async (req, res) => {
     }
 
     let emailQueued = false;
-    if (recipientEmail && recipientEmail.includes('@') && !recipientEmail.startsWith('v1:')) {
+    if (recipientEmail && recipientEmail.includes('@') && !/^v\d+:/.test(recipientEmail)) {
       const enqueueRes = await enqueueNotification({
         supabaseAdmin,
         recipientEmail,
@@ -22429,7 +22319,7 @@ async function resolveStudentDobSafe(studentId) {
       .eq(lookupCol, cleanId)
       .maybeSingle();
     let dob = row?.date_of_birth || null;
-    if (typeof dob === 'string' && dob.startsWith('v1:')) {
+    if (typeof dob === 'string' && /^v\d+:/.test(dob)) {
       try { dob = decryptData(dob, 'student'); } catch (_) {}
     }
     return dob;

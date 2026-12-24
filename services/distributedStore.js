@@ -284,15 +284,38 @@ export function resetRedisCircuitForTests() {
   localLeases.clear();
 }
 
-export async function distributedGet(key, opts = {}) {
+export async function distributedGetWithStatus(key, opts = {}) {
   const fullKey = prefixKey(key, opts.env);
   const cfg = getRedisConfig(opts.env);
   if (cfg.configured) {
     const redisRes = await executeRedisCommand('GET', [fullKey], opts);
-    return redisRes.ok ? redisRes.result : null;
+    if (!redisRes.ok) {
+      return {
+        ok: false,
+        value: null,
+        error: redisRes.error || (redisRes.circuitOpen ? 'redis_circuit_open' : 'redis_unavailable')
+      };
+    }
+    return { ok: true, value: redisRes.result };
   }
   const localVal = localKvCache.get(fullKey);
-  return localVal === undefined ? null : localVal;
+  return { ok: true, value: localVal === undefined ? null : localVal };
+}
+
+export async function distributedGetStrict(key, opts = {}) {
+  const res = await distributedGetWithStatus(key, opts);
+  if (!res.ok) {
+    const err = new Error(`Distributed read failed: ${res.error || 'redis_unavailable'}`);
+    err.code = 'REDIS_UNAVAILABLE';
+    err.status = 503;
+    throw err;
+  }
+  return res.value;
+}
+
+export async function distributedGet(key, opts = {}) {
+  const res = await distributedGetWithStatus(key, opts);
+  return res.ok ? res.value : null;
 }
 
 export async function distributedSet(key, value, ttlSeconds = 300, opts = {}) {
@@ -541,11 +564,14 @@ export async function withDistributedLock(
     ttlSeconds = 15,
     waitTimeoutMs = 4000,
     retryDelayMs = 40,
-    failOpenOnRedisError = true,
+    failOpenOnRedisError,
     env = process.env,
     fetchImpl = fetch
   } = {}
 ) {
+  const resolvedFailOpen = failOpenOnRedisError !== undefined
+    ? Boolean(failOpenOnRedisError)
+    : String(env?.NODE_ENV || '').trim().toLowerCase() !== 'production';
   const cleanName = String(lockName || 'default').slice(0, 160);
   if (!localLockMutexTails.has(cleanName) && localLockMutexTails.size >= MAX_LOCAL_LOCK_MUTEXES) {
     const err = new Error('Local coordination lock capacity reached.');
@@ -568,7 +594,7 @@ export async function withDistributedLock(
         break;
       }
       if (lease.reason === 'redis_unavailable') {
-        if (failOpenOnRedisError) {
+        if (resolvedFailOpen) {
           break;
         }
         const err = new Error('Distributed coordination lock is temporarily unavailable.');

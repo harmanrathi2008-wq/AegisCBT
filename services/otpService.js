@@ -42,10 +42,6 @@ function getOtpHmacSecret() {
   return String(process.env.OTP_HMAC_SECRET || process.env.APP_HMAC_SECRET || process.env.SERVER_SECRET || '').trim();
 }
 
-function hashOtpLegacy(otp) {
-  return crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
-}
-
 /** Compute a domain-separated HMAC bound to the normalized recipient and purpose. */
 export function hashOtp(otp, { recipient, purpose } = {}) {
   const secret = getOtpHmacSecret();
@@ -180,8 +176,8 @@ export async function verifyOtp({
         hashOtp(cleanOtp, { recipient: cleanRecipient, purpose })
       );
     } else {
-      // Existing SHA-256 rows remain valid until their normal expiry/consumption.
-      hashMatch = safeOtpHashEqual(storedHash.toLowerCase(), hashOtpLegacy(cleanOtp));
+      // Reject unkeyed legacy OTP hashes; 10-minute OTPs must be v2 keyed HMAC digests.
+      hashMatch = false;
     }
   } catch (_) {
     hashMatch = false;

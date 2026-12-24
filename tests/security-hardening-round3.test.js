@@ -334,5 +334,5 @@ test('10. CodeQL hardening: pinned SSRF DNS guard, strict Cloudinary URL host ch
   const redacted = redactWebhookPayload(JSON.parse('{"__proto__":{"polluted":true},"constructor":"x","apiKey":"secret123"}'));
   assert.equal(redacted.apiKey, '[REDACTED]');
   assert.equal(Object.prototype.polluted, undefined);
-  assert.ok(readRel('services/cryptoService.js').includes('fs.renameSync(tmpPath, rotationStatePath)'));
+  assert.equal(readRel('services/cryptoService.js').includes('key_rotation.json'), false);
 });

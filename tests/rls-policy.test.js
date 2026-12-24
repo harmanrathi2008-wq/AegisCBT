@@ -199,3 +199,17 @@ test('RLS live role isolation: authenticated staff/admin can read active_visitor
     .insert({ event_type: 'RLS_TEST', description: 'Should fail for non-service role' });
   assert.ok(writeAuditErr, 'Staff user must not directly write signed_audit_logs via PostgREST');
 });
+
+test('RLS static audit (AUDIT-L6-003): Migration 56 restores append-only signed_audit_checkpoints, revokes clean_expired_persistent_otps, and post-27 prefixes are unique', () => {
+  const mig56 = fs.readFileSync(path.join(MIGRATIONS_DIR, '56_audit_checkpoints_and_otp_cleanup_lockdown.sql'), 'utf8');
+  assert.match(mig56, /FOR\s+INSERT\s+TO\s+service_role/i);
+  assert.match(mig56, /FOR\s+SELECT\s+TO\s+service_role/i);
+  assert.match(mig56, /REVOKE\s+UPDATE,\s*DELETE,\s*TRUNCATE\s+ON\s+TABLE\s+public\.signed_audit_checkpoints/i);
+  assert.match(mig56, /REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.clean_expired_persistent_otps\(\)\s+FROM\s+PUBLIC,\s*anon,\s*authenticated/i);
+
+  const post27Prefixes = fs.readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .map((f) => f.match(/^(\d+)_/)?.[1])
+    .filter((p) => p && Number(p) >= 28);
+  assert.equal(new Set(post27Prefixes).size, post27Prefixes.length, 'Post-27 migrations must use strictly unique numeric prefixes');
+});

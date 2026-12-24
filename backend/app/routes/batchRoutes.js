@@ -423,7 +423,7 @@ export function createBatchRoutes(deps) {
           resolved &&
           resolved.length <= 254 &&
           /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(resolved) &&
-          !resolved.startsWith('v1:')
+          !/^v\d+:/.test(resolved)
         ) {
           emailSet.add(resolved);
         }

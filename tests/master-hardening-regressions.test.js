@@ -44,7 +44,7 @@ test('backup manifest HMAC, admin-secret stripping, and extra-table rejection ar
   }
 });
 
-test('OTP hashes are keyed and recipient/purpose separated; legacy rows remain consumable', async () => {
+test('OTP hashes are keyed and recipient/purpose separated; legacy unkeyed SHA-256 rows are rejected (AUDIT-L7-005)', async () => {
   const priorSecret = process.env.OTP_HMAC_SECRET;
   process.env.OTP_HMAC_SECRET = 'unit-test-otp-key';
   try {
@@ -62,6 +62,7 @@ test('OTP hashes are keyed and recipient/purpose separated; legacy rows remain c
       attempts: 0
     };
     const fakeSupabase = {
+      rpc: async () => ({ data: 1, error: null }),
       from() {
         return Object.assign({
           operation: 'select',
@@ -76,11 +77,42 @@ test('OTP hashes are keyed and recipient/purpose separated; legacy rows remain c
         });
       }
     };
-    const verified = await verifyOtp({
+    const rejected = await verifyOtp({
       supabase: fakeSupabase,
       recipient: legacyRecord.email,
       purpose: legacyRecord.purpose,
       otp: legacyOtp
+    });
+    assert.equal(rejected.success, false, 'Legacy unsalted SHA-256 OTP hashes must be rejected');
+
+    const v2Record = {
+      id: 'otp-2',
+      email: 'student@example.edu',
+      purpose: 'STUDENT_LOGIN',
+      otp_hash: hashOtp('123456', { recipient: 'student@example.edu', purpose: 'STUDENT_LOGIN' }),
+      attempts: 0
+    };
+    const v2Supabase = {
+      rpc: async () => ({ data: 1, error: null }),
+      from() {
+        return Object.assign({
+          operation: 'select',
+          select() { return this; },
+          eq() { return this; },
+          gt() { return this; },
+          order() { return this; },
+          limit() { return this; },
+          maybeSingle: async () => ({ data: v2Record, error: null }),
+          delete() { this.operation = 'delete'; return this; },
+          then(resolve) { resolve({ data: this.operation === 'delete' ? [{ id: v2Record.id }] : [], error: null }); return this; }
+        });
+      }
+    };
+    const verified = await verifyOtp({
+      supabase: v2Supabase,
+      recipient: v2Record.email,
+      purpose: v2Record.purpose,
+      otp: '123456'
     });
     assert.equal(verified.success, true);
   } finally {

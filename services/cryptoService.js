@@ -1,7 +1,5 @@
 import crypto from 'crypto';
 import argon2 from 'argon2';
-import fs from 'fs';
-import path from 'path';
 import { createBoundedConcurrencyLimiter } from './securityUtils.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -19,25 +17,154 @@ function getEphemeralProcessSecret(slot) {
   return ephemeralProcessSecrets.get(slot);
 }
 
-// Load or derive encryption keys safely (ensure exactly 256 bits / 32 bytes via SHA-256)
-const deriveKey = (rawKey, envVarName) => {
-  if (rawKey && typeof rawKey === 'string' && rawKey.trim() !== '') {
-    return crypto.createHash('sha256').update(rawKey.trim()).digest();
+const KEY_HKDF_SALT = Buffer.from('AegisCBT:FieldEncryptionKey:v2', 'utf8');
+
+function timingSafeHexEqual(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  const a = Buffer.from(left, 'utf8');
+  const b = Buffer.from(right, 'utf8');
+  if (a.length !== b.length) {
+    crypto.timingSafeEqual(a, a);
+    return false;
   }
-  if (process.env[envVarName] && process.env[envVarName].trim() !== '') {
-    return crypto.createHash('sha256').update(process.env[envVarName].trim()).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Derive 256-bit domain-separated encryption keys via HKDF-SHA256
+const deriveKey = (rawKey, envVarName) => {
+  const explicit = rawKey && typeof rawKey === 'string' && rawKey.trim() !== ''
+    ? rawKey.trim()
+    : (process.env[envVarName] && process.env[envVarName].trim() !== '' ? process.env[envVarName].trim() : '');
+  if (explicit) {
+    return Buffer.from(
+      crypto.hkdfSync(
+        'sha256',
+        Buffer.from(explicit, 'utf8'),
+        KEY_HKDF_SALT,
+        Buffer.from(`hrta:hkdf:field:${envVarName}`, 'utf8'),
+        32
+      )
+    );
   }
   const masterFallback = (process.env.STUDENT_DATA_ENCRYPTION_KEY || process.env.DATA_ENCRYPTION_KEY || '').trim();
   if (masterFallback.length >= 16) {
-    return crypto.createHmac('sha256', masterFallback).update(`hrta:domain:${envVarName}`).digest();
+    return Buffer.from(
+      crypto.hkdfSync(
+        'sha256',
+        Buffer.from(masterFallback, 'utf8'),
+        KEY_HKDF_SALT,
+        Buffer.from(`hrta:domain:${envVarName}`, 'utf8'),
+        32
+      )
+    );
   }
   if (isProduction) {
     throw new Error(`[CRITICAL SECURITY CONFIGURATION] Mandatory production key ${envVarName} (or STUDENT_DATA_ENCRYPTION_KEY) is missing.`);
   }
   // In development/test mode only: use SUPER_ADMIN_SECRET or per-process CSPRNG seed (never a static hardcoded string)
   const devSeed = (process.env.SUPER_ADMIN_SECRET || '').trim() || getEphemeralProcessSecret(`key:${envVarName}`);
-  return crypto.createHash('sha256').update(devSeed).digest();
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(devSeed, 'utf8'),
+      KEY_HKDF_SALT,
+      Buffer.from(`hrta:dev:${envVarName}`, 'utf8'),
+      32
+    )
+  );
 };
+
+// Legacy SHA-256 derivation read-only lookup for backward decryption of historical pre-HKDF v1 ciphertexts
+function deriveLegacySha256Key(envVarName) {
+  const explicit = process.env[envVarName] && process.env[envVarName].trim() !== ''
+    ? process.env[envVarName].trim()
+    : '';
+  if (explicit) {
+    return crypto.createHash('sha256').update(explicit).digest();
+  }
+  const masterFallback = (process.env.STUDENT_DATA_ENCRYPTION_KEY || process.env.DATA_ENCRYPTION_KEY || '').trim();
+  if (masterFallback.length >= 16) {
+    return crypto.createHmac('sha256', masterFallback).update(`hrta:domain:${envVarName}`).digest();
+  }
+  return null;
+}
+
+const legacySha256V1Keys = {
+  student: deriveLegacySha256Key('STUDENT_DATA_KEY'),
+  exam: deriveLegacySha256Key('EXAM_KEY'),
+  payment: deriveLegacySha256Key('PAYMENT_KEY'),
+  video: deriveLegacySha256Key('VIDEO_KEY'),
+  session: deriveLegacySha256Key('SESSION_KEY'),
+};
+
+export function validateProductionSecrets(env = process.env) {
+  if (String(env?.NODE_ENV || '').trim() !== 'production') return { valid: true };
+
+  const mandatory = [
+    'SUPER_ADMIN_SECRET',
+    'JWT_SECRET',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'SERVER_SECRET',
+    'AUDIT_SECRET',
+    'APP_HMAC_SECRET',
+    'EXAM_SESSION_SECRET',
+    'OTP_HMAC_SECRET',
+    ...(String(env.REQUIRE_CLOUDFLARE_ORIGIN_LOCK || '').toLowerCase() === 'true'
+      ? ['CLOUDFLARE_SECRET_TOKEN']
+      : [])
+  ];
+  const missing = mandatory.filter((k) => !env[k] || String(env[k]).trim() === '');
+  const dataEncKey = String(env.DATA_ENCRYPTION_KEY || env.STUDENT_DATA_ENCRYPTION_KEY || '').trim();
+  if (!dataEncKey) {
+    missing.push('DATA_ENCRYPTION_KEY');
+  }
+  if (missing.length > 0) {
+    throw new Error(`[CRITICAL SECURITY CONFIGURATION] Server failed to start. Mandatory production secrets missing: ${missing.join(', ')}`);
+  }
+
+  const isWeak = (val) => {
+    const trimmed = String(val || '').trim();
+    const lower = trimmed.toLowerCase();
+    return (
+      trimmed.length < 32 ||
+      trimmed === 'hrta_dev_super_admin_secret_2026' ||
+      lower.startsWith('hrta_dev_') ||
+      lower.startsWith('your_') ||
+      lower.startsWith('changeme') ||
+      lower.startsWith('test_') ||
+      lower.startsWith('default_') ||
+      lower.includes('placeholder')
+    );
+  };
+
+  const cryptoNames = [
+    'SUPER_ADMIN_SECRET',
+    'JWT_SECRET',
+    'SERVER_SECRET',
+    'AUDIT_SECRET',
+    'APP_HMAC_SECRET',
+    'EXAM_SESSION_SECRET',
+    'OTP_HMAC_SECRET'
+  ];
+  for (const name of cryptoNames) {
+    if (isWeak(env[name])) {
+      throw new Error(`[CRITICAL SECURITY CONFIGURATION] ${name} in production must be a high-entropy secret (>=32 chars) and cannot use development placeholders.`);
+    }
+  }
+  if (isWeak(dataEncKey)) {
+    throw new Error('[CRITICAL SECURITY CONFIGURATION] DATA_ENCRYPTION_KEY in production must be a high-entropy secret (>=32 chars) and cannot use development placeholders.');
+  }
+
+  const distinctValues = [
+    ...cryptoNames.map((k) => String(env[k]).trim()),
+    dataEncKey
+  ];
+  if (new Set(distinctValues).size !== distinctValues.length) {
+    throw new Error('[CRITICAL SECURITY CONFIGURATION] Production cryptographic secrets (SUPER_ADMIN_SECRET, JWT_SECRET, SERVER_SECRET, AUDIT_SECRET, APP_HMAC_SECRET, EXAM_SESSION_SECRET, OTP_HMAC_SECRET, DATA_ENCRYPTION_KEY) must all be distinct.');
+  }
+
+  return { valid: true };
+}
 
 // We support 5 separate encryption keys for different data domains
 const keys = {
@@ -84,17 +211,13 @@ const getServerPepper = () => getSecret('SERVER_SECRET', 'server_secret');
 // In-memory key rotation version mapping
 let activeVersion = 'v1';
 
-// Load persistent rotation state from environment / secrets manager or local storage (SEC-11)
-const rotationStatePath = path.resolve('scratch/key_rotation.json');
+// Load active rotation metadata strictly from environment / KMS (never from disk files)
 try {
   let data = null;
   if (process.env.ENCRYPTION_KEY_ROTATION_STATE) {
     try {
       data = JSON.parse(process.env.ENCRYPTION_KEY_ROTATION_STATE);
     } catch (_) {}
-  }
-  if (!data && fs.existsSync(rotationStatePath)) {
-    data = JSON.parse(fs.readFileSync(rotationStatePath, 'utf8'));
   }
   if (data) {
     if (data.activeVersion) {
@@ -141,8 +264,8 @@ export async function verifyPassword(hashedPassword, password) {
   }
 }
 
-// 2. Multi-Key AES-256-GCM Encryption
-export function encryptData(text, category) {
+// 2. Multi-Key AES-256-GCM Encryption (supports v2 AAD context binding)
+export function encryptData(text, category, opts = {}) {
   if (!text) return '';
   const keyMap = keys[activeVersion];
   if (!keyMap || !keyMap[category]) {
@@ -152,31 +275,59 @@ export function encryptData(text, category) {
   const key = keyMap[category];
   const iv = crypto.randomBytes(12); // 12-byte initialization vector
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  
-  let encrypted = cipher.update(text, 'utf8', 'hex');
+  const aad = typeof opts === 'string' ? opts : (opts?.aad ? String(opts.aad) : '');
+  if (aad) {
+    cipher.setAAD(Buffer.from(aad, 'utf8'));
+  }
+
+  let encrypted = cipher.update(String(text), 'utf8', 'hex');
   encrypted += cipher.final('hex');
   const authTag = cipher.getAuthTag().toString('hex');
-  
-  // Format: v<version>:<iv_hex>:<ciphertext_hex>:<auth_tag_hex>
+
+  if (aad) {
+    // Format: v2:<keyVersion>:<iv_hex>:<ciphertext_hex>:<auth_tag_hex>
+    return `v2:${activeVersion}:${iv.toString('hex')}:${encrypted}:${authTag}`;
+  }
+  // Legacy format without AAD: <keyVersion>:<iv_hex>:<ciphertext_hex>:<auth_tag_hex>
   return `${activeVersion}:${iv.toString('hex')}:${encrypted}:${authTag}`;
 }
 
-export function decryptData(encryptedData, category) {
+export function decryptData(encryptedData, category, opts = {}) {
   if (!encryptedData) return '';
   if (typeof encryptedData !== 'string') {
     throw new Error('Decryption failed: expected string payload.');
   }
 
-  // Encrypted envelopes start with "v<digits>:" or any registered rotated key version prefix
+  // Encrypted envelopes start with "v<digits>:" (or registered rotated version)
   const colonIdx = encryptedData.indexOf(':');
   const candidateVer = colonIdx > 0 ? encryptedData.slice(0, colonIdx) : '';
   const looksEncrypted = /^v\d+$/.test(candidateVer) || (candidateVer !== '' && Boolean(keys[candidateVer]));
   if (!looksEncrypted) {
-    // Legacy plaintext compatibility (historical unencrypted columns)
+    const allowLegacyPlaintext = opts?.allowLegacyPlaintext !== undefined
+      ? Boolean(opts.allowLegacyPlaintext)
+      : (process.env.ALLOW_LEGACY_PLAINTEXT_DECRYPT !== undefined
+          ? String(process.env.ALLOW_LEGACY_PLAINTEXT_DECRYPT).toLowerCase() === 'true'
+          : process.env.NODE_ENV !== 'production');
+    if (!allowLegacyPlaintext) {
+      throw new Error('Decryption failed: unencrypted plaintext payload rejected (legacy plaintext passthrough is disabled).');
+    }
     return encryptedData;
   }
 
   const parts = encryptedData.split(':');
+  if (parts.length === 5 && parts[0] === 'v2') {
+    const [, keyVer, ivHex, ciphertextHex, authTagHex] = parts;
+    const keyMap = keys[keyVer];
+    if (!keyMap || !keyMap[category]) {
+      throw new Error(`Decryption failed: unknown key version "${keyVer}" or invalid category "${category}".`);
+    }
+    const aad = typeof opts === 'string' ? opts : (opts?.aad ? String(opts.aad) : '');
+    if (!aad) {
+      throw new Error('Decryption failed: AAD context is required for v2 encrypted payload.');
+    }
+    return decryptRaw(ciphertextHex, keyMap[category], ivHex, authTagHex, aad);
+  }
+
   if (parts.length !== 4 || !parts[1] || !parts[3]) {
     throw new Error('Decryption failed: malformed encrypted payload.');
   }
@@ -187,10 +338,17 @@ export function decryptData(encryptedData, category) {
     throw new Error(`Decryption failed: unknown key version "${version}" or invalid category "${category}".`);
   }
 
-  return decryptRaw(ciphertextHex, keyMap[category], ivHex, authTagHex);
+  try {
+    return decryptRaw(ciphertextHex, keyMap[category], ivHex, authTagHex, '');
+  } catch (err) {
+    if (version === 'v1' && legacySha256V1Keys[category]) {
+      return decryptRaw(ciphertextHex, legacySha256V1Keys[category], ivHex, authTagHex, '');
+    }
+    throw err;
+  }
 }
 
-function decryptRaw(ciphertextHex, key, ivHex, authTagHex) {
+function decryptRaw(ciphertextHex, key, ivHex, authTagHex, aad = '') {
   try {
     const iv = Buffer.from(String(ivHex || ''), 'hex');
     const authTag = Buffer.from(String(authTagHex || ''), 'hex');
@@ -198,8 +356,11 @@ function decryptRaw(ciphertextHex, key, ivHex, authTagHex) {
       return null;
     }
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    if (aad) {
+      decipher.setAAD(Buffer.from(String(aad), 'utf8'));
+    }
     decipher.setAuthTag(authTag);
-    
+
     let decrypted = decipher.update(ciphertextHex, 'hex', 'utf8');
     decrypted += decipher.final('utf8');
     return decrypted;
@@ -288,11 +449,11 @@ export function verifyLogChainDetailed(logs, options = {}) {
   const firstLog = sortedLogs[0];
   if (options.requireGenesis !== false) {
     const signatureGenesisMismatch = options.expectedAnchorSignature !== undefined
-      ? (firstLog.previous_signature || '') !== options.expectedAnchorSignature
+      ? !timingSafeHexEqual(firstLog.previous_signature || '', String(options.expectedAnchorSignature || ''))
       : (firstLog.previous_signature || '') !== '';
     const hashGenesisMismatch = Boolean(firstLog.entry_hash) && (
       options.expectedAnchorHash !== undefined
-        ? (firstLog.prev_hash || '') !== options.expectedAnchorHash
+        ? !timingSafeHexEqual(firstLog.prev_hash || '', String(options.expectedAnchorHash || ''))
         : (firstLog.prev_hash || '') !== ''
     );
     if (signatureGenesisMismatch) {
@@ -324,7 +485,7 @@ export function verifyLogChainDetailed(logs, options = {}) {
     let logHashOk = true;
 
     // 1. Verify previous_signature matches expected previous signature
-    if (i > 0 && log.previous_signature !== expectedPrevSignature) {
+    if (i > 0 && !timingSafeHexEqual(String(log.previous_signature || ''), String(expectedPrevSignature || ''))) {
       refMismatches++;
       logRefOk = false;
       if (firstFailedIndex === -1) firstFailedIndex = i;
@@ -332,26 +493,26 @@ export function verifyLogChainDetailed(logs, options = {}) {
 
     // 2. Verify secret-independent SHA-256 hash chain when entry_hash is present
     if (log.entry_hash) {
-      if (i > 0 && (log.prev_hash || '') !== expectedPrevHash) {
+      if (i > 0 && !timingSafeHexEqual(String(log.prev_hash || ''), String(expectedPrevHash || ''))) {
         hashMismatches++;
         logHashOk = false;
         if (firstFailedIndex === -1) firstFailedIndex = i;
       }
       const computedHash = computeAuditEntryHash(logContent, log.prev_hash || '');
-      if (log.entry_hash !== computedHash) {
+      if (!timingSafeHexEqual(String(log.entry_hash || ''), computedHash)) {
         hashMismatches++;
         logHashOk = false;
         if (firstFailedIndex === -1) firstFailedIndex = i;
       }
     }
 
-    // 3. Verify HMAC signature matches computed signature using active secret
+    // 3. Verify HMAC signature matches computed signature using constant-time comparison
     const computedSignature = verifyHmac ? signLogEntry(logContent, log.previous_signature || '', activeSecret) : null;
-    if (verifyHmac && log.signature !== computedSignature) {
+    if (verifyHmac && !timingSafeHexEqual(String(log.signature || ''), String(computedSignature || ''))) {
       let matchesHistorical = false;
       if (previousSecret) {
         const histSignature = signLogEntry(logContent, log.previous_signature || '', previousSecret);
-        if (log.signature === histSignature) {
+        if (timingSafeHexEqual(String(log.signature || ''), histSignature)) {
           matchesHistorical = true;
         }
       }
@@ -401,8 +562,8 @@ export function verifyLogChainDetailed(logs, options = {}) {
   };
 }
 
-// 4. Key Rotation Functionality
-export function rotateEncryptionKeys(newVersion, newKeys, { persistToDisk = !isProduction } = {}) {
+// 4. Key Rotation Functionality (in-memory only; production persistence requires KMS/secrets manager)
+export function rotateEncryptionKeys(newVersion, newKeys) {
   if (isProduction && process.env.ALLOW_EPHEMERAL_KEY_ROTATION !== 'true') {
     const err = new Error(
       'In-process ephemeral key rotation is disabled in production to prevent permanent data loss across container restarts and horizontal replicas. Rotate versioned keys via ENCRYPTION_KEY_ROTATION_STATE in your secrets manager/KMS.'
@@ -412,7 +573,7 @@ export function rotateEncryptionKeys(newVersion, newKeys, { persistToDisk = !isP
     throw err;
   }
 
-  // Dynamically load new keys into memory
+  // Dynamically load new keys into memory without writing plaintext keys to local disk
   keys[newVersion] = {
     student: deriveKey(newKeys?.student, 'STUDENT_DATA_KEY'),
     exam: deriveKey(newKeys?.exam, 'EXAM_KEY'),
@@ -422,30 +583,6 @@ export function rotateEncryptionKeys(newVersion, newKeys, { persistToDisk = !isP
   };
 
   activeVersion = newVersion;
-
-  if (persistToDisk) {
-    try {
-      let existingVersions = {};
-      if (fs.existsSync(rotationStatePath)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(rotationStatePath, 'utf8'));
-          existingVersions = parsed.versions || {};
-        } catch (_) {}
-      }
-      existingVersions[newVersion] = newKeys;
-      const dir = path.dirname(rotationStatePath);
-      fs.mkdirSync(dir, { recursive: true });
-      const tmpPath = `${rotationStatePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-      fs.writeFileSync(
-        tmpPath,
-        JSON.stringify({ activeVersion, lastRotated: Date.now(), versions: existingVersions }, null, 2),
-        { encoding: 'utf8', mode: 0o600 }
-      );
-      fs.renameSync(tmpPath, rotationStatePath);
-    } catch (err) {
-      console.error("Failed to write updated key rotation state:", err);
-    }
-  }
 }
 
 export function getActiveKeyVersion() {
@@ -453,34 +590,6 @@ export function getActiveKeyVersion() {
 }
 
 export function checkAutoKeyRotation() {
-  try {
-    if (isProduction && !process.env.ENCRYPTION_KEY_ROTATION_STATE) {
-      // In containerized cloud deployments, scratch/ is ephemeral.
-      // Automated key rotation requires persistent secrets management to prevent data loss.
-      return;
-    }
-    if (!fs.existsSync(rotationStatePath)) return;
-    const data = JSON.parse(fs.readFileSync(rotationStatePath, 'utf8'));
-    const daysElapsed = (Date.now() - data.lastRotated) / (1000 * 60 * 60 * 24);
-    
-    if (daysElapsed >= 120) {
-      console.log(`[Auto Key Rotation] Key rotation window reached (${Math.floor(daysElapsed)} days elapsed). Performing automatic rotation.`);
-      
-      const newVersion = `v${parseInt(activeVersion.replace('v', '')) + 1}`;
-      // Generate new keys dynamically from random bytes
-      const randomSeed = () => crypto.randomBytes(32).toString('hex');
-      
-      rotateEncryptionKeys(newVersion, {
-        student: randomSeed(),
-        exam: randomSeed(),
-        payment: randomSeed(),
-        video: randomSeed(),
-        session: randomSeed()
-      });
-      
-      console.log(`[Auto Key Rotation] Keys successfully rotated to version ${newVersion}`);
-    }
-  } catch (err) {
-    console.error("Error during automatic key rotation check:", err);
-  }
+  // Automated filesystem-backed key rotation is retired in favor of external KMS / ENCRYPTION_KEY_ROTATION_STATE.
+  return;
 }

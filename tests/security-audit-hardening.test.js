@@ -765,7 +765,7 @@ test('12. Round 3 Audit: Payment identity/fail-closed activation, webhook events
   const aiRoutesSrc = fs.readFileSync(path.resolve('backend/app/routes/aiRoutes.js'), 'utf8');
   assert.match(aiRoutesSrc, /computeAiEmailBlindHash/);
   assert.match(aiRoutesSrc, /\.eq\('email_blind_hash',\s*blindHash\)/);
-  assert.match(aiRoutesSrc, /query\s*=\s*query\.gt\('id',\s*cursorId\)/);
+  assert.doesNotMatch(aiRoutesSrc, /maxPages\s*=\s*200/);
   assert.match(aiRoutesSrc, /escapeHtml\(process\.env\.ORG_NAME/);
 
   const batchRoutesSrc = fs.readFileSync(path.resolve('backend/app/routes/batchRoutes.js'), 'utf8');
