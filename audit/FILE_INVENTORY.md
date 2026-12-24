@@ -66,21 +66,21 @@
 | `android/gradlew.bat` | 95 | G | PENDING | — | — | |
 | `android/settings.gradle` | 5 | G | PENDING | — | — | |
 | `android/variables.gradle` | 16 | G | PENDING | — | — | |
-| `backend/app/config/index.js` | 77 | D | PENDING | — | — | |
-| `backend/app/config/turso.js` | 238 | D | PENDING | — | — | |
-| `backend/app/routes/adminExportWebhookImportRoutes.js` | 413 | D | PENDING | — | — | |
-| `backend/app/routes/adminTelemetryRoutes.js` | 555 | D | PENDING | — | — | |
-| `backend/app/routes/aiRoutes.js` | 2329 | D | PENDING | — | — | |
-| `backend/app/routes/batchRoutes.js` | 888 | D | PENDING | — | — | |
-| `backend/app/routes/paymentRoutes.js` | 974 | D | PENDING | — | — | |
-| `backend/app/routes/paymentWebhookAdminRoutes.js` | 999 | D | PENDING | — | — | |
-| `backend/app/routes/proctoringRoutes.js` | 1719 | D | PENDING | — | — | |
-| `backend/app/routes/superAdminRoutes.js` | 382 | D | PENDING | — | — | |
-| `backend/app/services/ai/aiQuotaService.js` | 663 | D | PENDING | — | — | |
-| `backend/app/services/ai/aiService.js` | 855 | D | PENDING | — | — | |
-| `backend/app/services/ai/tursoService.js` | 659 | D | PENDING | — | — | |
-| `backend/app/services/paymentFlowService.js` | 536 | D | PENDING | — | — | |
-| `backend/app/services/proctoring/proctoringService.js` | 302 | D | PENDING | — | — | |
+| `backend/app/config/index.js` | 77 | D | AUDITED | — | — | Central config; fails on missing prod secrets if `STRICT_STARTUP=true`. |
+| `backend/app/config/turso.js` | 238 | D | AUDITED | — | — | Turso libSQL client + schema setup; local file fallback disabled in production. |
+| `backend/app/routes/adminExportWebhookImportRoutes.js` | 413 | D | AUDITED | — | — | Superadmin export/webhook/bulk import routes; bounded & CSV-escaped. |
+| `backend/app/routes/adminTelemetryRoutes.js` | 555 | D | AUDITED | AEGIS-031 | — | Runtime `ReferenceError`: `supabaseBucketsError` used at line 538 without declaration. |
+| `backend/app/routes/aiRoutes.js` | 2329 | D | AUDITED | — | — | AI quota, Turso convs, Turnstile replay guard, Cloudinary ownership & exam-shield. |
+| `backend/app/routes/batchRoutes.js` | 888 | D | AUDITED | — | — | Batch CRUD & enrollment; paid batch passcode bypass blocked cleanly. |
+| `backend/app/routes/paymentRoutes.js` | 974 | D | AUDITED | — | — | Checkout, S2S verify, reconcile, IDOR checks & distributed checkout locks. |
+| `backend/app/routes/paymentWebhookAdminRoutes.js` | 999 | D | AUDITED | — | — | Raw-bytes HMAC webhooks + ledger replay protection + voucher admin. |
+| `backend/app/routes/proctoringRoutes.js` | 1719 | D | AUDITED | — | — | Nonce telemetry, human review queue, collusion leads, retention & LiveKit webhooks. |
+| `backend/app/routes/superAdminRoutes.js` | 382 | D | AUDITED | — | — | Superadmin stats/analytics/assignments/profile; UUID/HTTPS validated. |
+| `backend/app/services/ai/aiQuotaService.js` | 663 | D | AUDITED | — | — | Deterministic IST quota resolution & Redis/RAM concurrency guards. |
+| `backend/app/services/ai/aiService.js` | 855 | D | AUDITED | — | — | Groq-only router, backoff/decommission handling & report sanitization. |
+| `backend/app/services/ai/tursoService.js` | 659 | D | AUDITED | — | — | Parameterized LibSQL queries & Cloudinary asset ownership checks. |
+| `backend/app/services/paymentFlowService.js` | 536 | D | AUDITED | — | — | Atomic voucher slot reserve/release, enrollment activation & revocation. |
+| `backend/app/services/proctoring/proctoringService.js` | 302 | D | AUDITED | — | — | Event normalization, human-review risk math (no auto-DQ). |
 | `capacitor.config.json` | 9 | G | PENDING | — | — | |
 | `docker-compose.yml` | 21 | G | PENDING | — | — | |
 | `docs/COTURN_DEPLOYMENT.md` | 206 | G | PENDING | — | — | |
@@ -98,25 +98,25 @@
 | `docs/design-research/TEMPLATE-CATALOG.md` | 16 | G | PENDING | — | — | |
 | `index.html` | 94 | G | PENDING | — | — | |
 | `jsconfig.json` | 16 | G | PENDING | — | — | |
-| `middleware/advancedRateLimiter.js` | 221 | B | PENDING | — | — | |
-| `middleware/aiAnomalyShield.js` | 190 | B | PENDING | — | — | |
-| `middleware/blockManager.js` | 481 | B | PENDING | — | — | |
-| `middleware/canaryShield.js` | 153 | B | PENDING | — | — | |
-| `middleware/cloudflareHeaderShield.js` | 187 | B | PENDING | — | — | |
-| `middleware/cloudflareTokenValidation.js` | 88 | B | PENDING | — | — | |
-| `middleware/dlpEgressShield.js` | 503 | B | PENDING | — | — | |
-| `middleware/errorTemplates.js` | 544 | B | PENDING | — | — | |
-| `middleware/firewall.js` | 179 | B | PENDING | — | — | |
-| `middleware/idsWatcher.js` | 146 | B | PENDING | — | — | |
-| `middleware/inputSanitizer.js` | 189 | B | PENDING | — | — | |
-| `middleware/inspectionEngine.js` | 542 | B | PENDING | — | — | |
-| `middleware/originValidation.js` | 72 | B | PENDING | — | — | |
-| `middleware/probingProtection.js` | 44 | B | PENDING | — | — | |
-| `middleware/proctoringNonceMiddleware.js` | 669 | B | PENDING | — | — | |
-| `middleware/rateLimiters.js` | 393 | B | PENDING | — | — | |
-| `middleware/securityHeaders.js` | 292 | B | PENDING | — | — | |
-| `middleware/stealthRouter.js` | 124 | B | PENDING | — | — | |
-| `middleware/validator.js` | 16 | B | PENDING | — | — | |
+| `middleware/advancedRateLimiter.js` | 221 | B | AUDITED | — | — | Read lines 1..220 (EOF). |
+| `middleware/aiAnomalyShield.js` | 190 | B | AUDITED | AEGIS-021 | — | Read lines 1..189 (EOF). |
+| `middleware/blockManager.js` | 481 | B | AUDITED | — | — | Read lines 1..480 (EOF). |
+| `middleware/canaryShield.js` | 153 | B | AUDITED | — | — | Read lines 1..152 (EOF). |
+| `middleware/cloudflareHeaderShield.js` | 187 | B | AUDITED | — | — | Read lines 1..186 (EOF). |
+| `middleware/cloudflareTokenValidation.js` | 88 | B | AUDITED | — | — | Read lines 1..87 (EOF). |
+| `middleware/dlpEgressShield.js` | 503 | B | AUDITED | AEGIS-022 | — | Read lines 1..502 (EOF). |
+| `middleware/errorTemplates.js` | 544 | B | AUDITED | — | — | Read lines 1..543 (EOF). |
+| `middleware/firewall.js` | 179 | B | AUDITED | — | — | Read lines 1..178 (EOF). |
+| `middleware/idsWatcher.js` | 146 | B | AUDITED | — | — | Read lines 1..145 (EOF). |
+| `middleware/inputSanitizer.js` | 189 | B | AUDITED | AEGIS-023 | — | Read lines 1..188 (EOF). |
+| `middleware/inspectionEngine.js` | 542 | B | AUDITED | AEGIS-024 | — | Read lines 1..541 (EOF). |
+| `middleware/originValidation.js` | 72 | B | AUDITED | — | — | Read lines 1..71 (EOF). |
+| `middleware/probingProtection.js` | 44 | B | AUDITED | — | — | Read lines 1..43 (EOF). |
+| `middleware/proctoringNonceMiddleware.js` | 669 | B | AUDITED | AEGIS-025 | — | Read lines 1..668 (EOF). |
+| `middleware/rateLimiters.js` | 393 | B | AUDITED | AEGIS-026 | — | Read lines 1..392 (EOF). |
+| `middleware/securityHeaders.js` | 292 | B | AUDITED | — | — | Read lines 1..291 (EOF). |
+| `middleware/stealthRouter.js` | 124 | B | AUDITED | — | — | Read lines 1..123 (EOF). |
+| `middleware/validator.js` | 16 | B | AUDITED | — | — | Read lines 1..15 (EOF). |
 | `package.json` | 100 | G | PENDING | — | — | |
 | `postcss.config.js` | 7 | G | PENDING | — | — | |
 | `public/assets/brand/aegis-blue-field.svg` | 57 | G | PENDING | — | — | |
@@ -136,36 +136,36 @@
 | `scripts/verify-ambient-visual.mjs` | 129 | G | PENDING | — | — | |
 | `scripts/verify-audit-chain.js` | 125 | G | PENDING | — | — | |
 | `server.js` | 22043 | A | AUDITED | AEGIS-001..AEGIS-020 | — | Full sequential read lines 1..22042 (EOF). |
-| `services/academicAnalyticsService.js` | 300 | C | PENDING | — | — | |
-| `services/accessPolicyService.js` | 389 | C | PENDING | — | — | |
-| `services/aegisSecurityEngine.js` | 399 | C | PENDING | — | — | |
-| `services/aiThreatConsensus.js` | 227 | C | PENDING | — | — | |
-| `services/aiThreatPredictor.js` | 401 | C | PENDING | — | — | |
-| `services/auditLogQueue.js` | 341 | C | PENDING | — | — | |
-| `services/backupExportService.js` | 265 | C | PENDING | — | — | |
-| `services/brandingService.js` | 127 | C | PENDING | — | — | |
-| `services/bulkImportService.js` | 318 | C | PENDING | — | — | |
-| `services/cloudflareEdgeSync.js` | 176 | C | PENDING | — | — | |
-| `services/cryptoService.js` | 484 | C | PENDING | — | — | |
-| `services/distributedStore.js` | 679 | C | PENDING | — | — | |
-| `services/evidenceRetentionService.js` | 538 | C | PENDING | — | — | |
-| `services/examAccessFallback.js` | 10 | C | PENDING | — | — | |
-| `services/examIntegrityService.js` | 1093 | C | PENDING | — | — | |
-| `services/liveExamOpsService.js` | 141 | C | PENDING | — | — | |
-| `services/natAwareRateLimit.js` | 170 | C | PENDING | — | — | |
-| `services/notificationOutboxService.js` | 498 | C | PENDING | — | — | |
-| `services/otpService.js` | 254 | C | PENDING | — | — | |
-| `services/outboundWebhookService.js` | 604 | C | PENDING | — | — | |
-| `services/paymentService.js` | 1039 | C | PENDING | — | — | |
-| `services/paymentTelemetryService.js` | 768 | C | PENDING | — | — | |
-| `services/rateLimiterService.js` | 361 | C | PENDING | — | — | |
-| `services/resilienceService.js` | 306 | C | PENDING | — | — | |
-| `services/securityDbClient.js` | 308 | C | PENDING | — | — | |
-| `services/securityEventQueue.js` | 157 | C | PENDING | — | — | |
-| `services/securityHardeningHelpers.js` | 1246 | C | PENDING | — | — | |
-| `services/securityUtils.js` | 1336 | C | PENDING | — | — | |
-| `services/soarEngine.js` | 344 | C | PENDING | — | — | |
-| `services/threatScorer.js` | 83 | C | PENDING | — | — | |
+| `services/academicAnalyticsService.js` | 300 | C | AUDITED | — | — | Clean math & tie-aware ranking/percentiles/streaks. |
+| `services/accessPolicyService.js` | 389 | C | AUDITED | — | — | Clean policy cascade, bounded caches & `sanitizeForLog`. |
+| `services/aegisSecurityEngine.js` | 399 | C | AUDITED | — | — | Clean progressive jail & geo-fence spoofing check. |
+| `services/aiThreatConsensus.js` | 227 | C | AUDITED | — | — | Clean multi-pass verdict reconciliation. |
+| `services/aiThreatPredictor.js` | 401 | C | AUDITED | — | — | Clean bounded behavioral predictor. |
+| `services/auditLogQueue.js` | 341 | C | AUDITED | — | — | Clean atomic audit batch + lock + WORM webhook; dead assign on line 217. |
+| `services/backupExportService.js` | 265 | C | AUDITED | — | — | Clean CSV formula escaping & HMAC manifest verify. |
+| `services/brandingService.js` | 127 | C | AUDITED | — | — | Clean `sanitizeBrandUrl` & `sanitizeText`. |
+| `services/bulkImportService.js` | 318 | C | AUDITED | — | — | Clean bounded CSV import using `Map` + proto-key skip. |
+| `services/cloudflareEdgeSync.js` | 176 | C | AUDITED | — | — | Clean CF IP Access Rules sync with public IP guard. |
+| `services/cryptoService.js` | 484 | C | AUDITED | AEGIS-027 | — | `decryptRaw` lacks `iv`/`authTag` length checks. |
+| `services/distributedStore.js` | 679 | C | AUDITED | — | — | Clean `BoundedTtlCache`, Redis circuit breaker & distributed lock. |
+| `services/evidenceRetentionService.js` | 538 | C | AUDITED | AEGIS-028 | — | Unbounded `fetchExpiredRows`, missing `..` path check, `22P02` UUID `.in()` hazard. |
+| `services/examAccessFallback.js` | 10 | C | AUDITED | — | — | Clean fail-closed helper. |
+| `services/examIntegrityService.js` | 1093 | C | AUDITED | — | — | Clean HMAC shuffle, window guard, replay/liveness & collusion detector. |
+| `services/liveExamOpsService.js` | 141 | C | AUDITED | — | — | Clean broadcasts & bounded time extensions. |
+| `services/natAwareRateLimit.js` | 170 | C | AUDITED | — | — | Clean dual-bucket NAT limiter. |
+| `services/notificationOutboxService.js` | 498 | C | AUDITED | — | — | Clean outbox with `escapeHtml` templates & lease lock. |
+| `services/otpService.js` | 254 | C | AUDITED | — | — | Clean CSPRNG OTP, domain-separated v2 HMAC & DB RPC limiter. |
+| `services/outboundWebhookService.js` | 604 | C | AUDITED | — | — | Clean SSRF validator + DNS-pinned HTTPS transport. |
+| `services/paymentService.js` | 1039 | C | AUDITED | — | — | Clean minor-unit pricing, S2S verification & access state evaluator. |
+| `services/paymentTelemetryService.js` | 768 | C | AUDITED | — | — | Clean secret redaction with `Map` + proto-key skip. |
+| `services/rateLimiterService.js` | 361 | C | AUDITED | — | — | Clean Redis/Postgres/bounded-RAM rate limiter & lockout store. |
+| `services/resilienceService.js` | 306 | C | AUDITED | — | — | Clean circuit breaker, bulkhead & single-flight cache. |
+| `services/securityDbClient.js` | 308 | C | AUDITED | — | — | Clean isolated security schema client & fail-closed RPC verify. |
+| `services/securityEventQueue.js` | 157 | C | AUDITED | — | — | Clean bounded async threat queue with SOAR dispatch. |
+| `services/securityHardeningHelpers.js` | 1246 | C | AUDITED | AEGIS-030 | — | Clean helpers/scoring; `signSubjectiveAnswersMedia` spreads `answers` without proto-key skip on mutation. |
+| `services/securityUtils.js` | 1336 | C | AUDITED | AEGIS-030 | — | `computeCanonicalCsrfHash` uses no server secret (weak on `'public_anonymous'`). |
+| `services/soarEngine.js` | 344 | C | AUDITED | AEGIS-029 | — | `dispatchWebhookAlert` uses unpinned `fetch` after DNS check (TOCTOU DNS rebinding). |
+| `services/threatScorer.js` | 83 | C | AUDITED | — | — | Clean MITRE scorer & IP hash. |
 | `src/App.jsx` | 421 | E | PENDING | — | — | |
 | `src/components/AegisCardWaveEngine.jsx` | 383 | E | PENDING | — | — | |
 | `src/components/AegisCrystalStage.jsx` | 52 | E | PENDING | — | — | |
@@ -302,56 +302,56 @@
 | `src/utils/pricingEstimator.ts` | 52 | E | PENDING | — | — | |
 | `src/utils/prismWaveMath.ts` | 209 | E | PENDING | — | — | |
 | `src/vite-env.d.ts` | 3 | E | PENDING | — | — | |
-| `supabase/diagnostics/check_schema.sql` | 117 | F | PENDING | — | — | |
-| `supabase/migrations/03_immutable_signed_logs.sql` | 70 | F | PENDING | — | — | |
-| `supabase/migrations/04_security_hardening.sql` | 60 | F | PENDING | — | — | |
-| `supabase/migrations/05_hrta_shield_schema.sql` | 363 | F | PENDING | — | — | |
-| `supabase/migrations/06_peak_security_hardening.sql` | 298 | F | PENDING | — | — | |
-| `supabase/migrations/07_multitenant_ai_proctoring_schema.sql` | 177 | F | PENDING | — | — | |
-| `supabase/migrations/07_subjective_unified_system.sql` | 56 | F | PENDING | — | — | |
-| `supabase/migrations/08_proctoring_policy_and_review.sql` | 61 | F | PENDING | — | — | |
-| `supabase/migrations/08_student_batches_and_access.sql` | 149 | F | PENDING | — | — | |
-| `supabase/migrations/09_comprehensive_security_hardening.sql` | 138 | F | PENDING | — | — | |
-| `supabase/migrations/10_grant_anon_select_with_rls.sql` | 21 | F | PENDING | — | — | |
-| `supabase/migrations/11_grant_anon_access_and_rls_policies.sql` | 102 | F | PENDING | — | — | |
-| `supabase/migrations/12_superadmin_dashboard_and_domain_security.sql` | 145 | F | PENDING | — | — | |
-| `supabase/migrations/20_proctoring_and_sessions.sql` | 290 | F | PENDING | — | — | |
-| `supabase/migrations/21_security_and_assignments_schema_patch.sql` | 38 | F | PENDING | — | — | |
-| `supabase/migrations/22_proctor_face_snapshots_schema.sql` | 69 | F | PENDING | — | — | |
-| `supabase/migrations/23_live_multi_stream_proctoring.sql` | 84 | F | PENDING | — | — | |
-| `supabase/migrations/23_superadmin_dashboard_permissions_patch.sql` | 45 | F | PENDING | — | — | |
-| `supabase/migrations/24_zero_trust_rls_lockdown.sql` | 112 | F | PENDING | — | — | |
-| `supabase/migrations/25_public_role_lockdown.sql` | 87 | F | PENDING | — | — | |
-| `supabase/migrations/26_public_role_privilege_repair.sql` | 128 | F | PENDING | — | — | |
-| `supabase/migrations/26_student_operations_and_access_control.sql` | 250 | F | PENDING | — | — | |
-| `supabase/migrations/27_revoke_question_base_access.sql` | 37 | F | PENDING | — | — | |
-| `supabase/migrations/27_student_applications_and_direct_access_patch.sql` | 62 | F | PENDING | — | — | |
-| `supabase/migrations/28_fix_persistent_otps_schema.sql` | 58 | F | PENDING | — | — | |
-| `supabase/migrations/29_harden_security_invoker_views.sql` | 83 | F | PENDING | — | — | |
-| `supabase/migrations/30_visual_paper_studio_schema.sql` | 25 | F | PENDING | — | — | |
-| `supabase/migrations/31_audit_log_serialization_and_repair.sql` | 103 | F | PENDING | — | — | |
-| `supabase/migrations/32_ai_limits_and_proctoring_schema.sql` | 55 | F | PENDING | — | — | |
-| `supabase/migrations/33_telemetry_and_forensic_provenance.sql` | 122 | F | PENDING | — | — | |
-| `supabase/migrations/34_active_visitor_telemetry_engine.sql` | 76 | F | PENDING | — | — | |
-| `supabase/migrations/35_ai_batch_quotas_and_5hr_lockout.sql` | 70 | F | PENDING | — | — | |
-| `supabase/migrations/36_superadmin_batch_ai_permissions.sql` | 99 | F | PENDING | — | — | |
-| `supabase/migrations/37_hardened_zero_trust_rls.sql` | 82 | F | PENDING | — | — | |
-| `supabase/migrations/38_revoke_anon_exam_question_access.sql` | 28 | F | PENDING | — | — | |
-| `supabase/migrations/39_append_only_audit_log_immutability.sql` | 116 | F | PENDING | — | — | |
-| `supabase/migrations/40_human_review_and_accommodations.sql` | 29 | F | PENDING | — | — | |
-| `supabase/migrations/41_bank_grade_batch_payments.sql` | 191 | F | PENDING | — | — | |
-| `supabase/migrations/42_security_audit_hardening.sql` | 22 | F | PENDING | — | — | |
-| `supabase/migrations/43_voucher_per_student_and_payment_hardening.sql` | 178 | F | PENDING | — | — | |
-| `supabase/migrations/44_webhook_delivery_logs_and_telemetry.sql` | 88 | F | PENDING | — | — | |
-| `supabase/migrations/45_schema_reconciliation_and_rls_cleanup.sql` | 153 | F | PENDING | — | — | |
-| `supabase/migrations/46_outbound_webhooks_persistence.sql` | 27 | F | PENDING | — | — | |
-| `supabase/migrations/47_rls_telemetry_lockdown_and_scale_indexes.sql` | 61 | F | PENDING | — | — | |
-| `supabase/migrations/48_complete_schema_and_constraint_reconciliation.sql` | 290 | F | PENDING | — | — | |
-| `supabase/migrations/49_comprehensive_rls_security_hardening.sql` | 253 | F | PENDING | — | — | |
-| `supabase/migrations/50_scale_100k_indexes.sql` | 43 | F | PENDING | — | — | |
-| `supabase/migrations/51_aegis_security_hardening.sql` | 162 | F | PENDING | — | — | |
-| `supabase/migrations/52_aegis_resilience_and_audit_v2.sql` | 302 | F | PENDING | — | — | |
-| `supabase/migrations/53_revoke_post_06_rpc_exec.sql` | 44 | F | PENDING | — | — | |
+| `supabase/diagnostics/check_schema.sql` | 117 | F | AUDITED | — | — | Diagnostics for RLS, grants, search_path, FKs & triggers. |
+| `supabase/migrations/03_immutable_signed_logs.sql` | 70 | F | AUDITED | — | — | Initial audit log immutability trigger & RLS. |
+| `supabase/migrations/04_security_hardening.sql` | 60 | F | AUDITED | — | — | `revoked_tokens` & `persistent_otps` schema + RLS. |
+| `supabase/migrations/05_hrta_shield_schema.sql` | 363 | F | AUDITED | AEGIS-032 | — | Base tables (`study_materials` lacks `batch_id`/`status`; `admins` lacks `user_id`). |
+| `supabase/migrations/06_peak_security_hardening.sql` | 298 | F | AUDITED | — | — | Dedicated `security` schema, hash chains & REVOKE. |
+| `supabase/migrations/07_multitenant_ai_proctoring_schema.sql` | 177 | F | AUDITED | — | — | Multi-tenant & proctoring session/event base schema. |
+| `supabase/migrations/07_subjective_unified_system.sql` | 56 | F | AUDITED | — | — | Subjective questions & `subjective_session_revocations`. |
+| `supabase/migrations/08_proctoring_policy_and_review.sql` | 61 | F | AUDITED | — | — | Proctoring policies, incidents & review tables. |
+| `supabase/migrations/08_student_batches_and_access.sql` | 149 | F | AUDITED | — | — | Batches, enrollments, scorecard_tokens & batch sub-tables. |
+| `supabase/migrations/09_comprehensive_security_hardening.sql` | 138 | F | AUDITED | — | — | Revokes anon/public grants & adds audit tamper trigger. |
+| `supabase/migrations/10_grant_anon_select_with_rls.sql` | 21 | F | AUDITED | — | — | Legacy anon SELECT grants (superseded by 25/26/38/49). |
+| `supabase/migrations/11_grant_anon_access_and_rls_policies.sql` | 102 | F | AUDITED | — | — | Legacy permissive policies (superseded by 24/25/26/49). |
+| `supabase/migrations/12_superadmin_dashboard_and_domain_security.sql` | 145 | F | AUDITED | — | — | Batch banners, exam_assignments, attendance, announcements. |
+| `supabase/migrations/20_proctoring_and_sessions.sql` | 290 | F | AUDITED | — | — | Proctoring sessions, WebRTC signaling, drafts, evidence. |
+| `supabase/migrations/21_security_and_assignments_schema_patch.sql` | 38 | F | AUDITED | — | — | `shield_security_events` table & candidate index. |
+| `supabase/migrations/22_proctor_face_snapshots_schema.sql` | 69 | F | AUDITED | — | — | `proctor_snapshots` table (permissive policies dropped in 49). |
+| `supabase/migrations/23_live_multi_stream_proctoring.sql` | 84 | F | AUDITED | — | — | Multi-stream screen share & multi-viewer signaling columns. |
+| `supabase/migrations/23_superadmin_dashboard_permissions_patch.sql` | 45 | F | AUDITED | — | — | Legacy grants/policies (superseded by 25/26/49). |
+| `supabase/migrations/24_zero_trust_rls_lockdown.sql` | 112 | F | AUDITED | AEGIS-032 | — | CI Step #10 crash: indexes `study_materials(batch_id,status)` before columns exist. |
+| `supabase/migrations/25_public_role_lockdown.sql` | 87 | F | AUDITED | — | — | Revokes broad browser SELECTs & adds published views. |
+| `supabase/migrations/26_public_role_privilege_repair.sql` | 128 | F | AUDITED | — | — | Strips anon/public policies & residual privileges. |
+| `supabase/migrations/26_student_operations_and_access_control.sql` | 250 | F | AUDITED | — | — | `check_rate_limit`, `notification_outbox`, `student_applications`, policies. |
+| `supabase/migrations/27_revoke_question_base_access.sql` | 37 | F | AUDITED | — | — | Revokes `questions` direct SELECT from authenticated. |
+| `supabase/migrations/27_student_applications_and_direct_access_patch.sql` | 62 | F | AUDITED | — | — | Direct access flags & `clean_expired_persistent_otps` trigger. |
+| `supabase/migrations/28_fix_persistent_otps_schema.sql` | 58 | F | AUDITED | — | — | Reconciles `persistent_otps.recipient` & `is_used`. |
+| `supabase/migrations/29_harden_security_invoker_views.sql` | 83 | F | AUDITED | — | — | Converts views to `security_invoker = true`. |
+| `supabase/migrations/30_visual_paper_studio_schema.sql` | 25 | F | AUDITED | — | — | Studio source PDF & question image/solution columns. |
+| `supabase/migrations/31_audit_log_serialization_and_repair.sql` | 103 | F | AUDITED | — | — | Historical maintenance RPCs (revoked in 39 & 53). |
+| `supabase/migrations/32_ai_limits_and_proctoring_schema.sql` | 55 | F | AUDITED | — | — | Per-exam proctor switches & `student_ai_quotas`. |
+| `supabase/migrations/33_telemetry_and_forensic_provenance.sql` | 122 | F | AUDITED | — | — | `live_telemetry_events`, `forensic_watermarks`, `forensic_leak_incidents`. |
+| `supabase/migrations/34_active_visitor_telemetry_engine.sql` | 76 | F | AUDITED | — | — | `active_visitor_sessions` & `prune_stale_active_sessions`. |
+| `supabase/migrations/35_ai_batch_quotas_and_5hr_lockout.sql` | 70 | F | AUDITED | — | — | Quota columns & GLOBAL_DEFAULT seed. |
+| `supabase/migrations/36_superadmin_batch_ai_permissions.sql` | 99 | F | AUDITED | — | — | Fail-closed `batch_policies` defaults & overrides. |
+| `supabase/migrations/37_hardened_zero_trust_rls.sql` | 82 | F | AUDITED | AEGIS-032 | — | CI Step #10 crash: references missing `study_materials(is_public,batch_id,target_student_id)` & `admins.user_id`. |
+| `supabase/migrations/38_revoke_anon_exam_question_access.sql` | 28 | F | AUDITED | — | — | Revokes direct `exams`/`questions`/published view access from anon/authenticated. |
+| `supabase/migrations/39_append_only_audit_log_immutability.sql` | 116 | F | AUDITED | — | — | Unconditional immutability trigger, hash-chain cols & checkpoints. |
+| `supabase/migrations/40_human_review_and_accommodations.sql` | 29 | F | AUDITED | — | — | Human review disposition, retention TTL & accommodations. |
+| `supabase/migrations/41_bank_grade_batch_payments.sql` | 191 | F | AUDITED | — | — | Payments, hashed vouchers, ledger & atomic RPCs. |
+| `supabase/migrations/42_security_audit_hardening.sql` | 22 | F | AUDITED | — | — | Batch `visibility` column & index. |
+| `supabase/migrations/43_voucher_per_student_and_payment_hardening.sql` | 178 | F | AUDITED | — | — | Per-student voucher redemptions & active pending order lock. |
+| `supabase/migrations/44_webhook_delivery_logs_and_telemetry.sql` | 88 | F | AUDITED | — | — | Webhook deliveries table & replay counter RPC. |
+| `supabase/migrations/45_schema_reconciliation_and_rls_cleanup.sql` | 153 | F | AUDITED | — | — | Schema parity + `get_rls_audit_status` RPC. |
+| `supabase/migrations/46_outbound_webhooks_persistence.sql` | 27 | F | AUDITED | — | — | Persistent SSRF-guarded webhook endpoints table. |
+| `supabase/migrations/47_rls_telemetry_lockdown_and_scale_indexes.sql` | 61 | F | AUDITED | — | — | Drops anon telemetry policy & adds composite scale indexes. |
+| `supabase/migrations/48_complete_schema_and_constraint_reconciliation.sql` | 290 | F | AUDITED | — | — | Runtime schema/view/unique constraint parity. |
+| `supabase/migrations/49_comprehensive_rls_security_hardening.sql` | 253 | F | AUDITED | — | — | `hrta_is_admin()`, dynamic policy scrub & search_path pinning. |
+| `supabase/migrations/50_scale_100k_indexes.sql` | 43 | F | AUDITED | — | — | 100k scale composite indexes. |
+| `supabase/migrations/51_aegis_security_hardening.sql` | 162 | F | AUDITED | — | — | Visitor RLS, proctor_lock downgrade trigger & atomic OTP attempt RPC. |
+| `supabase/migrations/52_aegis_resilience_and_audit_v2.sql` | 302 | F | AUDITED | — | — | Advisory-locked `append_signed_audit_batch`, `claim_exam_session_jti`, `bulk_extend_exam_time`. |
+| `supabase/migrations/53_revoke_post_06_rpc_exec.sql` | 44 | F | AUDITED | — | — | Idempotently revokes PUBLIC/anon/authenticated EXECUTE on post-06 RPCs. |
 | `tailwind.config.js` | 60 | G | PENDING | — | — | |
 | `tests/ai-quota-bypass-fixes.test.js` | 301 | G | PENDING | — | — | |
 | `tests/audit-chain-and-backup.test.js` | 162 | G | PENDING | — | — | |

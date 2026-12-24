@@ -390,3 +390,153 @@ const SUBJECTIVE_SECRET = process.env.JWT_SECRET || process.env.SUPER_ADMIN_SECR
 - **Affected Component:** `server.js` (`18106`, `18382`, `16392`, `19551`)
 - **Technical Explanation:** While UUID paths are safely `UUID_RE`-gated, non-UUID fallback paths in `resolveStudentIdentity` (`18382`), `/api/student/dashboard-data` (`18106`), `/api/admin/results/:submissionId` (`16392`), and `/api/forensic/decode-image` (`19551`) pass values through `stripSqlLikeWildcards` (which only strips `%`/`_`/`\`) instead of `sanitizePostgrestValue` before interpolation into PostgREST `.or(...)`.
 - **Recommended Remediation:** Apply `sanitizePostgrestValue(...)` (and strict hex regex for `/decode-image`) at all PostgREST `.or(...)` filter interpolation points.
+
+---
+
+## 3. Batch B (`middleware/`, 19 Files) Findings
+
+### AEGIS-021 — `aiAnomalyShieldMiddleware` Grants Critical Anomaly Quarantine Bypass Based on Unverified 20-Char Header/Body Token String
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `middleware/aiAnomalyShield.js` (`aiAnomalyShieldMiddleware`, lines `118-137`)
+- **Evidence:**
+```js
+      const hasActiveExamSessionToken = Boolean(
+        req.user?.tokenType === 'exam_session' ||
+        String(req.headers['x-exam-session-token'] || '').trim().length >= 20 ||
+        String(req.body?.examSessionToken || '').trim().length >= 20 ||
+        String(req.cookies?.hrta_exam_session_token || '').trim().length >= 20
+      );
+      const allowExamPassThrough = isExamDeliveryPath && hasActiveExamSessionToken;
+```
+- **Technical Explanation:** `hasActiveExamSessionToken` trusts raw string length (`>= 20`) of client-supplied header/body/cookie values before cryptographic verification occurs, allowing any request to `/api/student/exams/*`, `/api/proctoring/*`, `/api/submit-exam`, or `/api/subjective-paper/*` with a dummy 20-character header to bypass `429 HRTA_AEGIS_AI_QUARANTINE`.
+- **Potential Impact:** Attackers can suppress AI Anomaly Shield blocking on all exam-delivery routes using an unauthenticated dummy token header.
+- **Recommended Remediation:** Require verified HMAC structure/signature (or `req.user?.tokenType === 'exam_session'`) rather than `.length >= 20` heuristic before permitting pass-through.
+- **Verification Procedure:** Send a critical-anomaly request to `/api/student/exams/test/draft` with `x-exam-session-token: AAAAAAAAAAAAAAAAAAAA` and assert HTTP `429 HRTA_AEGIS_AI_QUARANTINE` instead of pass-through.
+
+---
+
+### AEGIS-022 — `dlpEgressShield` `walk` Uses Plain Object `{}` When Constructing Redacted Output
+- **Severity:** Low (`THEORETICAL` defense-in-depth)
+- **Affected Component:** `middleware/dlpEgressShield.js` (`inspectAndRedactOutboundPayload` -> `walk`, lines `318-328`)
+- **Evidence:** `const cleaned = {};` iterates `Object.entries(node)` and sets `cleaned[k] = ...` directly rather than filtering `__proto__`/`constructor`/`prototype` or using safe assignment.
+- **Recommended Remediation:** Skip `__proto__`/`constructor`/`prototype` keys defensively (or use `Object.defineProperty`).
+- **Verification Procedure:** Call `inspectAndRedactOutboundPayload(JSON.parse('{"__proto__":{"polluted":true}}'))` and verify `Object.prototype` is unaffected and key is omitted.
+
+---
+
+### AEGIS-023 — `inputSanitizer.js` `sanitizeString` Allows `data:text/html` on Binary-Named Keys (`file`/`signature`) & Skips `data:image/svg+xml`
+- **Severity:** High (`CONFIRMED`)
+- **Affected Component:** `middleware/inputSanitizer.js` (`sanitizeString`, lines `45-75`)
+- **Evidence:**
+```js
+  if (
+    SAFE_BINARY_DATA_URI_RE.test(clean) ||
+    (BINARY_PAYLOAD_KEYS.has(key) && !/[<>]/.test(clean) && !/(?:javascript|vbscript)\s*:/i.test(clean))
+  ) {
+    return clean;
+  }
+```
+- **Technical Explanation:** A payload field named `file` or `signature` containing `data:text/html;base64,...` or `data:image/svg+xml;base64,...` lacks `<`, `>`, `javascript:`, and `vbscript:`, so `sanitizeString` returns it unmodified. Additionally, line `71` rewrites `data:text/html` to `data:text/plain` but does not rewrite `data:image/svg+xml`.
+- **Potential Impact:** Active HTML/SVG data URIs can pass ingress string sanitization if passed under a `BINARY_PAYLOAD_KEYS` key name.
+- **Recommended Remediation:** Require raw binary payload pass-through to match valid Base64 / magic headers (`^[A-Za-z0-9+/=\s]+$` or `SAFE_BINARY_DATA_URI_RE`) instead of allowing arbitrary strings on `BINARY_PAYLOAD_KEYS`, and neutralize `data\s*:\s*image\/svg\+xml` in the fixed-point sanitizer loop.
+- **Verification Procedure:** Negative unit test calling `sanitizeString('data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==', 'file')` and asserting active URI is neutralized.
+
+---
+
+### AEGIS-024 — `inspectionEngine.js` Over-Broad Prefix Exemption for `/api/student/exams/`
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `middleware/inspectionEngine.js` (`hrtaWafInspectionMiddleware`, lines `462-467, 490-493`)
+- **Evidence:** `isExamSubmission` matches `cleanPath.startsWith('/api/student/exams/')` unconditionally, stripping `answers`, `finalAnswers`, `reason`, `note` from deep SQLi/CMD/dynamic WAF inspection across ALL sub-routes under `/api/student/exams/` (including `/verify-exam-login`, `/lock`, `/subjective-token`).
+- **Recommended Remediation:** Restrict `isExamSubmission` field exemption strictly to `cleanPath === '/api/submit-exam'` and `/draft` / `/save-draft` routes.
+- **Verification Procedure:** Send SQLi payload inside `reason` to `/api/student/exams/abc/lock` and assert WAF catches it when narrow matching is enabled.
+
+---
+
+### AEGIS-025 — `proctoringNonceMiddleware.js` Short-Circuits `FACE_VISIBLE` & Exposes Env-Flag Nonce Bypass (`REQUIRE_TELEMETRY_NONCE=false`)
+- **Severity:** Medium (`CONFIRMED` minor telemetry DoS / hardening concern)
+- **Affected Component:** `middleware/proctoringNonceMiddleware.js` (`lines 340-343, 613`)
+- **Technical Explanation:** `streamType === 'event'` returns `200 ignored: true` for `eventType === 'FACE_VISIBLE'` before checking cryptographic nonces/signatures, and `REQUIRE_TELEMETRY_NONCE=false` disables nonce enforcement for events when misconfigured in env. (CodeQL `user-controlled bypass` alerts #103–#106 trace `creds.sessionId || creds.nonce || creds.seq !== undefined` branching into v2 vs admin/env bypass — note that admin role is already JWT-verified.)
+- **Recommended Remediation:** Disallow `REQUIRE_TELEMETRY_NONCE === 'false'` bypass in `NODE_ENV === 'production'` (or log loud boot warning) and keep `FACE_VISIBLE` short-circuit non-persisting (verified safe — zero DB writes or state mutations).
+
+---
+
+### AEGIS-026 — `rateLimiters.js` Global `apiLimiter` Skips `/api/student/exams/verify-exam-login` Without Route-Level Limiter
+- **Severity:** Medium (`CONFIRMED`)
+- **Affected Component:** `middleware/rateLimiters.js` (`isExamOrTelemetryRoute`, lines `146-166`) & `server.js:11941`
+- **Evidence:** `isExamOrTelemetryRoute` exempts `url.startsWith('/api/student/exams/')` (except `/subjective-upload`), skipping `apiLimiter` on `/api/student/exams/:examId/verify-exam-login` while `verify-exam-login` has no dedicated route limiter attached.
+- **Potential Impact:** Authenticated student session could brute-force DOB (`verifyDateOfBirthMatch`) on `/api/student/exams/:examId/verify-exam-login` faster than `apiLimiter` limits (only throttled by DB/latency).
+- **Recommended Remediation:** Do NOT exempt `/verify-exam-login` in `isExamOrTelemetryRoute`, and attach `authLimiter` (or per-candidate DOB lockout) directly to `/api/student/exams/:examId/verify-exam-login`.
+- **Verification Procedure:** Verify `isExamOrTelemetryRoute('/api/student/exams/123/verify-exam-login') === false` and confirm rapid repeated wrong DOB calls return HTTP `429` / `423`.
+
+
+---
+
+### AEGIS-027 — `cryptoService.js` `decryptRaw` Does Not Validate `iv` / `authTag` Byte Lengths Before `createDecipheriv`
+- **Severity:** Low (`CONFIRMED` robustness / malformed ciphertext DoS / non-12B GCM IV guard)
+- **Affected Component:** `services/cryptoService.js` (`decryptRaw`, lines `193-207`)
+- **Evidence:** `iv = Buffer.from(ivHex, 'hex')` and `authTag = Buffer.from(authTagHex, 'hex')` are passed directly into `crypto.createDecipheriv('aes-256-gcm', key, iv)` and `decipher.setAuthTag(authTag)` without enforcing `iv.length === 12` and `authTag.length === 16`.
+- **Technical Explanation:** Node crypto rejects truncated auth tags < 16 bytes for some configs or accepts non-standard GCM IV lengths. Explicit length validation before decryption guarantees canonical 96-bit IV + 128-bit GCM tag integrity.
+- **Recommended Remediation:** Check `if (iv.length !== 12 || authTag.length !== 16) return null;` before constructing the decipher.
+- **Verification Procedure:** Unit test calling `decryptData` with truncated IV/authTag hex segments confirms clean `null` return without decipher creation.
+
+---
+
+### AEGIS-028 — `evidenceRetentionService.js`: Unbounded Purge Queries, Missing Path Traversal Guard & `22P02` UUID Crash on Alias Purge
+- **Severity:** Medium (`CONFIRMED` bug + operational/privacy defect)
+- **Affected Component:** `services/evidenceRetentionService.js` (`parseStorageObjectRef` `24-42`, `fetchExpiredRows` `195-219`, `purgeStudentMediaAndRecords` `410-460`)
+- **Evidence:**
+  1. `fetchExpiredRows` issues `.select(...).lt(tsColumn, cutoffIso)` without `.limit(...)`, loading unbounded historical rows at once on large deployments.
+  2. `purgeStudentMediaAndRecords` builds `candidateIds` containing both UUIDs and string aliases (`application_id`/`roll_no`) and passes the whole array to `.in('student_id', candidateIds)` on UUID-typed tables (`proctor_snapshots`, `proctoring_evidence`, `exam_results`), causing PostgreSQL `22P02 invalid input syntax for type uuid`—which `isMissingSchemaOrColumn` does NOT ignore—causing erasure jobs to fail instead of deleting the student's records.
+  3. `parseStorageObjectRef` splits storage paths without rejecting `..` path traversal segments.
+- **Recommended Remediation:** Add `.limit(1000)` to `fetchExpiredRows`, reject `..` segments in `parseStorageObjectRef`, filter `candidateIds` to strict UUIDs when querying UUID columns (falling back cleanly on text/JSON fields if applicable), and avoid aborting GDPR/retention erasure when one alias format fails UUID casting.
+- **Verification Procedure:** Unit test `purgeStudentMediaAndRecords` with mixed UUID + non-UUID `application_id` ensures cleanup succeeds on UUID tables without `22P02` aborts, and verify `parseStorageObjectRef('storage://bucket/../secret')` returns `null`.
+
+---
+
+### AEGIS-029 — `soarEngine.js` `dispatchWebhookAlert` Vulnerable to DNS-Rebinding TOCTOU (Unpinned `fetch`)
+- **Severity:** High (`CONFIRMED` SSRF bypass via DNS rebinding)
+- **Affected Component:** `services/soarEngine.js` (`dispatchWebhookAlert`, lines `74-125`)
+- **Evidence:** Calls `verifyWebhookDnsSafety(urlCheck.hostname)` on line `85`, then executes `fetch(urlCheck.normalizedUrl, ...)` on line `97`, performing two separate DNS resolutions.
+- **Technical Explanation:** An attacker or compromised DNS record returning a short-TTL public IP on lookup #1 and `127.0.0.1` / `169.254.169.254` on lookup #2 bypasses `verifyWebhookDnsSafety`. `outboundWebhookService.js` already provides `sendPinnedWebhookJson` / `createPinnedDnsLookup`, which `soarEngine.js` bypassed.
+- **Potential Impact:** If `SOAR_ALERT_WEBHOOK_URL` points to an attacker-controlled or DNS-rebindable domain, alerts containing internal IP/threat metadata could be redirected to internal metadata/service endpoints.
+- **Recommended Remediation:** Replace raw `fetch` in `dispatchWebhookAlert` with `sendPinnedWebhookJson` (or pinned DNS agent) from `services/outboundWebhookService.js`.
+- **Verification Procedure:** Unit test ensuring `dispatchWebhookAlert` pins the validated public IP on socket connect and rejects rebinding attempts.
+
+---
+
+### AEGIS-030 — `computeCanonicalCsrfHash` Lacks Server Secret Keying & `signSubjectiveAnswersMedia` Spreads Without Prototype-Key Guard
+- **Severity:** Medium (`CONFIRMED` weakness on unauthenticated CSRF fallback + minor prototype guard gap)
+- **Affected Component:** `services/securityUtils.js` (`computeCanonicalCsrfHash`, lines `581-607`) & `services/securityHardeningHelpers.js` (`signSubjectiveAnswersMedia`, lines `1215-1238`)
+- **Evidence:**
+  1. `computeCanonicalCsrfHash(seed, timeBucket)` computes `sha256("${seed}:${timeBucket}:HRTA_CSRF_V3")`. When `seed` defaults to `'public_anonymous'` (or any predictable identifier), an attacker can compute valid tokens offline without reading cookies or contacting the server.
+  2. `signSubjectiveAnswersMedia` clones `{ ...answers }` and assigns `cloned[qKey] = ...` without skipping `__proto__`/`constructor`/`prototype`.
+- **Recommended Remediation:** Require a real session/cookie seed or server-issued CSRF secret HMAC on `public_anonymous` CSRF flows (check callers in `server.js` and `src/` before changing wire format so frontend stays compatible), and skip `UNSAFE_PROP_KEYS` inside `signSubjectiveAnswersMedia`.
+- **Verification Procedure:** Check CSRF token contract across client + server in Phase 5 and test `signSubjectiveAnswersMedia` with `__proto__` keys.
+
+
+---
+
+### AEGIS-031 — `adminTelemetryRoutes.js` Crashes With `ReferenceError: supabaseBucketsError is not defined`
+- **Severity:** Medium (`CONFIRMED` runtime bug / Super-Admin telemetry outage)
+- **Affected Component:** `backend/app/routes/adminTelemetryRoutes.js` (`GET /api/admin/system/storage-api-analytics`, lines `370-440, 538`)
+- **Evidence:** Line `538` returns `supabaseBucketsError` inside the JSON payload (`supabaseBuckets: storageBuckets, supabaseBucketsError,`), but `let supabaseBucketsError = null;` is never declared anywhere in the route handler (lines `406, 437` only `console.warn`).
+- **Potential Impact:** Every request to `GET /api/admin/system/storage-api-analytics` throws `ReferenceError` and fails with HTTP `500` (`Failed to collect real-time storage and API analytics`).
+- **Recommended Remediation:** Declare `let supabaseBucketsError = null;` at line `373` and populate it on `bErr` / catch blocks in lines `405-438`.
+- **Verification Procedure:** Supertest / route unit test invoking `GET /api/admin/system/storage-api-analytics` with a mocked `supabaseAdmin` confirming HTTP `200` and `storage.supabaseBucketsError` populated or `null`.
+
+
+---
+
+### AEGIS-032 — `AegisCBT CI` Step #10 PostgreSQL Migration Failures in Migrations `24` & `37` (`study_materials` & `admins.user_id`)
+- **Severity:** High (`CONFIRMED` fresh-DB migration failure / CI Step #10 root cause)
+- **Affected Components:**
+  - `supabase/migrations/24_zero_trust_rls_lockdown.sql` (lines `9-26`)
+  - `supabase/migrations/37_hardened_zero_trust_rls.sql` (lines `8-57, 73`)
+  - `.github/workflows/ci.yml` (`Apply full migrations (05..53)...`, line `72`)
+- **Evidence:**
+  1. `05_hrta_shield_schema.sql` (`lines 149-158`) creates `public.study_materials` without `batch_id`, `status`, `is_public`, or `target_student_id`, and creates `public.admins` (`lines 33-42`) without `user_id` (`45_` adds `admins.user_id` later).
+  2. When `scripts/setup-db.js --apply` runs on a fresh database in `ci.yml`, `24_zero_trust_rls_lockdown.sql` runs `CREATE TABLE IF NOT EXISTS public.study_materials (...)` (no-op because `05_` created it), then immediately executes `CREATE INDEX IF NOT EXISTS idx_study_materials_batch ON public.study_materials(batch_id);` and `idx_study_materials_status` on `status` — failing under `ON_ERROR_STOP=1` with `column "batch_id" does not exist`.
+  3. Even past migration `24`, `37_hardened_zero_trust_rls.sql` references `study_materials.is_public`, `study_materials.batch_id`, `study_materials.target_student_id`, and `admins.user_id` before any `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` creates them, and creates policies without `DROP POLICY IF EXISTS` for idempotency.
+- **Potential Impact:** Clean self-host PostgreSQL installs (`npm run setup:db -- --apply`) and GitHub Actions `AegisCBT CI` fail during Step #10 before reaching migrations `38..53`.
+- **Recommended Remediation:** Add idempotent `ALTER TABLE IF EXISTS public.study_materials ADD COLUMN IF NOT EXISTS ...` statements before creating indexes in `24_` and before creating policies in `37_`, add `ALTER TABLE IF EXISTS public.admins ADD COLUMN IF NOT EXISTS user_id UUID;` + `DROP POLICY IF EXISTS` guards in `37_`, and check `id = auth.uid() OR user_id = auth.uid()` in `37_`.
+- **Verification Procedure:** Dry-run / apply full `05..53` sequence on clean PostgreSQL (or SQL schema dependency test) verifying zero missing-column errors and idempotency.
