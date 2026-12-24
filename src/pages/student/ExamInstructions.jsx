@@ -4,6 +4,7 @@ import { apiClient } from '../../lib/api';
 import { resolveSessionTerminalNodeId } from '../../lib/clientNodeIdentity';
 import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
 import SystemCheckGate from '../../components/proctoring/SystemCheckGate';
+import ConsentGatePanel from '../../components/ConsentGatePanel';
 import { ShieldCheck, Info, CheckSquare, Square, Check, User, Monitor, AlertTriangle } from 'lucide-react';
 
 const ExamInstructions = () => {
@@ -14,6 +15,7 @@ const ExamInstructions = () => {
   const [exam, setExam] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isChecked, setIsChecked] = useState(false);
+  const [consentGranted, setConsentGranted] = useState(false);
   const [showSystemCheck, setShowSystemCheck] = useState(false);
   const [language, setLanguage] = useState('english');
   const [systemNumber] = useState(() => resolveSessionTerminalNodeId());
@@ -102,7 +104,7 @@ const ExamInstructions = () => {
   const isStrictModeActive = Boolean(exam && proctorFlags.strictModeEnabled);
 
   const handleProceed = () => {
-    if (!isChecked) return;
+    if (!isChecked || !consentGranted) return;
     if (!isProctoringActive) {
       // PROCTORING INACTIVE: Bypass SystemCheckGate completely!
       handleAllPermissionsGranted();
@@ -471,6 +473,15 @@ const ExamInstructions = () => {
               </div>
             </div>
 
+            <div className="space-y-3">
+              <ConsentGatePanel
+                examId={examId}
+                title="Examination Privacy & Consent Gate"
+                onConsentGranted={() => setConsentGranted(true)}
+                onConsentStatusChange={(st) => setConsentGranted(Boolean(st?.hasConsent))}
+              />
+            </div>
+
             <div className="bg-black border border-white/[0.08] rounded-2xl p-4 space-y-3">
               <h4 className="text-xs font-bold text-white uppercase tracking-wider">
                 Candidate Declaration
@@ -493,9 +504,9 @@ const ExamInstructions = () => {
             <button
               type="button"
               onClick={handleProceed}
-              disabled={!isChecked}
+              disabled={!isChecked || !consentGranted}
               className={`w-full min-h-[48px] py-3.5 px-4 rounded-full font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                isChecked
+                isChecked && consentGranted
                   ? 'bg-white hover:bg-neutral-200 text-black'
                   : 'bg-white/[0.06] text-slate-500 cursor-not-allowed border border-white/[0.08]'
               }`}
@@ -503,7 +514,9 @@ const ExamInstructions = () => {
               <span>I am Ready to Begin &rarr;</span>
             </button>
             <p className="text-[10px] text-slate-500 text-center mt-2.5">
-              {isProctoringActive
+              {!consentGranted
+                ? "Please record affirmative privacy consent above before beginning the examination."
+                : isProctoringActive
                 ? "Automated hardware check will run before launching the exam terminal."
                 : "Exam will launch directly into full-screen mode upon clicking."}
             </p>
@@ -524,14 +537,14 @@ const ExamInstructions = () => {
           <button
             type="button"
             onClick={handleProceed}
-            disabled={!isChecked}
+            disabled={!isChecked || !consentGranted}
             className={`w-full min-h-[48px] py-3 rounded-full font-black text-xs uppercase tracking-wider transition ${
-              isChecked
+              isChecked && consentGranted
                 ? 'bg-white hover:bg-neutral-200 text-black'
                 : 'bg-white/[0.06] text-slate-500 cursor-not-allowed border border-white/[0.08]'
             }`}
           >
-            I am Ready to Begin &rarr;
+            {consentGranted ? 'I am Ready to Begin \u2192' : 'Record Consent Above to Begin'}
           </button>
         </div>
       </div>

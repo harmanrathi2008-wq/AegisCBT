@@ -2,13 +2,17 @@ import { useState, useEffect } from 'react'
 import { apiClient } from '@/lib/api'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { User, LogOut, Save, Award, ArrowLeft } from 'lucide-react'
+import { User, LogOut, Save, Award, ArrowLeft, ShieldCheck, AlertTriangle } from 'lucide-react'
+import ConsentGatePanel from '@/components/ConsentGatePanel'
 
 export default function StudentProfile() {
   const navigate = useNavigate()
   const [student, setStudent] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [consentInfo, setConsentInfo] = useState(null)
+  const [withdrawingConsent, setWithdrawingConsent] = useState(false)
+  const [showConsentModal, setShowConsentModal] = useState(false)
   const [stats, setStats] = useState({
     totalExams: 0,
     averageScore: 0,
@@ -29,7 +33,38 @@ export default function StudentProfile() {
   useEffect(() => {
     loadStudentData()
     loadStats()
+    loadConsentStatus()
   }, [studentId])
+
+  const loadConsentStatus = async () => {
+    try {
+      const res = await apiClient('/api/consent/notice')
+      if (res.ok) {
+        const data = await res.json().catch(() => null)
+        if (data) setConsentInfo(data)
+      }
+    } catch (_) {}
+  }
+
+  const handleWithdrawConsent = async () => {
+    setWithdrawingConsent(true)
+    try {
+      const res = await apiClient('/api/consent/withdraw', {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Candidate initiated withdrawal via Student Profile' })
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to withdraw consent.')
+      }
+      toast.success(`Privacy consent withdrawn (${data?.cleanup?.mediaDeletedCount || 0} proctoring snapshot asset(s) purged).`)
+      await loadConsentStatus()
+    } catch (err) {
+      toast.error(err?.message || 'Unable to withdraw consent.')
+    } finally {
+      setWithdrawingConsent(false)
+    }
+  }
 
   const loadStudentData = async () => {
     try {
@@ -228,6 +263,68 @@ export default function StudentProfile() {
                 <p className="text-2xl font-bold text-white mt-1 tabular-nums">{stats.totalCorrect + stats.totalWrong}</p>
               </div>
             </div>
+          </section>
+
+          <section aria-labelledby="profile-privacy-heading" className="aegis-card p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                <h3 id="profile-privacy-heading" className="text-sm font-semibold text-white">Privacy &amp; Proctoring Consent</h3>
+              </div>
+              <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full border uppercase ${
+                consentInfo?.status?.hasConsent
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+              }`}>
+                {consentInfo?.status?.action || 'NOT RECORDED'}
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Manage your DPDP / privacy consent for live WebRTC invigilation and pre-exam identity snapshots
+              {consentInfo?.notice?.retentionDays ? ` (${consentInfo.notice.retentionDays}-day default retention, live-only streaming without continuous video recording)` : ''}.
+            </p>
+
+            {consentInfo?.status?.recordedAt && (
+              <p className="text-[11px] font-mono text-slate-500">
+                Last Ledger Entry: {new Date(consentInfo.status.recordedAt).toLocaleString()} &bull; {consentInfo?.notice?.noticeVersion}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              {consentInfo?.status?.hasConsent ? (
+                <button
+                  type="button"
+                  onClick={handleWithdrawConsent}
+                  disabled={withdrawingConsent}
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>{withdrawingConsent ? 'Withdrawing & Purging Media...' : 'Withdraw Consent / Manage Privacy'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowConsentModal((v) => !v)}
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{showConsentModal ? 'Hide Privacy Notice' : 'Review Notice & Grant Consent'}</span>
+                </button>
+              )}
+            </div>
+
+            {showConsentModal && !consentInfo?.status?.hasConsent && (
+              <div className="pt-2">
+                <ConsentGatePanel
+                  onConsentGranted={() => {
+                    setShowConsentModal(false)
+                    loadConsentStatus()
+                    toast.success('Privacy consent recorded in immutable ledger.')
+                  }}
+                />
+              </div>
+            )}
           </section>
         </div>
       </main>

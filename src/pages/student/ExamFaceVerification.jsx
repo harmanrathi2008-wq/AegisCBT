@@ -15,6 +15,7 @@ import { apiClient } from '../../lib/api';
 import { resolveSessionTerminalNodeId } from '../../lib/clientNodeIdentity';
 import { useDynamicTabFavicon } from '../../lib/faviconManager';
 import { resolveExamProctoringFlags } from '../../lib/proctoringPolicy';
+import ConsentGatePanel from '../../components/ConsentGatePanel';
 
 export default function ExamFaceVerification() {
   const { examId } = useParams();
@@ -37,6 +38,7 @@ export default function ExamFaceVerification() {
   const [uploadError, setUploadError] = useState('');
   const [policyError, setPolicyError] = useState('');
   const [isVerifyingProctoring, setIsVerifyingProctoring] = useState(true);
+  const [consentGranted, setConsentGranted] = useState(false);
 
   useDynamicTabFavicon(uploading || isVerifyingProctoring);
 
@@ -124,7 +126,6 @@ export default function ExamFaceVerification() {
         navigate(`/student/exam/${examId}/instructions`, { replace: true });
       } else {
         setIsVerifyingProctoring(false);
-        startCamera();
       }
     } catch (err) {
       // Fail closed: never allow cached sessionStorage flags to bypass biometric verification
@@ -165,6 +166,12 @@ export default function ExamFaceVerification() {
       stopCamera();
     };
   }, [examId, navigate]);
+
+  useEffect(() => {
+    if (!isVerifyingProctoring && !policyError && consentGranted && !streamRef.current) {
+      startCamera();
+    }
+  }, [isVerifyingProctoring, policyError, consentGranted]);
 
   // Keep video element continuously synchronized with stream track
   useEffect(() => {
@@ -244,6 +251,10 @@ export default function ExamFaceVerification() {
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 451 || json?.code === 'CONSENT_REQUIRED') {
+          setConsentGranted(false);
+          stopCamera();
+        }
         throw new Error(json.error || `Biometric verification rejected (HTTP ${res.status}). Please retry.`);
       }
 
@@ -400,6 +411,14 @@ export default function ExamFaceVerification() {
                 Return to Dashboard
               </button>
             </div>
+          </div>
+        ) : !consentGranted ? (
+          <div className="max-w-3xl mx-auto">
+            <ConsentGatePanel
+              examId={examId}
+              title="Pre-Exam Biometric & Proctoring Privacy Notice"
+              onConsentGranted={() => setConsentGranted(true)}
+            />
           </div>
         ) : (
           <div className="border-y border-white/[0.12] overflow-hidden flex flex-col lg:flex-row">
