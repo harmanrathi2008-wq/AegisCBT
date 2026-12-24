@@ -41,12 +41,21 @@ cp .env.example .env
 ```
 
 ### 2. Apply Migrations & Create Super Admin
-Run `npm run setup:db -- --apply` (which applies `05_hrta_shield_schema.sql` first, followed deterministically through `50_scale_100k_indexes.sql`, `51_aegis_security_hardening.sql`, `52_aegis_resilience_and_audit_v2.sql`, and `53_revoke_post_06_rpc_exec.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)). Note: use `npm run setup:db` rather than raw `supabase db push` because historical shared numeric prefixes (`07_`, `08_`, `23_`, `26_`, `27_`) are intentionally ordered deterministically by `scripts/setup-db.js`.
+Run `npm run setup:db -- --apply` (which applies `05_hrta_shield_schema.sql` first, followed deterministically through `50_scale_100k_indexes.sql`, `53_revoke_post_06_rpc_exec.sql`, `54_consent_ledger.sql`, and `55_drop_unused_face_encoding.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)). Note: use `npm run setup:db` rather than raw `supabase db push` because historical shared numeric prefixes (`07_`, `08_`, `23_`, `26_`, `27_`) are intentionally ordered deterministically by `scripts/setup-db.js`.
 
 ### 3. Start Full-Stack Dev Server (Port 3000)
 ```bash
 npm run dev
 ```
+
+---
+
+## Privacy, Consent & Operator Configuration Checklist
+
+- **Built-In Affirmative Consent Gate (Migration 54):** Candidates must grant itemized, unchecked-by-default privacy & proctoring consent (`/api/consent/notice`, `/api/consent/record`) before face capture, exam start, or LiveKit token issuance (`HTTP 451 CONSENT_REQUIRED` fail-closed). Under-18 candidates require verifiable parent/guardian/institutional attestation. Candidates can withdraw consent and trigger snapshot media deletion via `/api/consent/withdraw` or Candidate Profile Privacy Controls.
+- **Self-Hosted Fonts & Zero Pre-Consent Google Fonts Requests:** `Plus Jakarta Sans` and `JetBrains Mono` are bundled locally (`@fontsource/*`) with zero external `fonts.googleapis.com` / `fonts.gstatic.com` CSP or network calls.
+- **Opt-In Groq Anomaly Inspection & PII Scrubbing:** Background LLM inspection (`ENABLE_AI_DEEP_INSPECTION`) defaults to **`false`** (disabled). Even when opted in, sensitive auth/OTP/exam-submit/profile routes are excluded from body snippet capture and payloads pass through deterministic recursive PII redaction.
+- **Operator Responsibilities:** Configure `CONSENT_NOTICE_VERSION` & `DATA_GRIEVANCE_CONTACT` for your institution; ensure your Cloudinary console enforces authenticated signed delivery (`type: 'authenticated'`); and schedule `npm run evidence:purge` via external cron whenever `ENABLE_BACKGROUND_WORKERS=false`.
 
 ---
 

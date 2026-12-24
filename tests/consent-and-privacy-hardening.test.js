@@ -1,0 +1,300 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
+import {
+  CONSENT_NOTICE_VERSION,
+  buildConsentNotice,
+  isCandidateMinorFromDob,
+  validateConsentGrantPayload,
+  hasValidActiveConsent,
+  recordCandidateConsent,
+  withdrawCandidateConsent
+} from '../services/consentService.js';
+import {
+  extractInspectableBodySnippet,
+  scrubPiiForInspection,
+  shouldSkipDeepInspectionPath
+} from '../middleware/aiAnomalyShield.js';
+import {
+  enqueueAiDeepInspection,
+  registerAiPredictorHooks
+} from '../services/aiThreatPredictor.js';
+
+const ROOT = path.resolve('.');
+
+function createMockConsentDb({ failOnSelect = false } = {}) {
+  const rows = [];
+  let seq = 0;
+
+  return {
+    rows,
+    from(table) {
+      assert.equal(table, 'candidate_consents');
+      const state = {
+        filters: [],
+        insertPayload: null
+      };
+      const chain = {
+        select() { return chain; },
+        eq(col, val) {
+          state.filters.push({ col, val });
+          return chain;
+        },
+        order() { return chain; },
+        limit() { return chain; },
+        insert(items) {
+          state.insertPayload = items;
+          return {
+            select() {
+              return {
+                async single() {
+                  const row = {
+                    id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`,
+                    recorded_at: new Date(Date.now() + seq * 1000).toISOString(),
+                    ...state.insertPayload[0]
+                  };
+                  rows.push(row);
+                  return { data: row, error: null };
+                }
+              };
+            }
+          };
+        },
+        then(resolve, reject) {
+          if (failOnSelect) {
+            return Promise.resolve({ data: null, error: { message: 'simulated db outage' } }).then(resolve, reject);
+          }
+          const matched = rows
+            .filter((r) => state.filters.every((f) => r[f.col] === f.val))
+            .sort((a, b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime());
+          return Promise.resolve({ data: matched, error: null }).then(resolve, reject);
+        }
+      };
+      return chain;
+    }
+  };
+}
+
+test('Consent Notice & Affirmative Validation: blocks empty/pre-checked shortcuts and enforces minor guardian attestation', () => {
+  const notice = buildConsentNotice();
+  assert.equal(notice.noticeVersion, CONSENT_NOTICE_VERSION);
+  assert.match(notice.noticeSha256, /^[a-f0-9]{64}$/);
+  assert.equal(notice.purposes.length, 4);
+  assert.ok(notice.streamingDisclosure.includes('without continuous cloud video') || notice.streamingDisclosure.includes('without continuous video egress recording'));
+
+  assert.equal(isCandidateMinorFromDob('2012-03-10', new Date('2026-06-01T00:00:00Z')), true);
+  assert.equal(isCandidateMinorFromDob('2002-03-10', new Date('2026-06-01T00:00:00Z')), false);
+
+  // Reject incomplete purposes
+  const missingPurpose = validateConsentGrantPayload({
+    noticeVersion: notice.noticeVersion,
+    purposes: {
+      exam_delivery: true,
+      live_proctoring_stream: true,
+      identity_face_snapshot: false,
+      integrity_audit_logging: true
+    }
+  });
+  assert.equal(missingPurpose.valid, false);
+  assert.equal(missingPurpose.code, 'CONSENT_PURPOSE_INCOMPLETE');
+
+  // Reject wrong notice version
+  const badVer = validateConsentGrantPayload({
+    noticeVersion: 'stale-version',
+    purposes: {
+      exam_delivery: true,
+      live_proctoring_stream: true,
+      identity_face_snapshot: true,
+      integrity_audit_logging: true
+    }
+  });
+  assert.equal(badVer.valid, false);
+  assert.equal(badVer.code, 'CONSENT_NOTICE_VERSION_MISMATCH');
+
+  // Minor DOB forces guardian attestation even when client sends isMinor=false
+  const minorBypassAttempt = validateConsentGrantPayload({
+    noticeVersion: notice.noticeVersion,
+    purposes: {
+      exam_delivery: true,
+      live_proctoring_stream: true,
+      identity_face_snapshot: true,
+      integrity_audit_logging: true
+    },
+    isMinor: false,
+    studentDob: '2011-08-15',
+    guardianAttestation: null
+  });
+  assert.equal(minorBypassAttempt.valid, false);
+  assert.equal(minorBypassAttempt.code, 'GUARDIAN_ATTESTATION_REQUIRED');
+
+  // Valid minor grant with complete guardian attestation passes
+  const validMinor = validateConsentGrantPayload({
+    noticeVersion: notice.noticeVersion,
+    purposes: {
+      exam_delivery: true,
+      live_proctoring_stream: true,
+      identity_face_snapshot: true,
+      integrity_audit_logging: true
+    },
+    isMinor: true,
+    guardianAttestation: {
+      guardianName: 'Rajesh Sharma',
+      guardianContact: 'guardian@example.com',
+      verificationMethod: 'parent_email',
+      referenceToken: 'GUARD-9921',
+      confirmed: true
+    }
+  });
+  assert.equal(validMinor.valid, true);
+  assert.equal(validMinor.isMinor, true);
+});
+
+test('Consent Ledger Lifecycle: fail-closed missing, grant unlocks, withdrawal halts & triggers cleanup', async () => {
+  const db = createMockConsentDb();
+  const examId = '11111111-1111-4111-8111-111111111111';
+  const studentId = '22222222-2222-4222-8222-222222222222';
+
+  // Missing consent fails closed
+  const initial = await hasValidActiveConsent({ db, studentId, examId });
+  assert.equal(initial.allowed, false);
+  assert.equal(initial.code, 'CONSENT_REQUIRED');
+
+  // Grant consent
+  const granted = await recordCandidateConsent({
+    db,
+    studentId,
+    examId,
+    noticeVersion: CONSENT_NOTICE_VERSION,
+    purposes: {
+      exam_delivery: true,
+      live_proctoring_stream: true,
+      identity_face_snapshot: true,
+      integrity_audit_logging: true
+    },
+    studentDob: '2001-01-15',
+    ip: '198.51.100.12',
+    userAgent: 'TestAgent/1.0'
+  });
+  assert.equal(granted.ok, true);
+
+  const afterGrant = await hasValidActiveConsent({ db, studentId, examId });
+  assert.equal(afterGrant.allowed, true);
+  assert.equal(afterGrant.code, 'CONSENT_GRANTED');
+
+  // Withdraw consent globally and verify cleanup callback runs + gate fails closed again
+  let cleanupCalledWith = null;
+  const withdrawn = await withdrawCandidateConsent({
+    db,
+    studentId,
+    reason: 'User requested erasure',
+    purgeMediaFn: async (args) => {
+      cleanupCalledWith = args.studentId;
+      return { ok: true, mediaDeletedCount: 2 };
+    }
+  });
+  assert.equal(withdrawn.ok, true);
+  assert.equal(cleanupCalledWith, studentId);
+
+  const afterWithdraw = await hasValidActiveConsent({ db, studentId, examId });
+  assert.equal(afterWithdraw.allowed, false);
+  assert.equal(afterWithdraw.status, 'WITHDRAWN');
+  assert.equal(afterWithdraw.code, 'CONSENT_REQUIRED');
+
+  // DB outage fails closed (never fail open)
+  const outageDb = createMockConsentDb({ failOnSelect: true });
+  const outageCheck = await hasValidActiveConsent({ db: outageDb, studentId, examId });
+  assert.equal(outageCheck.allowed, false);
+  assert.equal(outageCheck.code, 'CONSENT_VERIFICATION_UNAVAILABLE');
+});
+
+test('PII Scrubber & Opt-In Groq Inspection: redacts PII, skips sensitive routes, and stays disabled by default', () => {
+  assert.equal(shouldSkipDeepInspectionPath('/api/send-student-otp'), true);
+  assert.equal(shouldSkipDeepInspectionPath('/api/apply-student'), true);
+  assert.equal(shouldSkipDeepInspectionPath('/api/submit-exam'), true);
+  assert.equal(shouldSkipDeepInspectionPath('/api/student/profile/update'), true);
+
+  // Sensitive routes return empty snippet regardless of body content
+  assert.equal(
+    extractInspectableBodySnippet({ email: 'student@school.org', otp: '123456' }, '/api/verify-otp'),
+    ''
+  );
+
+  // General route redacts sensitive fields and embedded PII regexes
+  const scrubbed = scrubPiiForInspection({
+    email: 'alice@example.edu',
+    phone: '+91 9876543210',
+    answers: { q1: 'B' },
+    notes: 'Contact alice@example.edu with Bearer mySecretToken1234567890 or eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
+  });
+  assert.equal(scrubbed.email, '[REDACTED]');
+  assert.equal(scrubbed.phone, '[REDACTED]');
+  assert.equal(scrubbed.answers, '[REDACTED]');
+  assert.equal(scrubbed.notes.includes('alice@example.edu'), false);
+  assert.equal(scrubbed.notes.includes('mySecretToken1234567890'), false);
+  assert.equal(scrubbed.notes.includes('[REDACTED_JWT]'), true);
+
+  // Opt-in flag defaults to off
+  const prevFlag = process.env.ENABLE_AI_DEEP_INSPECTION;
+  delete process.env.ENABLE_AI_DEEP_INSPECTION;
+  registerAiPredictorHooks({
+    classifyPayloadFn: async () => ({ isAttack: false, confidence: 0.1, attackType: 'BENIGN', suggestedRegex: '', reasoning: 'test' })
+  });
+  try {
+    const queuedByDefault = enqueueAiDeepInspection({
+      ip: '198.51.100.5',
+      path: '/api/public/ping',
+      method: 'POST',
+      sample: 'test-payload',
+      reasons: ['PAYLOAD_OBFUSCATION_HEURISTIC']
+    });
+    assert.equal(queuedByDefault, false);
+  } finally {
+    registerAiPredictorHooks({ classifyPayloadFn: null, verifySecondPassFn: null });
+    if (prevFlag !== undefined) process.env.ENABLE_AI_DEEP_INSPECTION = prevFlag;
+  }
+});
+
+test('Self-Hosted Fonts, Migrations 54/55 & Server Wiring Invariants', () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const secHeaders = fs.readFileSync(path.join(ROOT, 'middleware/securityHeaders.js'), 'utf8');
+  const mainJsx = fs.readFileSync(path.join(ROOT, 'src/main.jsx'), 'utf8');
+  assert.equal(indexHtml.includes('fonts.googleapis.com'), false);
+  assert.equal(indexHtml.includes('fonts.gstatic.com'), false);
+  assert.equal(secHeaders.includes('fonts.googleapis.com'), false);
+  assert.equal(secHeaders.includes('fonts.gstatic.com'), false);
+  assert.ok(mainJsx.includes('@fontsource/plus-jakarta-sans/'));
+  assert.ok(mainJsx.includes('@fontsource/jetbrains-mono/'));
+
+  const m54 = fs.readFileSync(path.join(ROOT, 'supabase/migrations/54_consent_ledger.sql'), 'utf8');
+  const m55 = fs.readFileSync(path.join(ROOT, 'supabase/migrations/55_drop_unused_face_encoding.sql'), 'utf8');
+  assert.ok(m54.includes('CREATE TABLE IF NOT EXISTS public.candidate_consents'));
+  assert.ok(m54.includes('ENABLE ROW LEVEL SECURITY'));
+  assert.ok(m54.includes('REVOKE ALL ON TABLE public.candidate_consents FROM PUBLIC, anon, authenticated'));
+  assert.ok(m54.includes('BEFORE UPDATE OR DELETE ON public.candidate_consents'));
+  assert.equal(/SECURITY\s+DEFINER/i.test(m54), false);
+  assert.ok(/ALTER\s+TABLE\s+IF\s+EXISTS\s+public\.students[\s\S]*DROP\s+COLUMN\s+IF\s+EXISTS\s+face_encoding/i.test(m55));
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  assert.ok(serverSrc.includes("app.get('/api/consent/notice'"));
+  assert.ok(serverSrc.includes("app.post('/api/consent/record'"));
+  assert.ok(serverSrc.includes("app.post('/api/consent/withdraw'"));
+  assert.ok(serverSrc.includes('enforceCandidateConsentGate'));
+
+  // AEGIS-008: LiveKit token route must use isAdminRole(userRole), never hardcoded role array, and enforce exam status
+  const lkStart = serverSrc.indexOf("app.post('/api/webrtc/livekit-token'");
+  const lkSlice = serverSrc.slice(lkStart, lkStart + 6500);
+  assert.ok(lkSlice.includes('const isAdmin = isAdminRole(userRole);'));
+  assert.equal(lkSlice.includes("['admin', 'super_admin', 'superadmin', 'master'].includes(userRole)"), false);
+  assert.ok(lkSlice.includes('enforceCandidateConsentGate'));
+
+  // Consent UI components exist and wire fail-closed gating
+  const consentPanelSrc = fs.readFileSync(path.join(ROOT, 'src/components/ConsentGatePanel.jsx'), 'utf8');
+  const faceVerSrc = fs.readFileSync(path.join(ROOT, 'src/pages/student/ExamFaceVerification.jsx'), 'utf8');
+  const instrSrc = fs.readFileSync(path.join(ROOT, 'src/pages/student/ExamInstructions.jsx'), 'utf8');
+  const profileSrc = fs.readFileSync(path.join(ROOT, 'src/pages/student/StudentProfile.jsx'), 'utf8');
+  assert.ok(consentPanelSrc.includes('/api/consent/record'));
+  assert.ok(faceVerSrc.includes('ConsentGatePanel'));
+  assert.ok(instrSrc.includes('ConsentGatePanel'));
+  assert.ok(profileSrc.includes('/api/consent/withdraw'));
+});

@@ -3,8 +3,9 @@
 For the complete honest threat model (server-authoritative controls vs. client-side risk signals, free-tier ceilings, key management, and student privacy), read **[THREAT_MODEL.md](./THREAT_MODEL.md)**.
 
 ## 1. Row Level Security (RLS) & Automated Verification
-All sensitive tables in PostgreSQL (`students`, `admins`, `exams`, `questions`, `exam_results`, `proctoring_events`, `signed_audit_logs`, `study_materials`) enforce `ENABLE ROW LEVEL SECURITY`.
+All sensitive tables in PostgreSQL (`students`, `admins`, `exams`, `questions`, `exam_results`, `proctoring_events`, `signed_audit_logs`, `study_materials`, `candidate_consents`) enforce `ENABLE ROW LEVEL SECURITY`.
 - Direct `anon` access to `questions` (which stores `correct_answer`) is explicitly revoked (`migrations/27_*` and `migrations/38_*`).
+- Migration `54_consent_ledger.sql` enforces append-only `UPDATE`/`DELETE`/`TRUNCATE` immutability triggers and `service_role`-only RLS on `candidate_consents`; Migration `55_drop_unused_face_encoding.sql` removes the unused `face_encoding` column.
 - Run `npm run test:rls` after any migration change to audit SQL policy invariants. Set `RUN_LIVE_RLS_TESTS=true` with your staging `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to execute live multi-role isolation tests against real candidate/anon/service roles.
 
 ## 2. Append-Only Hash-Chained Audit Logs (Migration 39)
