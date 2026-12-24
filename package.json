@@ -58,7 +58,7 @@
     "express-rate-limit": "^8.5.2",
     "express-validator": "^7.3.2",
     "geoip-lite": "^2.0.3",
-    "groq-sdk": "^0.34.0",
+    "groq-sdk": "^1.6.0",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
     "katex": "^0.18.4",
