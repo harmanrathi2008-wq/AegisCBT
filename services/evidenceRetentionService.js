@@ -508,6 +508,71 @@ export async function purgeStudentMediaAndRecords({
 }
 
 /**
+ * Deletes proctoring media and non-essential snapshot/event rows when a candidate
+ * withdraws privacy/proctoring consent (leaves core exam results/audit chain intact).
+ */
+export async function purgeWithdrawnConsentMedia({
+  studentId,
+  examId = null,
+  db,
+  cloudinaryClient = cloudinary,
+  logger = console
+} = {}) {
+  const cleanId = String(studentId || '').trim();
+  if (!cleanId) return { ok: false, error: 'studentId is required.' };
+  const cleanExamId = examId && RETENTION_UUID_RE.test(String(examId).trim()) ? String(examId).trim() : null;
+  const mediaUrls = new Set();
+
+  if (db && !db.isStub) {
+    const deleteTableMedia = async (table, urlColumn) => {
+      try {
+        let selQuery = db.from(table).select(`id, ${urlColumn}`).eq('student_id', cleanId);
+        if (cleanExamId) selQuery = selQuery.eq('exam_id', cleanExamId);
+        const { data } = await selQuery;
+        for (const r of data || []) {
+          if (r?.[urlColumn]) mediaUrls.add(String(r[urlColumn]));
+        }
+        if (data?.length) {
+          await db.from(table).delete().in('id', data.map((r) => r.id));
+        }
+      } catch (err) {
+        if (!isMissingSchemaOrColumn(err)) {
+          logger.warn?.(`[Consent Withdraw Cleanup] ${table} warning:`, err?.message || err);
+        }
+      }
+    };
+
+    await deleteTableMedia('proctor_snapshots', 'snapshot_url');
+    await deleteTableMedia('proctor_face_snapshots', 'snapshot_url');
+    await deleteTableMedia('proctoring_evidence', 'file_url');
+
+    try {
+      let evtQuery = db.from('proctoring_events').delete().eq('student_id', cleanId);
+      if (cleanExamId) evtQuery = evtQuery.eq('exam_id', cleanExamId);
+      await evtQuery;
+    } catch (err) {
+      if (!isMissingSchemaOrColumn(err)) {
+        logger.warn?.('[Consent Withdraw Cleanup] proctoring_events warning:', err?.message || err);
+      }
+    }
+  }
+
+  const mediaResult = await destroyMediaAssets({
+    urls: Array.from(mediaUrls),
+    supabaseAdmin: db,
+    cloudinaryClient,
+    dryRun: false,
+    logger
+  });
+
+  return {
+    ok: true,
+    mediaDeletedCount: (mediaResult.storageDeletedCount || 0) + (mediaResult.cloudinaryDeletedCount || 0),
+    mediaResult
+  };
+}
+
+/**
  * Starts a distributed-lease-guarded periodic retention purge loop on worker-enabled pods.
  */
 export function startEvidenceRetentionWorker({

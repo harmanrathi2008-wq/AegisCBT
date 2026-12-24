@@ -97,9 +97,19 @@ import proctoringRoutes, { createLiveKitWebhookHandler } from './backend/app/rou
 import tursoService from './backend/app/services/ai/tursoService.js';
 import {
   purgeStudentMediaAndRecords,
+  purgeWithdrawnConsentMedia,
   startEvidenceRetentionWorker,
   stopEvidenceRetentionWorker
 } from './services/evidenceRetentionService.js';
+import {
+  CONSENT_NOTICE_VERSION,
+  buildConsentNotice,
+  isCandidateMinorFromDob,
+  getLatestCandidateConsent,
+  hasValidActiveConsent,
+  recordCandidateConsent,
+  withdrawCandidateConsent
+} from './services/consentService.js';
 import { createPaymentFlowService } from './backend/app/services/paymentFlowService.js';
 import { createPaymentRoutes } from './backend/app/routes/paymentRoutes.js';
 import { createPaymentWebhookAdminRoutes } from './backend/app/routes/paymentWebhookAdminRoutes.js';
@@ -1791,6 +1801,7 @@ function isEnrollmentCurrentlyActive(enrollment, nowMs = Date.now()) {
 }
 
 async function runGroqAppSecPass(modelName, item) {
+  if (process.env.ENABLE_AI_DEEP_INSPECTION !== 'true') return null;
   if (!aiService?.groqClient) return null;
   try {
     const safeSample = String(item.sample || '')
@@ -2573,7 +2584,7 @@ async function isStudentSuspendedOrBanned(studentId) {
       if (UUID_RE.test(cleanId)) {
         orClauses.push(`id.eq.${cleanId}`, `user_id.eq.${cleanId}`);
       }
-      const safeId = stripSqlLikeWildcards(cleanId);
+      const safeId = sanitizePostgrestValue(stripSqlLikeWildcards(cleanId));
       if (safeId) {
         orClauses.push(`application_id.ilike.${safeId}`, `roll_no.ilike.${safeId}`);
       }
@@ -3948,12 +3959,13 @@ export async function resolveStudentByIdentifier(rawIdentifier) {
   }
 
   // 3. Check by roll number (roll_number or roll_no) — exact wildcard-stripped lookup
-  if (exactSafeId) {
+  const safeRollLookupId = exactSafeId ? sanitizePostgrestValue(exactSafeId) : '';
+  if (safeRollLookupId) {
     try {
       const { data: rollStudents } = await supabaseAdmin
         .from('students')
         .select('*')
-        .or(`roll_number.ilike.${exactSafeId},roll_no.ilike.${exactSafeId}`)
+        .or(`roll_number.ilike.${safeRollLookupId},roll_no.ilike.${safeRollLookupId}`)
         .limit(5);
       if (rollStudents && rollStudents.length > 0) {
         return rollStudents.map(s => sanitizeDecrypted(s));
@@ -5867,7 +5879,7 @@ app.post('/api/send-student-otp', authLimiter, verifyRecaptchaToken, verifyCaptc
   // Fallback: If student.email was somehow empty, lookup from linked application
   if (!targetEmail || !targetEmail.includes('@') || targetEmail.startsWith('v1:')) {
     try {
-      const safeAppId = stripSqlLikeWildcards(cleanAppId);
+      const safeAppId = sanitizePostgrestValue(stripSqlLikeWildcards(cleanAppId));
       const appOrFilters = [];
       if (UUID_RE.test(String(student.id || ''))) {
         appOrFilters.push(`created_student_id.eq.${student.id}`);
@@ -8683,7 +8695,7 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
     // 1. Exact indexed lookup for matching candidate by Roll Number / Application ID (zero substring .ilike enumeration)
     let studentMatches = [];
 
-    const safeRoll = stripSqlLikeWildcards(cleanRoll);
+    const safeRoll = sanitizePostgrestValue(stripSqlLikeWildcards(cleanRoll));
     if (safeRoll) {
       const rollOrClauses = [
         `application_id.eq.${safeRoll}`,
@@ -10195,12 +10207,12 @@ app.post('/api/webrtc/livekit-token', verifyUserJWT, livekitTokenLimiter, async 
       return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Valid user session required' });
     }
 
-    const isAdmin = ['admin', 'super_admin', 'superadmin', 'master'].includes(userRole);
+    const isAdmin = isAdminRole(userRole);
 
     // Verify target exam exists in database
     const { data: examRecord, error: examErr } = await supabaseAdmin
       .from('exams')
-      .select('id, title, status, duration_minutes')
+      .select('id, title, status, duration_minutes, start_datetime, end_datetime, lifetime_access')
       .eq('id', examId)
       .maybeSingle();
 
@@ -10286,6 +10298,18 @@ app.post('/api/webrtc/livekit-token', verifyUserJWT, livekitTokenLimiter, async 
         message: 'Access Denied: You are not authorized or enrolled for this examination.'
       });
     }
+
+    const normalizedExamStatus = String(examRecord.status || '').trim().toLowerCase();
+    if (!['published', 'active', 'live'].includes(normalizedExamStatus)) {
+      await logSecurityEvent('LIVEKIT_TOKEN_DENIED', `Candidate ${userId} attempted LiveKit room ${canonicalRoom} for non-open exam (${normalizedExamStatus})`, userId, req).catch(() => {});
+      return res.status(403).json({
+        error: 'EXAM_NOT_OPEN',
+        message: 'This examination is not currently open.'
+      });
+    }
+
+    const consentOk = await enforceCandidateConsentGate(req, res, { studentId: userId, examId: cleanExamId });
+    if (!consentOk) return;
 
     // Check latest attempt status (supports multi-attempt/retake candidates without maybeSingle() error)
     const { data: resultRows } = await supabaseAdmin
@@ -10419,6 +10443,9 @@ app.post('/api/student/upload-face-snapshot', verifyUserJWT, async (req, res) =>
           code: 'PARTIAL_EXAM_TOKEN_REQUIRED'
         });
       }
+
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
+      if (!consentOk) return;
     }
 
     // 3. Strictly validate image MIME allowlist + binary magic bytes + photographic complexity (blocks 1x1/solid fake snapshots)
@@ -10593,6 +10620,8 @@ app.post('/api/exam-session/start', verifyUserJWT, async (req, res) => {
       if (!authorized) {
         return res.status(403).json({ error: 'Access Denied: You are not authorized or enrolled for this examination.' });
       }
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
+      if (!consentOk) return;
       const normalizedExamStatus = String(exam.status || '').trim().toLowerCase();
       if (!['published', 'active', 'live'].includes(normalizedExamStatus)) {
         return res.status(403).json({ error: 'This examination is not currently open.' });
@@ -12293,6 +12322,8 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
           code: 'TERMINAL_SESSION_REVOKED'
         });
       }
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
+      if (!consentOk) return;
     }
 
     return await serializeExamDraftOp(`${studentId}:${examId}`, async () => {
@@ -21957,6 +21988,181 @@ app.get('/api/admin/policies/student/:studentId', verifyAdminJWT, requireSuperAd
 
 // PUT /api/admin/policies/student/:studentId — Unified alias to canonical student override handler
 app.put('/api/admin/policies/student/:studentId', verifyAdminJWT, requireSuperAdmin, handleUpdateStudentPolicyOverride);
+
+// =
+// DPDP / GDPR PRIVACY CONSENT LEDGER & FAIL-CLOSED ENFORCEMENT
+// =
+async function resolveStudentDobSafe(studentId) {
+  if (!studentId || !supabaseAdmin || supabaseAdmin.isStub) return null;
+  try {
+    const cleanId = String(studentId).trim();
+    const lookupCol = UUID_RE.test(cleanId) ? 'id' : 'application_id';
+    const { data: row } = await supabaseAdmin
+      .from('students')
+      .select('date_of_birth')
+      .eq(lookupCol, cleanId)
+      .maybeSingle();
+    let dob = row?.date_of_birth || null;
+    if (typeof dob === 'string' && dob.startsWith('v1:')) {
+      try { dob = decryptData(dob, 'student'); } catch (_) {}
+    }
+    return dob;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function enforceCandidateConsentGate(req, res, { studentId, examId = null } = {}) {
+  if (isAdminRole(req.role)) return true;
+  const check = await hasValidActiveConsent({
+    db: supabaseAdmin,
+    studentId,
+    examId,
+    noticeVersion: CONSENT_NOTICE_VERSION
+  });
+  if (check.allowed) return true;
+  if (check.code === 'CONSENT_VERIFICATION_UNAVAILABLE' || check.code === 'CONSENT_DB_UNAVAILABLE') {
+    res.status(503).json({
+      error: 'Privacy consent verification is temporarily unavailable. Please retry shortly.',
+      code: check.code
+    });
+    return false;
+  }
+  res.status(451).json({
+    error: 'Explicit affirmative privacy and proctoring consent is required before continuing.',
+    code: 'CONSENT_REQUIRED',
+    consentStatus: check.status,
+    noticeVersion: CONSENT_NOTICE_VERSION
+  });
+  return false;
+}
+
+app.get('/api/consent/notice', verifyUserJWT, apiLimiter, async (req, res) => {
+  try {
+    const studentId = req.user?.id || req.user?.sub;
+    const rawExamId = String(req.query?.examId || '').trim();
+    const examId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
+    const notice = buildConsentNotice();
+    const studentDob = await resolveStudentDobSafe(studentId);
+    const dobMinor = isCandidateMinorFromDob(studentDob);
+    const latest = await getLatestCandidateConsent({
+      db: supabaseAdmin,
+      studentId,
+      examId,
+      noticeVersion: notice.noticeVersion
+    });
+
+    return res.json({
+      notice,
+      status: {
+        hasConsent: Boolean(latest.hasConsent),
+        action: latest.status,
+        code: latest.code,
+        recordedAt: latest.record?.recorded_at || null,
+        examId: latest.record?.exam_id ?? examId,
+        isMinor: Boolean(latest.record?.is_minor) || dobMinor,
+        requiresGuardianAttestation: dobMinor
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to retrieve privacy notice and consent status.' });
+  }
+});
+
+app.post('/api/consent/record', verifyUserJWT, authLimiter, async (req, res) => {
+  try {
+    const studentId = req.user?.id || req.user?.sub;
+    const {
+      examId = null,
+      noticeVersion = CONSENT_NOTICE_VERSION,
+      purposes,
+      isMinor = false,
+      guardianAttestation = null
+    } = req.body || {};
+
+    if (examId !== null && examId !== undefined && examId !== '' && !UUID_RE.test(String(examId).trim())) {
+      return res.status(400).json({ error: 'Invalid examId UUID format.' });
+    }
+
+    const studentDob = await resolveStudentDobSafe(studentId);
+    const result = await recordCandidateConsent({
+      db: supabaseAdmin,
+      studentId,
+      examId,
+      noticeVersion,
+      purposes,
+      isMinor: Boolean(isMinor),
+      studentDob,
+      guardianAttestation,
+      ip: getClientIp(req),
+      userAgent: req.headers['user-agent']
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({ error: result.error, code: result.code });
+    }
+
+    await logSecurityEvent(
+      'PRIVACY_CONSENT_GRANTED',
+      `Candidate ${studentId} granted explicit consent for notice ${result.record.notice_version}`,
+      studentId,
+      req
+    ).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      consent: result.record,
+      noticeVersion: result.notice.noticeVersion
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to record privacy consent.' });
+  }
+});
+
+app.post('/api/consent/withdraw', verifyUserJWT, apiLimiter, async (req, res) => {
+  try {
+    const studentId = req.user?.id || req.user?.sub;
+    const { examId = null, reason = '' } = req.body || {};
+    if (examId !== null && examId !== undefined && examId !== '' && !UUID_RE.test(String(examId).trim())) {
+      return res.status(400).json({ error: 'Invalid examId UUID format.' });
+    }
+
+    const studentDob = await resolveStudentDobSafe(studentId);
+    const result = await withdrawCandidateConsent({
+      db: supabaseAdmin,
+      studentId,
+      examId,
+      reason,
+      studentDob,
+      purgeMediaFn: purgeWithdrawnConsentMedia,
+      cloudinaryClient: cloudinary,
+      ip: getClientIp(req),
+      userAgent: req.headers['user-agent']
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode || 500).json({ error: result.error, code: result.code });
+    }
+
+    await logSecurityEvent(
+      'PRIVACY_CONSENT_WITHDRAWN',
+      `Candidate ${studentId} withdrew privacy/proctoring consent (${result.cleanupSummary?.mediaDeletedCount || 0} media asset(s) purged)`,
+      studentId,
+      req
+    ).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      consent: result.record,
+      cleanup: {
+        executed: Boolean(result.cleanupSummary?.ok),
+        mediaDeletedCount: result.cleanupSummary?.mediaDeletedCount || 0
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to withdraw privacy consent.' });
+  }
+});
 
 app.get('/sitemap.xml', (req, res) => {
   const configuredOrigin = (CANONICAL_FRONTEND_ORIGIN && !CANONICAL_FRONTEND_ORIGIN.includes('YOUR_DOMAIN_HERE'))
