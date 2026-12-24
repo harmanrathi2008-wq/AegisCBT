@@ -12,7 +12,7 @@
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { distributedIncrWithWindow } from '../services/distributedStore.js';
 import { extractRealClientIp } from './blockManager.js';
-import { isAdminRole, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
+import { DEFAULT_MAX_OBJECT_DEPTH, isAdminRole, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 const SENSITIVE_FIELD_KEYS = new Set([
   'mfa_secret',
@@ -232,8 +232,11 @@ export function countPiiRecords(payload, depth = 0) {
           'phone' in item ||
           'aadhaar' in item ||
           'application_number' in item ||
+          'application_id' in item ||
           'roll_number' in item ||
-          'dob' in item
+          'dob' in item ||
+          'date_of_birth' in item ||
+          'candidate_name' in item
         ) {
           count += 1;
         }
@@ -306,8 +309,13 @@ export function inspectAndRedactOutboundPayload(
   const walk = (node, currentDepth) => {
     if (node === null || node === undefined) return node;
     if (typeof node === 'string') return inspectString(node);
-    if (typeof node !== 'object' || currentDepth > 12) return node;
+    if (typeof node !== 'object') return node;
     if (Buffer.isBuffer(node) || node instanceof Date) return node;
+    if (currentDepth > DEFAULT_MAX_OBJECT_DEPTH) {
+      strippedCount += 1;
+      findings.push('MAX_DEPTH_REDACTION');
+      return '[REDACTED_DEPTH]';
+    }
     if (seen.has(node)) return '[Circular]';
     seen.add(node);
 
@@ -443,14 +451,42 @@ export function dlpEgressShieldMiddleware(req, res, next) {
   };
 
   res.send = function dlpWrappedSend(body) {
-    if (egressProcessed || Buffer.isBuffer(body)) return origSend(body);
+    if (egressProcessed) return origSend(body);
+    const contentType = String(typeof res.getHeader === 'function' ? (res.getHeader('content-type') || '') : '').toLowerCase();
+    const isBinaryMedia = /^(?:image|video|audio|font)\//i.test(contentType) ||
+      contentType.includes('application/pdf') ||
+      contentType.includes('application/octet-stream') ||
+      contentType.includes('application/zip');
+
+    if (Buffer.isBuffer(body) && isBinaryMedia) {
+      return origSend(body);
+    }
+
+    const effectiveBody = Buffer.isBuffer(body) ? body.toString('utf8') : body;
+    const isJsonPayload = contentType.includes('application/json');
     egressProcessed = true;
 
     try {
-      const contentType = String(typeof res.getHeader === 'function' ? (res.getHeader('content-type') || '') : '').toLowerCase();
-      if (typeof body === 'string') {
+      if (typeof effectiveBody === 'string') {
+        if (isJsonPayload) {
+          try {
+            const parsed = JSON.parse(effectiveBody);
+            const { sanitized, findings, secretLeakDetected, strippedCount } = inspectAndRedactOutboundPayload(parsed, {
+              allowRawCiphertext: isCryptoDiagnostic,
+              isErrorResponse: res.statusCode >= 400
+            });
+            if (secretLeakDetected || strippedCount > 0) {
+              if (secretLeakDetected) dlpStats.secretsBlocked += 1;
+              if (strippedCount > 0) dlpStats.fieldsStripped += strippedCount;
+            }
+            const serialized = JSON.stringify(sanitized);
+            return origSend(Buffer.isBuffer(body) ? Buffer.from(serialized, 'utf8') : serialized);
+          } catch (_) {
+            // Fall through to string inspection if body is non-JSON text
+          }
+        }
         if (contentType.includes('text/csv') || (reqPath.includes('csv') && !contentType.includes('html'))) {
-          const csvSafe = sanitizeCsvText(body);
+          const csvSafe = sanitizeCsvText(effectiveBody);
           const { sanitized, findings, secretLeakDetected } = inspectAndRedactOutboundPayload(csvSafe, {
             allowRawCiphertext: true,
             isErrorResponse: res.statusCode >= 400
@@ -465,11 +501,11 @@ export function dlpEgressShieldMiddleware(req, res, next) {
               metadata: { path: reqPath, findings }
             });
           }
-          return origSend(sanitized);
+          return origSend(Buffer.isBuffer(body) ? Buffer.from(String(sanitized), 'utf8') : sanitized);
         }
 
-        if (reqPath.startsWith('/api/')) {
-          const { sanitized, findings, secretLeakDetected, strippedCount } = inspectAndRedactOutboundPayload(body, {
+        if (reqPath.startsWith('/api/') || Buffer.isBuffer(body)) {
+          const { sanitized, findings, secretLeakDetected, strippedCount } = inspectAndRedactOutboundPayload(effectiveBody, {
             allowRawCiphertext: isCryptoDiagnostic,
             isErrorResponse: res.statusCode >= 400
           });
@@ -484,7 +520,7 @@ export function dlpEgressShieldMiddleware(req, res, next) {
               metadata: { path: reqPath, findings, autoBanExempt: true }
             });
           }
-          return origSend(sanitized);
+          return origSend(Buffer.isBuffer(body) ? Buffer.from(String(sanitized), 'utf8') : sanitized);
         }
       }
     } catch (err) {

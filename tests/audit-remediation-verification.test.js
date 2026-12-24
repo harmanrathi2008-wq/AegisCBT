@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 
 import {
+  deriveScopedHmacKey,
   signScorecardAccessToken,
   verifyScorecardAccessToken,
   sanitizeStudentForPublicReview
@@ -168,8 +170,9 @@ test('4. aiAnomalyShield blocks critical anomaly on exam paths without verified 
   assert.equal(nextCalled, false);
   assert.equal(blockedRes.statusCode, 429);
 
-  const { res: allowedRes } = createMockRes();
-  let nextWithSession = false;
+  // Forged dummy 4-part examSessionToken MUST be rejected (AUDIT-L2-001)
+  const { res: forgedRes } = createMockRes();
+  let nextWithForged = false;
   await aiAnomalyShieldMiddleware(
     {
       path: '/api/student/exams/11111111-1111-4111-8111-111111111111/draft',
@@ -184,10 +187,50 @@ test('4. aiAnomalyShield blocks critical anomaly on exam paths without verified 
       body: sqlHeavyBody,
       ip: attackIp
     },
-    allowedRes,
-    () => { nextWithSession = true; }
+    forgedRes,
+    () => { nextWithForged = true; }
   );
-  assert.equal(nextWithSession, true);
+  assert.equal(nextWithForged, false);
+  assert.equal(forgedRes.statusCode, 429);
+
+  // Valid HKDF-signed examSessionToken preserves active exam delivery pass-through
+  const prevExamSecret = process.env.EXAM_SESSION_SECRET;
+  process.env.EXAM_SESSION_SECRET = 'test-exam-session-secret-audit-verification-012345';
+  try {
+    const eId = '11111111-1111-4111-8111-111111111111';
+    const sId = '22222222-2222-4222-8222-222222222222';
+    const ts = Date.now();
+    const nonce = '0123456789abcdef';
+    const sig = crypto
+      .createHmac('sha256', deriveScopedHmacKey(process.env.EXAM_SESSION_SECRET, 'exam-session'))
+      .update(`${eId}:${sId}:${ts}:${nonce}`)
+      .digest('hex');
+    const validExamTok = `${eId}.${sId}.${ts}.${nonce}.${sig}`;
+
+    const { res: allowedRes } = createMockRes();
+    let nextWithSession = false;
+    await aiAnomalyShieldMiddleware(
+      {
+        path: '/api/student/exams/11111111-1111-4111-8111-111111111111/draft',
+        originalUrl: '/api/student/exams/11111111-1111-4111-8111-111111111111/draft',
+        method: 'POST',
+        headers: {
+          'user-agent': 'sqlmap/1.7.2#dev',
+          'x-exam-session-token': validExamTok
+        },
+        query: {},
+        cookies: {},
+        body: sqlHeavyBody,
+        ip: attackIp
+      },
+      allowedRes,
+      () => { nextWithSession = true; }
+    );
+    assert.equal(nextWithSession, true);
+  } finally {
+    if (prevExamSecret === undefined) delete process.env.EXAM_SESSION_SECRET;
+    else process.env.EXAM_SESSION_SECRET = prevExamSecret;
+  }
 });
 
 test('5. inspectionEngine blocks script tags and prototype pollution on exempted exam/AI fields', () => {

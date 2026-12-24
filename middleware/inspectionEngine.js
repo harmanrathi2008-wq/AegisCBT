@@ -10,7 +10,7 @@
 import { pushSecurityEvent } from '../services/securityEventQueue.js';
 import { banIpAddress, extractRealClientIp } from './blockManager.js';
 import { fetchSecurityRules } from '../services/securityDbClient.js';
-import { normalizeCanonicalUrlPath } from '../services/securityUtils.js';
+import { DEFAULT_MAX_OBJECT_DEPTH, normalizeCanonicalUrlPath } from '../services/securityUtils.js';
 
 // WAF Attack Detection Patterns (Precise signatures to avoid false positives on legitimate text/exam data)
 const SQLI_PATTERN = /((\bUNION\s+(?:ALL\s+)?SELECT\b)|(\bSELECT\s+[\w,*`"']+(?:\s+[\w,*`"']+){0,12}\s+FROM\s+[\w.`"']+\s+(?:WHERE|ORDER|GROUP|LIMIT|JOIN|HAVING)\b)|(\bDROP\s+(?:TABLE|DATABASE|VIEW)\b)|(\bTRUNCATE\s+TABLE\b)|(\bINSERT\s+INTO\b[^;\r\n]{1,120}\bVALUES\b)|(\bDELETE\s+FROM\b)|(' OR '1'='1|' OR 1=1|(?:'|"|\bOR\b|\bAND\b|\bUNION\b)\s*(?:--\s|#|\/\*[^*]{0,120}\*\/)|;\s*(?:DROP|ALTER|DELETE|TRUNCATE)\b))/i;
@@ -218,7 +218,7 @@ if (process.env.NODE_ENV !== 'test') {
  */
 export function normalizeForWafInspection(raw) {
   let out = String(raw || '').replace(/\x00/g, '');
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 4; i++) {
     if (/%[0-9a-fA-F]{2}/.test(out)) {
       try {
         const decoded = decodeURIComponent(out);
@@ -230,10 +230,10 @@ export function normalizeForWafInspection(raw) {
     }
   }
   return out
-    .replace(/&#x3c;|&lt;/gi, '<')
-    .replace(/&#x3e;|&gt;/gi, '>')
-    .replace(/&#x27;|&#39;|&apos;/gi, "'")
-    .replace(/&#x22;|&#34;|&quot;/gi, '"');
+    .replace(/&#x0*3c;|&#0*60;|&lt;/gi, '<')
+    .replace(/&#x0*3e;|&#0*62;|&gt;/gi, '>')
+    .replace(/&#x0*27;|&#0*39;|&apos;/gi, "'")
+    .replace(/&#x0*22;|&#0*34;|&quot;/gi, '"');
 }
 
 function testSampleAgainstPatterns(sample) {
@@ -262,9 +262,9 @@ function testSampleAgainstPatterns(sample) {
 }
 
 /**
- * Scans full string in overlapping 8KB windows (eliminates >8KB padding bypass while bounding CPU).
+ * Scans full string in overlapping 8KB windows (bounded at 1MB to cover express.json 1MB limit cleanly).
  */
-function inspectStringChunked(str, maxInspectBytes = 131072) {
+function inspectStringChunked(str, maxInspectBytes = 1048576) {
   const target = str.length > maxInspectBytes ? str.slice(0, maxInspectBytes) : str;
   const CHUNK = 8192;
   const OVERLAP = 512;
@@ -331,10 +331,13 @@ export function isSafeMediaDataUri(value) {
 }
 
 /**
- * Recursively inspects object/array/string for threat signatures (up to depth 12)
+ * Recursively inspects object/array/string for threat signatures up to shared DEFAULT_MAX_OBJECT_DEPTH (fail-closed).
  */
 export function inspectPayload(value, depth = 0) {
-  if (depth > 12 || !value) return null;
+  if (depth > DEFAULT_MAX_OBJECT_DEPTH) {
+    return { type: 'PAYLOAD_DEPTH_EXCEEDED', payload: `depth=${depth}` };
+  }
+  if (!value) return null;
 
   if (typeof value === 'string') {
     if (isSafeMediaDataUri(value)) {
@@ -417,16 +420,46 @@ export function hrtaWafInspectionMiddleware(req, res, next) {
     }
   }
 
+const EXEMPT_FIELD_SCRIPT_RE = /(?:<script\b|<svg\b|<iframe\b|<object\b|<embed\b|data\s*:\s*image\/svg\+xml|javascript\s*:|vbscript\s*:|\bon[a-z]{2,20}\s*=)/i;
+
 function inspectExemptedFieldsForXssAndProto(value, depth = 0) {
-  if (depth > 8 || value === null || value === undefined) return null;
+  if (depth > DEFAULT_MAX_OBJECT_DEPTH) {
+    return {
+      type: 'PAYLOAD_DEPTH_EXCEEDED',
+      ruleName: 'EXEMPT_FIELD_DEPTH_EXCEEDED',
+      payload: `depth=${depth}`
+    };
+  }
+  if (value === null || value === undefined) return null;
   if (typeof value === 'string') {
-    const sample = value.slice(0, 8192);
-    if (/<script\b|javascript\s*:|on(?:error|load|click|mouseover|focus)\s*=/i.test(sample)) {
-      return {
-        type: 'XSS_EXEMPT_FIELD',
-        ruleName: 'EXEMPT_FIELD_SCRIPT_INJECTION',
-        payload: sample.slice(0, 160)
-      };
+    const CHUNK = 8192;
+    const OVERLAP = 512;
+    const target = value.length > 1048576 ? value.slice(0, 1048576) : value;
+    const variants = [target];
+    const normalized = normalizeForWafInspection(target);
+    if (normalized !== target) variants.push(normalized);
+    for (const variant of variants) {
+      if (variant.length <= CHUNK) {
+        if (EXEMPT_FIELD_SCRIPT_RE.test(variant)) {
+          return {
+            type: 'XSS_EXEMPT_FIELD',
+            ruleName: 'EXEMPT_FIELD_SCRIPT_INJECTION',
+            payload: variant.slice(0, 160)
+          };
+        }
+      } else {
+        for (let pos = 0; pos < variant.length; pos += (CHUNK - OVERLAP)) {
+          const slice = variant.slice(pos, pos + CHUNK);
+          if (EXEMPT_FIELD_SCRIPT_RE.test(slice)) {
+            return {
+              type: 'XSS_EXEMPT_FIELD',
+              ruleName: 'EXEMPT_FIELD_SCRIPT_INJECTION',
+              payload: slice.slice(0, 160)
+            };
+          }
+          if (pos + CHUNK >= variant.length) break;
+        }
+      }
     }
     return null;
   }

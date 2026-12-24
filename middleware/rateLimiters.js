@@ -146,15 +146,11 @@ export function isExamOrTelemetryRoute(req) {
   return (
     url.startsWith('/api/telemetry') ||
     (url.startsWith('/api/student/exams/') && url !== '/api/student/exams/subjective-upload' && !url.endsWith('/verify-exam-login')) ||
-    url === '/api/student/dashboard-data' ||
-    url.startsWith('/api/student/batches/') ||
     url.startsWith('/api/exams/') ||
     url.startsWith('/api/exam-session/') ||
     url === '/api/session-heartbeat' ||
     url === '/api/exam-heartbeat' ||
-    url.startsWith('/api/webrtc') ||
-    url.startsWith('/api/webrtc-signal') ||
-    url === '/api/audit-log/batch' ||
+    url.startsWith('/api/webrtc/livekit-') ||
     url === '/api/submit-exam' ||
     url === '/api/subjective-paper/finish-session' ||
     url.startsWith('/api/proctoring/') ||

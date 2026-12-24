@@ -22,7 +22,7 @@ const BINARY_PAYLOAD_KEYS = new Set([
   'croppedImage'
 ]);
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const ACTIVE_SCRIPT_SCHEME_RE = /javascript\s*:|vbscript\s*:|data\s*:\s*text\/html|\bon[a-z]{2,20}\s*=/i;
+const ACTIVE_SCRIPT_SCHEME_RE = /javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg\+xml)|\bon[a-z]{2,20}\s*=/i;
 const OVERRIDE_SPOOF_HEADERS = [
   'x-http-method-override',
   'x-method-override',

@@ -209,6 +209,7 @@ import {
   sanitizeStudentForPublicReview,
   sanitizeEmailHtmlBody,
   deriveScopedHmacKey,
+  verifyExamSessionTokenSignature,
   signScorecardAccessToken,
   verifyScorecardAccessToken,
   isTrustedServerHost,
@@ -688,11 +689,13 @@ app.use((req, res, next) => {
 
 // Route-aware absolute timeout. Async handlers can pass req.abortSignal to cancellable I/O.
 app.use((req, res, next) => {
-  if (req.path && req.path.includes('/stream')) return next();
   const path = String(req.path || '');
+  // Exempt only the exact admin live-telemetry SSE endpoint
+  if (path === '/api/admin/live-telemetry-stream') return next();
   const longRoute = /^\/api\/admin\/(?:backup|bulk-import)(?:\/|$)/.test(path)
-    || /subjective-(?:upload|paper)|\/subjective-upload(?:\/|$)/i.test(path);
-  const timeoutMs = longRoute ? 120_000 : 25_000;
+    || /subjective-(?:upload|paper)|\/subjective-upload(?:\/|$)/i.test(path)
+    || path === '/api/assets/secure-stream';
+  const timeoutMs = path === '/api/assets/secure-stream' ? 60_000 : (longRoute ? 120_000 : 25_000);
   const controller = new AbortController();
   req.abortSignal = controller.signal;
   req.on('aborted', () => controller.abort(new Error('Client aborted request.')));
@@ -960,25 +963,7 @@ const getScorecardEmailHmacKey = () => {
   return deriveScopedHmacKey(baseSecret, 'scorecard-email');
 };
 
-const hasVerifiedExamTokenSignature = (token) => {
-  if (typeof token !== 'string') return false;
-  const parts = token.split('.');
-  if (parts.length !== 4 && parts.length !== 5) return false;
-  const [eId, sId, tStamp, part4, part5] = parts;
-  const nonce = parts.length === 5 ? part4 : null;
-  const sig = parts.length === 5 ? part5 : part4;
-  if (!eId || !sId || !tStamp || !sig || (parts.length === 5 && !nonce)) return false;
-  const ts = parseInt(tStamp, 10);
-  const nowMs = Date.now();
-  if (!Number.isFinite(ts) || (nowMs - ts) > 24 * 60 * 60 * 1000 || ts > nowMs + 15 * 60 * 1000) return false;
-  const examSigningKey = getExamSessionSigningKey();
-  if (!examSigningKey) return false;
-  const expectedSig = crypto
-    .createHmac('sha256', examSigningKey)
-    .update(parts.length === 5 ? `${eId}:${sId}:${tStamp}:${nonce}` : `${eId}:${sId}:${tStamp}`)
-    .digest('hex');
-  return timingSafeStringEqual(sig, expectedSig);
-};
+const hasVerifiedExamTokenSignature = (token) => verifyExamSessionTokenSignature(token, { env: process.env });
 
 const verifyCandidateTokenForPreParse = async (req, { requireAdmin = false } = {}) => {
   const auth = String(req.headers.authorization || '').trim();

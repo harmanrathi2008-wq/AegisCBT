@@ -261,9 +261,10 @@ export function isTrustedCorsOrigin(origin, { env = process.env, isDevEnv = fals
   if (!origin) return true; // Non-browser / same-origin requests without Origin header
   const normalizedOrigin = trimTrailingSlashes(String(origin).trim()).toLowerCase();
 
+  const allowCapacitorOrigins = isDevEnv || String(env.ALLOW_CAPACITOR_ORIGINS || '').toLowerCase() === 'true';
   if (
-    normalizedOrigin === 'capacitor://localhost' ||
-    normalizedOrigin === 'https://localhost'
+    allowCapacitorOrigins &&
+    (normalizedOrigin === 'capacitor://localhost' || normalizedOrigin === 'https://localhost')
   ) {
     return true;
   }
@@ -659,7 +660,34 @@ export function createBoundedConcurrencyLimiter({ maxConcurrent = 8, maxQueue = 
   };
 }
 
-export const DEFAULT_MAX_OBJECT_DEPTH = 24;
+export const DEFAULT_MAX_OBJECT_DEPTH = 12;
+
+export function verifyExamSessionTokenSignature(token, { env = process.env, nowMs = Date.now() } = {}) {
+  if (typeof token !== 'string') return false;
+  const raw = token.trim();
+  if (!raw || raw.length > 512) return false;
+  const parts = raw.split('.');
+  if (parts.length !== 4 && parts.length !== 5) return false;
+  const [eId, sId, tStamp, part4, part5] = parts;
+  const nonce = parts.length === 5 ? part4 : null;
+  const sig = parts.length === 5 ? part5 : part4;
+  if (!eId || !sId || !tStamp || !sig || (parts.length === 5 && !nonce)) return false;
+  const ts = Number.parseInt(tStamp, 10);
+  if (!Number.isFinite(ts) || (nowMs - ts) > 24 * 60 * 60 * 1000 || ts > nowMs + 15 * 60 * 1000) return false;
+  const baseSecret = String(
+    env.EXAM_SESSION_SECRET ||
+    env.SUPER_ADMIN_SECRET ||
+    env.JWT_SECRET ||
+    ''
+  ).trim();
+  if (!baseSecret) return false;
+  const examSigningKey = deriveScopedHmacKey(baseSecret, 'exam-session');
+  const expectedSig = crypto
+    .createHmac('sha256', examSigningKey)
+    .update(parts.length === 5 ? `${eId}:${sId}:${tStamp}:${nonce}` : `${eId}:${sId}:${tStamp}`)
+    .digest('hex');
+  return timingSafeStringEqual(sig, expectedSig);
+}
 
 function createPayloadGuardError(message, code) {
   const err = new Error(message);

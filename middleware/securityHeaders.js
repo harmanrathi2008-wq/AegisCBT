@@ -88,16 +88,8 @@ const helmetMiddleware = helmet({
         ...getConfiguredConnectSources(),
         "https://challenges.cloudflare.com",
         "https://static.cloudflareinsights.com",
-        "https://*.supabase.co",
-        "wss://*.supabase.co",
-        "https://*.livekit.cloud",
-        "wss://*.livekit.cloud",
         "https://api.cloudinary.com",
         "https://res.cloudinary.com",
-        "https://cdn.jsdelivr.net",
-        "https://tfhub.dev",
-        "https://www.kaggle.com",
-        "https://storage.googleapis.com",
         "https://api.razorpay.com",
         "https://lumberjack.razorpay.com",
         "https://api.cashfree.com",
@@ -156,11 +148,20 @@ const helmetMiddleware = helmet({
 
 export const syncEdgeVerificationHeaders = (req, res) => {
   if (!res || res.headersSent) return;
+  const isProd = process.env.NODE_ENV === 'production';
   if (req?.cfEdgeVerified === true) {
-    res.setHeader('X-HRTA-Edge-Node', 'CLOUDFLARE_EDGE');
+    if (!isProd) {
+      res.setHeader('X-HRTA-Edge-Node', 'CLOUDFLARE_EDGE');
+    } else {
+      try { res.removeHeader('X-HRTA-Edge-Node'); } catch (_) {}
+    }
     res.setHeader('Server', 'cloudflare');
   } else {
-    res.setHeader('X-HRTA-Edge-Node', 'ORIGIN_DIRECT');
+    if (!isProd) {
+      res.setHeader('X-HRTA-Edge-Node', 'ORIGIN_DIRECT');
+    } else {
+      try { res.removeHeader('X-HRTA-Edge-Node'); } catch (_) {}
+    }
     res.removeHeader('Server');
   }
 };
@@ -176,7 +177,11 @@ export const configureSecurityHeaders = (req, res, next) => {
   // Kept strictly in res.locals (never leaked via HTTP response headers)
   res.locals = res.locals || {};
   res.locals.nonce = crypto.randomBytes(16).toString('base64');
-  res.setHeader('X-HRTA-Security-Level', 'DEFENSE_IN_DEPTH');
+  if (process.env.NODE_ENV !== 'production') {
+    res.setHeader('X-HRTA-Security-Level', 'DEFENSE_IN_DEPTH');
+  } else {
+    try { res.removeHeader('X-HRTA-Security-Level'); } catch (_) {}
+  }
   if (req.headers['x-hrta-trace-id']) {
     const safeTraceId = String(req.headers['x-hrta-trace-id']).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
     if (safeTraceId) {
@@ -273,12 +278,20 @@ export const configureSecurityHeaders = (req, res, next) => {
         try { res.removeHeader(h); } catch (_) {}
       }
       try {
-        // Ensure X-HRTA-Edge-Node and Server reflect post-verifyCloudflareSecret state before flushing headers
+        const isProd = process.env.NODE_ENV === 'production';
         if (req?.cfEdgeVerified === true) {
-          originalSetHeader('X-HRTA-Edge-Node', 'CLOUDFLARE_EDGE');
+          if (!isProd) {
+            originalSetHeader('X-HRTA-Edge-Node', 'CLOUDFLARE_EDGE');
+          } else {
+            try { res.removeHeader('X-HRTA-Edge-Node'); } catch (_) {}
+          }
           originalSetHeader('Server', 'cloudflare');
         } else {
-          originalSetHeader('X-HRTA-Edge-Node', 'ORIGIN_DIRECT');
+          if (!isProd) {
+            originalSetHeader('X-HRTA-Edge-Node', 'ORIGIN_DIRECT');
+          } else {
+            try { res.removeHeader('X-HRTA-Edge-Node'); } catch (_) {}
+          }
           try { res.removeHeader('Server'); } catch (_) {}
         }
       } catch (_) {}

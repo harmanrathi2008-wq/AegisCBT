@@ -53,13 +53,11 @@ export function advancedRateLimiter(options = {}) {
       .trim();
     const userId = req.user?.id || 'anonymous';
     const appId = String(req.body?.applicationId || req.body?.application_id || req.headers['x-application-id'] || '').trim().toLowerCase();
-    const sessionId = req.headers['x-session-id'] || 'no-session';
-    const userAgent = String(req.headers['user-agent'] || '');
-    const acceptLang = String(req.headers['accept-language'] || '');
-    // Server-derived fingerprint only (never trust client-supplied x-fingerprint header, which can be rotated)
+    const ipHash = crypto.createHash('sha256').update(clientIp).digest('hex').slice(0, 16);
+    // Server-derived IP fingerprint only (never allow rotating User-Agent/Accept-Language/X-Session-Id to bypass rate limits)
     const fingerprint = crypto
       .createHash('sha256')
-      .update(`${clientIp}|${userAgent}|${acceptLang}`)
+      .update(`${clientIp}`)
       .digest('hex')
       .slice(0, 32);
 
@@ -73,7 +71,7 @@ export function advancedRateLimiter(options = {}) {
       reqPath.startsWith('/api/subjective-paper/')
     );
 
-    // 2. Define active tracking specs with NAT-safe per-dimension ceilings
+    // 2. Define active tracking specs with NAT-safe & spoof-resistant per-dimension ceilings
     const trackingSpecs = [];
     // Never fail exam-continuity routes on shared campus NAT IP exhaustion; enforce per-identity instead
     if (!isExamContinuityPath) {
@@ -84,13 +82,11 @@ export function advancedRateLimiter(options = {}) {
     }
     if (appId) {
       const appHash = crypto.createHash('sha256').update(appId).digest('hex').slice(0, 20);
-      trackingSpecs.push({ key: `app:${appHash}`, limit: max });
+      // Bind unauthenticated application ID buckets to caller IP so remote IPs cannot lock out victims
+      trackingSpecs.push({ key: userId !== 'anonymous' ? `app:${appHash}` : `app:${appHash}:${ipHash}`, limit: max });
     }
-    if (sessionId !== 'no-session') {
-      trackingSpecs.push({ key: `session:${sessionId}`, limit: max });
-    }
-    if (userId === 'anonymous' && !appId && sessionId === 'no-session') {
-      trackingSpecs.push({ key: `fingerprint:${fingerprint}`, limit: Math.max(max * 5, 100) });
+    if (userId === 'anonymous' && !appId) {
+      trackingSpecs.push({ key: `fingerprint:${fingerprint}`, limit: Math.min(ipMax, Math.max(max * 3, 60)) });
     }
 
     const useRedis = isRedisConfigured();

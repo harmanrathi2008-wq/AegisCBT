@@ -64,12 +64,23 @@ export function extractCandidateIdentityKey(req) {
  * Falls back to normalized client IP when no identity is supplied.
  */
 export function buildIdentityWeightedRateLimitKey(req, getClientIpFn, prefix = 'rl') {
-  const identityKey = extractCandidateIdentityKey(req);
-  if (identityKey) {
-    return `${prefix}:${identityKey}`;
-  }
   const ip = typeof getClientIpFn === 'function' ? getClientIpFn(req) : (req?.realIp || req?.ip || '127.0.0.1');
-  return `${prefix}:ip:${ip}`;
+  const cleanIp = String(ip || '127.0.0.1').replace(/^::ffff:/, '').trim();
+  const identityKey = extractCandidateIdentityKey(req);
+
+  if (identityKey) {
+    // Verified server-authenticated JWT user IDs cannot be spoofed across IPs
+    if (identityKey.startsWith('uid:')) {
+      return `${prefix}:${identityKey}`;
+    }
+    // Unauthenticated app/email identifiers MUST bind to caller IP to prevent remote cross-IP victim lockout DoS
+    // while keeping distinct candidate buckets behind a shared campus NAT router
+    if (identityKey.startsWith('app:')) {
+      return `${prefix}:${identityKey}:${hashIdentifier(cleanIp)}`;
+    }
+    // Never allow unverified x-session-id / x-exam-session-token headers to escape IP-bound anonymous throttling
+  }
+  return `${prefix}:ip:${cleanIp}`;
 }
 
 /**

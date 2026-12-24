@@ -365,3 +365,123 @@ test('AUDIT-L1 & AUDIT-L7 Hardening: pre-parse RBAC/Turnstile, public rate-limit
   assert.equal(serverSrc.includes('(verifiedAuth.userId || !isRedisConfigured())'), false);
   assert.ok(serverSrc.includes('if (supabaseAdmin && verifiedAuth.userId)'));
 });
+
+test('AUDIT-L0, AUDIT-L1-005/006 & AUDIT-L2-001..004 Regressions: edge CSP/CORS, NAT isolation, WAF depth/padding, SVG & Buffer DLP', async () => {
+  const {
+    isTrustedCorsOrigin,
+    DEFAULT_MAX_OBJECT_DEPTH
+  } = await import('../services/securityUtils.js');
+  const { configureSecurityHeaders } = await import('../middleware/securityHeaders.js');
+  const { buildIdentityWeightedRateLimitKey } = await import('../services/natAwareRateLimit.js');
+  const { isExamOrTelemetryRoute } = await import('../middleware/rateLimiters.js');
+  const { inspectPayload, hrtaWafInspectionMiddleware } = await import('../middleware/inspectionEngine.js');
+  const { sanitizeString } = await import('../middleware/inputSanitizer.js');
+  const { countPiiRecords, inspectAndRedactOutboundPayload, dlpEgressShieldMiddleware } = await import('../middleware/dlpEgressShield.js');
+
+  // AUDIT-L0-001: capacitor/https localhost blocked in prod unless explicitly enabled
+  assert.equal(isTrustedCorsOrigin('https://localhost', { env: {}, isDevEnv: false }), false);
+  assert.equal(isTrustedCorsOrigin('capacitor://localhost', { env: {}, isDevEnv: false }), false);
+  assert.equal(isTrustedCorsOrigin('https://localhost', { env: { ALLOW_CAPACITOR_ORIGINS: 'true' }, isDevEnv: false }), true);
+
+  // AUDIT-L0-002: zero wildcard supabase/livekit in connectSrc, zero edge oracle headers in production
+  const secHeadersSrc = fs.readFileSync(path.join(ROOT, 'middleware/securityHeaders.js'), 'utf8');
+  const connectBlock = secHeadersSrc.slice(secHeadersSrc.indexOf('connectSrc:'), secHeadersSrc.indexOf('fontSrc:'));
+  assert.equal(connectBlock.includes('*.supabase.co'), false);
+  assert.equal(connectBlock.includes('*.livekit.cloud'), false);
+
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    const hdrMap = {};
+    const mockRes = {
+      headersSent: false,
+      locals: {},
+      setHeader(k, v) { hdrMap[k.toLowerCase()] = v; },
+      removeHeader(k) { delete hdrMap[k.toLowerCase()]; },
+      getHeader(k) { return hdrMap[k.toLowerCase()]; },
+      writeHead(code) { return code; }
+    };
+    await new Promise((resolve) => configureSecurityHeaders({ headers: {}, path: '/api/health', originalUrl: '/api/health' }, mockRes, resolve));
+    assert.equal(hdrMap['x-hrta-edge-node'], undefined);
+    assert.equal(hdrMap['x-hrta-security-level'], undefined);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+
+  // AUDIT-L1-005: unauthenticated app keys bind to caller IP; random x-session-id cannot escape IP bucket
+  const keyIpA = buildIdentityWeightedRateLimitKey({ body: { applicationId: 'CAND-001' } }, () => '198.51.100.1', 'auth');
+  const keyIpB = buildIdentityWeightedRateLimitKey({ body: { applicationId: 'CAND-001' } }, () => '198.51.100.2', 'auth');
+  assert.notEqual(keyIpA, keyIpB);
+
+  const sessEscKey = buildIdentityWeightedRateLimitKey({ body: {}, headers: { 'x-session-id': 'random-attacker-session-1234' } }, () => '198.51.100.9', 'auth');
+  assert.equal(sessEscKey, 'auth:ip:198.51.100.9');
+
+  // AUDIT-L1-006: /stream bypass restricted to live-telemetry-stream; DB-heavy non-continuity routes stay rate-limited
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  assert.equal(serverSrc.includes("req.path.includes('/stream')"), false);
+  assert.equal(isExamOrTelemetryRoute('/api/student/dashboard-data'), false);
+  assert.equal(isExamOrTelemetryRoute('/api/audit-log/batch'), false);
+
+  // AUDIT-L2-002: aligned depth 12 fail-closed + >8KB padded & decimal-entity XSS caught on exempted routes
+  assert.equal(DEFAULT_MAX_OBJECT_DEPTH, 12);
+  let deep = { ok: true };
+  for (let i = 0; i < 14; i++) deep = { child: deep };
+  assert.equal(inspectPayload(deep)?.type, 'PAYLOAD_DEPTH_EXCEEDED');
+
+  let blockedPadded = false;
+  hrtaWafInspectionMiddleware(
+    {
+      path: '/api/student/messages',
+      originalUrl: '/api/student/messages',
+      method: 'POST',
+      headers: { 'user-agent': 'Mozilla/5.0' },
+      query: {},
+      body: { message: 'x'.repeat(9000) + '<svg ontoggle=alert(1)>' },
+      ip: '198.51.100.88'
+    },
+    { status() { return { json() { blockedPadded = true; } }; } },
+    () => {}
+  );
+  assert.equal(blockedPadded, true);
+
+  let blockedDecimalEntity = false;
+  hrtaWafInspectionMiddleware(
+    {
+      path: '/api/ai/chat',
+      originalUrl: '/api/ai/chat',
+      method: 'POST',
+      headers: { 'user-agent': 'Mozilla/5.0' },
+      query: {},
+      body: { message: '&#60;script>alert(1)</script>' },
+      ip: '198.51.100.89'
+    },
+    { status() { return { json() { blockedDecimalEntity = true; } }; } },
+    () => {}
+  );
+  assert.equal(blockedDecimalEntity, true);
+
+  // AUDIT-L2-003: >2KB data:image/svg+xml base64 URI is sanitized instead of fast-path skipped
+  const sanitizedSvgUri = sanitizeString('data:image/svg+xml;base64,' + 'A'.repeat(2500));
+  assert.ok(sanitizedSvgUri.startsWith('data:text/plain;'));
+
+  // AUDIT-L2-004: canonical PII fields counted + depth redaction + Buffer CSV neutralization
+  assert.equal(countPiiRecords([{ application_id: 'APP1', date_of_birth: '2005-01-01', full_name: 'A' }]), 1);
+  let deepOut = { jwt: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.c2ln' };
+  for (let i = 0; i < 14; i++) deepOut = { nested: deepOut };
+  const redactedOut = inspectAndRedactOutboundPayload(deepOut);
+  assert.ok(redactedOut.findings.includes('MAX_DEPTH_REDACTION'));
+
+  let sentCsv = null;
+  const mockDlpRes = {
+    statusCode: 200,
+    headers: { 'content-type': 'text/csv; charset=utf-8' },
+    getHeader(k) { return this.headers[k.toLowerCase()]; },
+    json(x) { return x; },
+    send(body) { sentCsv = body; return body; }
+  };
+  dlpEgressShieldMiddleware({ originalUrl: '/api/admin/export-csv', path: '/api/admin/export-csv', headers: {}, role: 'admin' }, mockDlpRes, () => {});
+  mockDlpRes.send(Buffer.from('h1\n=CMD|calc', 'utf8'));
+  assert.equal(Buffer.isBuffer(sentCsv), true);
+  assert.ok(sentCsv.toString('utf8').includes("'=CMD|calc"));
+});
