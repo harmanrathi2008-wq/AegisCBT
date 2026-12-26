@@ -253,6 +253,11 @@ export async function getLatestCandidateConsent({
     return { hasConsent: false, status: 'NONE', code: 'CONSENT_REQUIRED', record: null };
   }
   if (relevant.consent_action === 'GRANTED') {
+    const purposes = relevant.purposes && typeof relevant.purposes === 'object' ? relevant.purposes : {};
+    const allRequiredGranted = REQUIRED_CONSENT_PURPOSE_KEYS.every((k) => purposes[k] === true);
+    if (!allRequiredGranted) {
+      return { hasConsent: false, status: 'INCOMPLETE', code: 'CONSENT_REQUIRED', record: relevant };
+    }
     return { hasConsent: true, status: 'GRANTED', code: 'CONSENT_GRANTED', record: relevant };
   }
   return { hasConsent: false, status: 'WITHDRAWN', code: 'CONSENT_WITHDRAWN', record: relevant };

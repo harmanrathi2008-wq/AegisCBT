@@ -4,7 +4,14 @@
  */
 
 import { escapeHtml } from './securityUtils.js';
-import { acquireDistributedLease, isBackgroundWorkersEnabled } from './distributedStore.js';
+import {
+  acquireDistributedLease,
+  acquireFencedLeaseStatus,
+  createLeaseHeartbeat,
+  createLeaseOwnerToken,
+  isBackgroundWorkersEnabled,
+  releaseDistributedLease
+} from './distributedStore.js';
 
 const FALLBACK_PORT = process.env.DEFAULT_APP_PORT || process.env.PORT || '3000';
 const DEFAULT_PORTAL_URL = (process.env.PRIMARY_DOMAIN || process.env.FRONTEND_URL || `http://localhost:${FALLBACK_PORT}`).replace(/\/+$/, '');
@@ -327,9 +334,12 @@ export async function enqueueNotification({ supabaseAdmin, recipientEmail, templ
 const OUTBOX_BATCH_LIMIT = 50;
 const OUTBOX_CONCURRENCY = 10;
 
-async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }) {
+async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn, heartbeat = null }) {
   let claimedAttempts = 0;
   try {
+    if (heartbeat?.lost) {
+      return;
+    }
     const itemMaxAttempts = Number.isFinite(Number(item.max_attempts)) && Number(item.max_attempts) > 0
       ? Number(item.max_attempts)
       : 5;
@@ -338,7 +348,8 @@ async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }
       await supabaseAdmin
         .from('notification_outbox')
         .update({ status: 'FAILED', next_retry_at: null })
-        .eq('id', item.id);
+        .eq('id', item.id)
+        .eq('attempts', item.attempts || 0);
       return;
     }
 
@@ -361,6 +372,10 @@ async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }
       return; // Already claimed by another worker/replica
     }
 
+    if (heartbeat?.lost) {
+      return;
+    }
+
     const templateBuilder = TEMPLATES[item.template_type];
     if (!templateBuilder) {
       throw new Error(`Unknown outbox template type: ${item.template_type}`);
@@ -377,7 +392,7 @@ async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }
       isOtp: item.template_type === 'STUDENT_APPLICATION_OTP' || item.template_type === 'STUDENT_LOGIN_OTP'
     });
 
-    // Mark as SENT only after confirmed dispatch
+    // Fenced status commit: ensure claim was not stolen by another worker during slow SMTP dispatch
     await supabaseAdmin
       .from('notification_outbox')
       .update({
@@ -385,7 +400,9 @@ async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }
         processed_at: new Date().toISOString(),
         last_error: null
       })
-      .eq('id', item.id);
+      .eq('id', item.id)
+      .eq('status', 'PROCESSING')
+      .eq('attempts', claimedAttempts);
   } catch (err) {
     console.warn(`[Outbox] Dispatch error for item ${item.id}:`, err.message);
     const nextAttempts = Math.max(claimedAttempts || 0, (item.attempts || 0) + 1);
@@ -405,7 +422,9 @@ async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }
         last_error: err.message,
         next_retry_at: nextRetry
       })
-      .eq('id', item.id);
+      .eq('id', item.id)
+      .eq('status', 'PROCESSING')
+      .eq('attempts', claimedAttempts || (item.attempts || 0));
   }
 }
 
@@ -417,10 +436,21 @@ export async function processOutboxBatch(supabaseAdmin, sendEmailFn, { skipLease
   const activeSendEmailFn = typeof sendEmailFn === 'function' ? sendEmailFn : registeredSendEmailFn;
   if (workerRunning || !supabaseAdmin || typeof activeSendEmailFn !== 'function') return;
 
-  // Under horizontal scaling, acquire a short distributed leader lease so pods do not stampede Postgres
+  // Under horizontal scaling, acquire an owner-fenced distributed lease and renew via heartbeat
+  let leaseOwner = null;
+  let leaseFenceToken = null;
+  let heartbeat = null;
   if (!skipLease) {
-    const hasLease = await acquireDistributedLease('notification_outbox_worker', 20);
-    if (!hasLease) return;
+    leaseOwner = createLeaseOwnerToken('notif_outbox');
+    const lease = await acquireFencedLeaseStatus('notification_outbox_worker', 60, leaseOwner);
+    if (!lease.acquired) return;
+    leaseFenceToken = lease.fenceToken;
+    heartbeat = createLeaseHeartbeat({
+      leaseName: 'notification_outbox_worker',
+      ownerId: leaseOwner,
+      fenceToken: leaseFenceToken,
+      ttlSeconds: 60
+    });
   }
 
   workerRunning = true;
@@ -445,14 +475,24 @@ export async function processOutboxBatch(supabaseAdmin, sendEmailFn, { skipLease
 
     hasMoreBacklog = items.length >= OUTBOX_BATCH_LIMIT;
     for (let i = 0; i < items.length; i += OUTBOX_CONCURRENCY) {
+      if (heartbeat?.lost) {
+        hasMoreBacklog = false;
+        break;
+      }
       const chunk = items.slice(i, i + OUTBOX_CONCURRENCY);
       await Promise.allSettled(
-        chunk.map((item) => processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn }))
+        chunk.map((item) => processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn, heartbeat }))
       );
     }
   } catch (outerErr) {
     console.error('[Outbox] Batch processing exception:', outerErr.message);
   } finally {
+    heartbeat?.stop();
+    if (leaseOwner) {
+      await releaseDistributedLease('notification_outbox_worker', leaseOwner, {
+        expectedFenceToken: leaseFenceToken
+      }).catch(() => {});
+    }
     workerRunning = false;
     if (hasMoreBacklog && drainCyclesRemaining > 0 && isBackgroundWorkersEnabled()) {
       const continuationTimer = setTimeout(() => {

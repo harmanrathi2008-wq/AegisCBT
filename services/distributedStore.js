@@ -131,12 +131,26 @@ export class BoundedMap extends Map {
 const localKvCache = new BoundedTtlCache({ maxEntries: 200_000, defaultTtlMs: 60_000 });
 const localWindowCounters = new BoundedTtlCache({ maxEntries: 200_000, defaultTtlMs: 60_000 });
 const localLeases = new BoundedTtlCache({ maxEntries: 500, defaultTtlMs: 30_000 });
+const localLeaseFences = new BoundedMap(5_000);
 const localCachePruneTimer = setInterval(() => {
   localKvCache.prune();
   localWindowCounters.prune();
   localLeases.prune();
 }, 60 * 1000);
 if (typeof localCachePruneTimer.unref === 'function') localCachePruneTimer.unref();
+
+/**
+ * Generates a unique, run-scoped lease owner token so concurrent workers or
+ * consecutive runs on the same host never alias on shared INSTANCE_ID.
+ */
+export function createLeaseOwnerToken(scope = 'worker') {
+  const cleanScope = String(scope || 'worker').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'worker';
+  return `${INSTANCE_ID}:${cleanScope}:${crypto.randomUUID()}`;
+}
+
+function isEvalUnsupportedError(errorMsg) {
+  return /unknown command|eval.*not supported|noscript/i.test(String(errorMsg || ''));
+}
 
 // Redis circuit breaker & fallback telemetry (prevents request stalls if Upstash is unreachable)
 let redisConsecutiveFailures = 0;
@@ -282,6 +296,7 @@ export function resetRedisCircuitForTests() {
   localKvCache.clear();
   localWindowCounters.clear();
   localLeases.clear();
+  localLeaseFences.clear();
 }
 
 export async function distributedGetWithStatus(key, opts = {}) {
@@ -526,8 +541,376 @@ export async function acquireDistributedLease(leaseName, ttlSeconds = 30, ownerI
   return status.acquired;
 }
 
+export async function acquireFencedLeaseStatus(
+  leaseName,
+  ttlSeconds = 30,
+  ownerId = createLeaseOwnerToken('fenced'),
+  opts = {}
+) {
+  const fullKey = prefixKey(`lease:${leaseName}`, opts.env);
+  const fenceKey = prefixKey(`lease_fence:${leaseName}`, opts.env);
+  const ttl = Math.max(2, Math.floor(Number(ttlSeconds) || 30));
+  const cfg = getRedisConfig(opts.env);
+
+  if (cfg.configured) {
+    const luaAcquireFenced =
+      "if redis.call('set', KEYS[1], ARGV[1], 'NX', 'EX', tonumber(ARGV[2])) then return redis.call('incr', KEYS[2]) else return 0 end";
+    const evalRes = await executeRedisCommand(
+      'EVAL',
+      [luaAcquireFenced, 2, fullKey, fenceKey, ownerId, ttl],
+      opts
+    );
+    if (evalRes.ok) {
+      const fenceNum = Number(evalRes.result);
+      if (Number.isFinite(fenceNum) && fenceNum > 0) {
+        const leaseExpiresAtMs = Date.now() + ttl * 1000;
+        localLeases.set(fullKey, ownerId, ttl * 1000);
+        localLeaseFences.set(fenceKey, fenceNum);
+        return {
+          acquired: true,
+          reason: 'acquired',
+          ownerId,
+          fenceToken: fenceNum,
+          leaseExpiresAtMs
+        };
+      }
+      return {
+        acquired: false,
+        reason: 'already_held',
+        ownerId,
+        fenceToken: null,
+        leaseExpiresAtMs: 0
+      };
+    }
+
+    if (isEvalUnsupportedError(evalRes.error)) {
+      const setRes = await executeRedisCommand('SET', [fullKey, ownerId, 'NX', 'EX', ttl], opts);
+      if (!setRes.ok) {
+        return {
+          acquired: false,
+          reason: setRes.circuitOpen ? 'redis_circuit_open' : 'redis_unavailable',
+          ownerId,
+          fenceToken: null,
+          leaseExpiresAtMs: 0,
+          error: setRes.error || 'redis_unavailable'
+        };
+      }
+      if (setRes.result !== 'OK') {
+        return {
+          acquired: false,
+          reason: 'already_held',
+          ownerId,
+          fenceToken: null,
+          leaseExpiresAtMs: 0
+        };
+      }
+      const incrRes = await executeRedisCommand('INCR', [fenceKey], opts);
+      if (!incrRes.ok) {
+        await releaseDistributedLease(leaseName, ownerId, opts).catch(() => {});
+        return {
+          acquired: false,
+          reason: 'redis_unavailable',
+          ownerId,
+          fenceToken: null,
+          leaseExpiresAtMs: 0,
+          error: incrRes.error || 'fence_incr_failed'
+        };
+      }
+      const fenceNum = Number(incrRes.result) || 1;
+      const leaseExpiresAtMs = Date.now() + ttl * 1000;
+      localLeases.set(fullKey, ownerId, ttl * 1000);
+      localLeaseFences.set(fenceKey, fenceNum);
+      return {
+        acquired: true,
+        reason: 'acquired',
+        ownerId,
+        fenceToken: fenceNum,
+        leaseExpiresAtMs
+      };
+    }
+
+    return {
+      acquired: false,
+      reason: evalRes.circuitOpen ? 'redis_circuit_open' : 'redis_unavailable',
+      ownerId,
+      fenceToken: null,
+      leaseExpiresAtMs: 0,
+      error: evalRes.error || 'redis_unavailable'
+    };
+  }
+
+  const currentOwner = localLeases.get(fullKey);
+  if (currentOwner && currentOwner !== ownerId) {
+    return {
+      acquired: false,
+      reason: 'already_held',
+      ownerId,
+      fenceToken: null,
+      leaseExpiresAtMs: 0
+    };
+  }
+  const nextFence = (Number(localLeaseFences.get(fenceKey)) || 0) + 1;
+  const leaseExpiresAtMs = Date.now() + ttl * 1000;
+  localLeases.set(fullKey, ownerId, ttl * 1000);
+  localLeaseFences.set(fenceKey, nextFence);
+  return {
+    acquired: true,
+    reason: 'acquired',
+    ownerId,
+    fenceToken: nextFence,
+    leaseExpiresAtMs
+  };
+}
+
+export async function getDistributedLeaseFenceToken(leaseName, opts = {}) {
+  const fenceKey = prefixKey(`lease_fence:${leaseName}`, opts.env);
+  const cfg = getRedisConfig(opts.env);
+  if (cfg.configured) {
+    const res = await executeRedisCommand('GET', [fenceKey], opts);
+    if (!res.ok) {
+      return { ok: false, fenceToken: null, error: res.error || 'redis_unavailable' };
+    }
+    const num = res.result === null || res.result === undefined ? 0 : Number(res.result);
+    return { ok: true, fenceToken: Number.isFinite(num) ? num : 0 };
+  }
+  const localVal = Number(localLeaseFences.get(fenceKey)) || 0;
+  return { ok: true, fenceToken: localVal };
+}
+
+/**
+ * Renews an active distributed lease ONLY if `ownerId` (and optional `expectedFenceToken`)
+ * still holds ownership, distinguishing true lease loss from transient Redis errors.
+ */
+export async function renewDistributedLeaseStatus(leaseName, ownerId, ttlSeconds = 30, opts = {}) {
+  if (!ownerId) {
+    return {
+      renewed: false,
+      lost: true,
+      transientError: false,
+      reason: 'missing_owner',
+      ownerId: '',
+      leaseExpiresAtMs: 0
+    };
+  }
+
+  const fullKey = prefixKey(`lease:${leaseName}`, opts.env);
+  const fenceKey = prefixKey(`lease_fence:${leaseName}`, opts.env);
+  const ttl = Math.max(2, Math.floor(Number(ttlSeconds) || 30));
+  const hasFenceCheck = opts.expectedFenceToken !== undefined && opts.expectedFenceToken !== null;
+  const expectedFence = hasFenceCheck ? Number(opts.expectedFenceToken) : null;
+  const cfg = getRedisConfig(opts.env);
+
+  if (cfg.configured) {
+    const luaRenew = hasFenceCheck
+      ? "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2]) or '0') == tonumber(ARGV[3]) then redis.call('expire', KEYS[1], tonumber(ARGV[2])) return 1 else return 0 end"
+      : "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('expire', KEYS[1], tonumber(ARGV[2])) return 1 else return 0 end";
+
+    const evalArgs = hasFenceCheck
+      ? [luaRenew, 2, fullKey, fenceKey, ownerId, ttl, expectedFence]
+      : [luaRenew, 1, fullKey, ownerId, ttl];
+
+    const evalRes = await executeRedisCommand('EVAL', evalArgs, opts);
+    if (evalRes.ok) {
+      if (Number(evalRes.result) > 0) {
+        const leaseExpiresAtMs = Date.now() + ttl * 1000;
+        localLeases.set(fullKey, ownerId, ttl * 1000);
+        return {
+          renewed: true,
+          lost: false,
+          transientError: false,
+          reason: 'renewed',
+          ownerId,
+          leaseExpiresAtMs
+        };
+      }
+      if (localLeases.get(fullKey) === ownerId) {
+        localLeases.delete(fullKey);
+      }
+      return {
+        renewed: false,
+        lost: true,
+        transientError: false,
+        reason: 'lease_lost',
+        ownerId,
+        leaseExpiresAtMs: 0
+      };
+    }
+
+    return {
+      renewed: false,
+      lost: false,
+      transientError: true,
+      reason: evalRes.circuitOpen ? 'redis_circuit_open' : 'redis_unavailable',
+      error: evalRes.error || 'redis_unavailable',
+      ownerId,
+      leaseExpiresAtMs: 0
+    };
+  }
+
+  const currentOwner = localLeases.get(fullKey);
+  const currentFence = Number(localLeaseFences.get(fenceKey)) || 0;
+  if (!currentOwner || currentOwner !== ownerId || (hasFenceCheck && currentFence !== expectedFence)) {
+    if (currentOwner === ownerId) {
+      localLeases.delete(fullKey);
+    }
+    return {
+      renewed: false,
+      lost: true,
+      transientError: false,
+      reason: 'lease_lost',
+      ownerId,
+      leaseExpiresAtMs: 0
+    };
+  }
+
+  const leaseExpiresAtMs = Date.now() + ttl * 1000;
+  localLeases.set(fullKey, ownerId, ttl * 1000);
+  return {
+    renewed: true,
+    lost: false,
+    transientError: false,
+    reason: 'renewed',
+    ownerId,
+    leaseExpiresAtMs
+  };
+}
+
+export async function renewDistributedLease(leaseName, ownerId, ttlSeconds = 30, opts = {}) {
+  const status = await renewDistributedLeaseStatus(leaseName, ownerId, ttlSeconds, opts);
+  return status.renewed;
+}
+
+/**
+ * Ownership-verified periodic lease heartbeat with transient-blip tolerance up to
+ * the confirmed lease expiry deadline (aborts cleanly before another worker can take over).
+ */
+export function createLeaseHeartbeat({
+  leaseName,
+  ownerId,
+  fenceToken = null,
+  ttlSeconds = 30,
+  renewIntervalMs = null,
+  safetyMarginMs = null,
+  onLeaseLost = null,
+  logger = console,
+  opts = {}
+} = {}) {
+  const ttl = Math.max(2, Math.floor(Number(ttlSeconds) || 30));
+  const resolvedMarginMs = safetyMarginMs !== null && safetyMarginMs !== undefined
+    ? Math.max(0, Number(safetyMarginMs))
+    : Math.min(5000, Math.floor(ttl * 250));
+  const resolvedIntervalMs = renewIntervalMs !== null && renewIntervalMs !== undefined
+    ? Math.max(50, Number(renewIntervalMs))
+    : Math.max(1000, Math.floor((ttl * 1000) / 3));
+
+  const abortController = new AbortController();
+  let lastConfirmedExpiryMs = Date.now() + ttl * 1000;
+  let lost = false;
+  let stopped = false;
+  let consecutiveTransientErrors = 0;
+  let timer = null;
+  let inFlight = null;
+
+  const markLost = (detail) => {
+    if (lost) return;
+    lost = true;
+    stopped = true;
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    const reasonMsg = detail?.reason || 'lease_lost';
+    if (!abortController.signal.aborted) {
+      abortController.abort(new Error(`LEASE_LOST:${reasonMsg}`));
+    }
+    if (typeof onLeaseLost === 'function') {
+      try {
+        Promise.resolve(onLeaseLost(detail)).catch(() => {});
+      } catch (_) {}
+    }
+  };
+
+  const renewNow = async () => {
+    if (lost) {
+      return { ok: false, lost: true, transientError: false, reason: 'lease_lost' };
+    }
+    if (inFlight) return inFlight;
+
+    inFlight = (async () => {
+      const res = await renewDistributedLeaseStatus(leaseName, ownerId, ttl, {
+        ...opts,
+        expectedFenceToken: fenceToken
+      });
+      if (res.renewed) {
+        consecutiveTransientErrors = 0;
+        lastConfirmedExpiryMs = res.leaseExpiresAtMs || (Date.now() + ttl * 1000);
+        return { ok: true, lost: false, transientError: false, reason: 'renewed' };
+      }
+      if (res.lost) {
+        markLost(res);
+        return { ok: false, lost: true, transientError: false, reason: res.reason || 'lease_lost' };
+      }
+
+      consecutiveTransientErrors += 1;
+      const now = Date.now();
+      if (now >= lastConfirmedExpiryMs - resolvedMarginMs) {
+        markLost({ ...res, lost: true, reason: 'renewal_ttl_exhausted' });
+        return { ok: false, lost: true, transientError: true, reason: 'renewal_ttl_exhausted' };
+      }
+      logger?.warn?.(
+        `[Distributed Lease] Transient error renewing "${leaseName}" (${res.reason}); ` +
+        `${Math.max(0, lastConfirmedExpiryMs - now)}ms remaining before hard lease loss`
+      );
+      return {
+        ok: false,
+        lost: false,
+        transientError: true,
+        reason: res.reason || 'redis_unavailable',
+        consecutiveTransientErrors
+      };
+    })().finally(() => {
+      inFlight = null;
+    });
+
+    return inFlight;
+  };
+
+  timer = setInterval(() => {
+    if (stopped || lost) return;
+    renewNow().catch(() => {});
+  }, resolvedIntervalMs);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  return {
+    ownerId,
+    fenceToken,
+    signal: abortController.signal,
+    get lost() {
+      return lost;
+    },
+    get consecutiveTransientErrors() {
+      return consecutiveTransientErrors;
+    },
+    get lastConfirmedExpiryMs() {
+      return lastConfirmedExpiryMs;
+    },
+    isValid() {
+      return !lost && Date.now() < lastConfirmedExpiryMs;
+    },
+    renewNow,
+    stop() {
+      stopped = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+  };
+}
+
 export async function releaseDistributedLease(leaseName, ownerId = INSTANCE_ID, opts = {}) {
   const fullKey = prefixKey(`lease:${leaseName}`, opts.env);
+  const fenceKey = prefixKey(`lease_fence:${leaseName}`, opts.env);
   if (localLeases.get(fullKey) === ownerId) {
     localLeases.delete(fullKey);
   }
@@ -537,18 +920,35 @@ export async function releaseDistributedLease(leaseName, ownerId = INSTANCE_ID, 
     return true;
   }
 
-  const luaUnlock =
-    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
-  const evalRes = await executeRedisCommand('EVAL', [luaUnlock, 1, fullKey, ownerId], opts);
+  const hasFenceCheck = opts.expectedFenceToken !== undefined && opts.expectedFenceToken !== null;
+  const expectedFence = hasFenceCheck ? Number(opts.expectedFenceToken) : null;
+  const luaUnlock = hasFenceCheck
+    ? "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2]) or '0') == tonumber(ARGV[2]) then return redis.call('del', KEYS[1]) else return 0 end"
+    : "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+
+  const evalArgs = hasFenceCheck
+    ? [luaUnlock, 2, fullKey, fenceKey, ownerId, expectedFence]
+    : [luaUnlock, 1, fullKey, ownerId];
+
+  const evalRes = await executeRedisCommand('EVAL', evalArgs, opts);
   if (evalRes.ok) {
     return Number(evalRes.result) > 0;
   }
 
-  // Fallback for REST Redis proxies/mocks that do not expose Lua EVAL
-  const currentRes = await executeRedisCommand('GET', [fullKey], opts);
-  if (currentRes.ok && currentRes.result === ownerId) {
-    const delRes = await executeRedisCommand('DEL', [fullKey], opts);
-    return Boolean(delRes.ok);
+  // Only fall back when the proxy/mock explicitly does not expose Lua EVAL;
+  // never issue a non-atomic GET+DEL on transient network outages.
+  if (isEvalUnsupportedError(evalRes.error)) {
+    const currentRes = await executeRedisCommand('GET', [fullKey], opts);
+    if (currentRes.ok && currentRes.result === ownerId) {
+      if (hasFenceCheck) {
+        const fenceRes = await executeRedisCommand('GET', [fenceKey], opts);
+        if (!fenceRes.ok || Number(fenceRes.result) !== expectedFence) {
+          return false;
+        }
+      }
+      const delRes = await executeRedisCommand('DEL', [fullKey], opts);
+      return Boolean(delRes.ok);
+    }
   }
   return false;
 }
@@ -565,6 +965,10 @@ export async function withDistributedLock(
     waitTimeoutMs = 4000,
     retryDelayMs = 40,
     failOpenOnRedisError,
+    fenced = false,
+    renewLease = false,
+    renewIntervalMs = null,
+    onLeaseLost = null,
     env = process.env,
     fetchImpl = fetch
   } = {}
@@ -586,14 +990,18 @@ export async function withDistributedLock(
     const opts = { env, fetchImpl };
     const deadline = Date.now() + Math.max(0, Number(waitTimeoutMs) || 0);
     let distributedAcquired = false;
+    let fenceToken = null;
 
     while (true) {
-      const lease = await acquireDistributedLeaseStatus(cleanName, ttlSeconds, ownerToken, opts);
+      const lease = fenced
+        ? await acquireFencedLeaseStatus(cleanName, ttlSeconds, ownerToken, opts)
+        : await acquireDistributedLeaseStatus(cleanName, ttlSeconds, ownerToken, opts);
       if (lease.acquired) {
         distributedAcquired = true;
+        fenceToken = lease.fenceToken ?? null;
         break;
       }
-      if (lease.reason === 'redis_unavailable') {
+      if (lease.reason === 'redis_unavailable' || lease.reason === 'redis_circuit_open') {
         if (resolvedFailOpen) {
           break;
         }
@@ -612,11 +1020,33 @@ export async function withDistributedLock(
       await new Promise((r) => setTimeout(r, Math.max(15, retryDelayMs) + jitter));
     }
 
+    const heartbeat = (distributedAcquired && renewLease)
+      ? createLeaseHeartbeat({
+          leaseName: cleanName,
+          ownerId: ownerToken,
+          fenceToken,
+          ttlSeconds,
+          renewIntervalMs,
+          onLeaseLost,
+          opts
+        })
+      : null;
+
     try {
-      return await fn();
+      return await fn({
+        ownerToken,
+        fenceToken,
+        signal: heartbeat?.signal || null,
+        heartbeat
+      });
     } finally {
+      heartbeat?.stop();
       if (distributedAcquired) {
-        await releaseDistributedLease(cleanName, ownerToken, opts).catch(() => {});
+        await releaseDistributedLease(
+          cleanName,
+          ownerToken,
+          fenceToken !== null ? { ...opts, expectedFenceToken: fenceToken } : opts
+        ).catch(() => {});
       }
     }
   });

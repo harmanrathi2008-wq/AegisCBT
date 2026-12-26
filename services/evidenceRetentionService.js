@@ -4,14 +4,403 @@
  * authenticated assets, Supabase Storage objects, and student deletion media/AI cleanup.
  */
 
+import crypto from 'crypto';
 import { v2 as cloudinary } from 'cloudinary';
 import { parseCloudinaryAssetPath } from './securityHardeningHelpers.js';
 import { isMissingPaymentSchemaError } from '../backend/app/services/paymentFlowService.js';
-import { acquireDistributedLease, releaseDistributedLease, isBackgroundWorkersEnabled } from './distributedStore.js';
+import {
+  acquireDistributedLease,
+  acquireFencedLeaseStatus,
+  createLeaseHeartbeat,
+  createLeaseOwnerToken,
+  distributedGetJsonWithStatus,
+  distributedSetJson,
+  isBackgroundWorkersEnabled,
+  releaseDistributedLease,
+  renewDistributedLeaseStatus
+} from './distributedStore.js';
 
 const DEFAULT_RETENTION_DAYS = 30;
 const DELETE_BATCH_SIZE = 200;
+const RETENTION_LEASE_NAME = 'proctoring_evidence_retention_purge';
 let evidencePurgeTimer = null;
+
+export class RetentionOutboxError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'RetentionOutboxError';
+    this.code = code;
+    Object.assign(this, details);
+  }
+}
+
+export function buildRetentionIdempotencyKey({
+  opType = 'RETENTION_PURGE',
+  cutoffIso = '',
+  urls = [],
+  ids = []
+} = {}) {
+  const sortedUrls = Array.from(new Set((urls || []).filter(Boolean).map(String))).sort();
+  const sortedIds = Array.from(new Set((ids || []).filter(Boolean).map(String))).sort();
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ opType, cutoffIso, urls: sortedUrls, ids: sortedIds }))
+    .digest('hex');
+}
+
+/**
+ * In-memory (and optional backing receipt) fenced retention outbox store.
+ * Guarantees compare-and-set lease claims, monotonic fencing validation on
+ * every checkpoint transition, and durable idempotency receipts across crashes.
+ */
+export function createInMemoryRetentionOutboxStore() {
+  const items = new Map();
+  const byIdempotencyKey = new Map();
+  const externalReceipts = new Map();
+  let seq = 0;
+
+  const clone = (row) => (row ? JSON.parse(JSON.stringify(row)) : null);
+
+  const assertFencedOwner = (item, ownerId, fenceToken) => {
+    if (!item) {
+      throw new RetentionOutboxError('OUTBOX_ITEM_NOT_FOUND', 'Retention outbox item not found.');
+    }
+    if (
+      !ownerId ||
+      item.lease_owner !== ownerId ||
+      Number(item.fence_token) !== Number(fenceToken)
+    ) {
+      throw new RetentionOutboxError(
+        'STALE_LEASE_FENCE',
+        `Fencing token mismatch on retention outbox item ${item.id} (expected owner=${item.lease_owner} fence=${item.fence_token}, got owner=${ownerId} fence=${fenceToken}).`,
+        {
+          itemId: item.id,
+          expectedOwner: item.lease_owner,
+          currentFenceToken: item.fence_token,
+          attemptedOwner: ownerId,
+          attemptedFenceToken: fenceToken
+        }
+      );
+    }
+  };
+
+  return {
+    async enqueue({
+      idempotencyKey,
+      opType = 'RETENTION_PURGE',
+      payload = {},
+      maxAttempts = 5,
+      nowMs = Date.now()
+    } = {}) {
+      const cleanKey = String(idempotencyKey || buildRetentionIdempotencyKey({ opType, ...payload })).trim();
+      const existingId = byIdempotencyKey.get(cleanKey);
+      if (existingId && items.has(existingId)) {
+        const existing = items.get(existingId);
+        if (existing.status !== 'FAILED') {
+          return { inserted: false, item: clone(existing) };
+        }
+      }
+      const id = `ret_obx_${++seq}_${crypto.randomUUID().slice(0, 8)}`;
+      const item = {
+        id,
+        idempotency_key: cleanKey,
+        op_type: opType,
+        payload: JSON.parse(JSON.stringify(payload || {})),
+        status: 'PENDING',
+        lease_owner: null,
+        fence_token: 0,
+        lease_expires_at_ms: 0,
+        attempts: 0,
+        max_attempts: Math.max(1, Number(maxAttempts) || 5),
+        external_completed_at: null,
+        external_result: null,
+        local_result: null,
+        last_error: null,
+        created_at: new Date(nowMs).toISOString(),
+        updated_at: new Date(nowMs).toISOString(),
+        completed_at: null
+      };
+      items.set(id, item);
+      byIdempotencyKey.set(cleanKey, id);
+      return { inserted: true, item: clone(item) };
+    },
+
+    async claimNext({
+      workerId,
+      fenceToken,
+      leaseTtlMs = 30_000,
+      nowMs = Date.now(),
+      supersedeLowerFence = false
+    } = {}) {
+      const cleanWorkerId = String(workerId || '').trim();
+      const numericFence = Number(fenceToken);
+      if (!cleanWorkerId || !Number.isFinite(numericFence) || numericFence <= 0) {
+        throw new RetentionOutboxError('INVALID_FENCE_CLAIM', 'Valid workerId and positive fenceToken are required to claim outbox work.');
+      }
+      for (const item of items.values()) {
+        if (item.status === 'COMPLETED' || item.status === 'FAILED') continue;
+        if (item.attempts >= item.max_attempts) {
+          item.status = 'FAILED';
+          item.updated_at = new Date(nowMs).toISOString();
+          continue;
+        }
+        const canSupersede = Boolean(supersedeLowerFence) && numericFence > Number(item.fence_token || 0);
+        const leaseActive = item.lease_expires_at_ms > nowMs && item.lease_owner && item.lease_owner !== cleanWorkerId;
+        if (leaseActive && !canSupersede) continue;
+        if (numericFence <= Number(item.fence_token || 0)) {
+          throw new RetentionOutboxError(
+            'STALE_LEASE_FENCE',
+            `Cannot claim outbox item ${item.id} with stale fence token ${numericFence} <= ${item.fence_token}.`,
+            { itemId: item.id, currentFenceToken: item.fence_token, attemptedFenceToken: numericFence }
+          );
+        }
+        item.lease_owner = cleanWorkerId;
+        item.fence_token = numericFence;
+        item.lease_expires_at_ms = nowMs + Math.max(100, Number(leaseTtlMs) || 30_000);
+        item.attempts += 1;
+        item.status = item.external_completed_at ? 'EXTERNAL_SUCCEEDED' : 'PROCESSING';
+        item.updated_at = new Date(nowMs).toISOString();
+        return clone(item);
+      }
+      return null;
+    },
+
+    async hasExternalReceipt(idempotencyKey) {
+      return externalReceipts.get(String(idempotencyKey || '')) || null;
+    },
+
+    async recordExternalReceipt(idempotencyKey, result = {}, nowMs = Date.now()) {
+      const cleanKey = String(idempotencyKey || '').trim();
+      if (!cleanKey) return null;
+      const existing = externalReceipts.get(cleanKey);
+      if (existing) return clone(existing);
+      const entry = {
+        idempotencyKey: cleanKey,
+        completedAt: new Date(nowMs).toISOString(),
+        result: JSON.parse(JSON.stringify(result || {}))
+      };
+      externalReceipts.set(cleanKey, entry);
+      return clone(entry);
+    },
+
+    async markExternalCompleted({ itemId, ownerId, fenceToken, externalResult = {}, nowMs = Date.now() } = {}) {
+      const item = items.get(itemId);
+      assertFencedOwner(item, ownerId, fenceToken);
+      if (!item.external_completed_at) {
+        item.external_completed_at = new Date(nowMs).toISOString();
+      }
+      item.external_result = JSON.parse(JSON.stringify(externalResult || {}));
+      if (item.status !== 'COMPLETED') {
+        item.status = 'EXTERNAL_SUCCEEDED';
+      }
+      item.updated_at = new Date(nowMs).toISOString();
+      return clone(item);
+    },
+
+    async markCompleted({ itemId, ownerId, fenceToken, localResult = {}, nowMs = Date.now() } = {}) {
+      const item = items.get(itemId);
+      assertFencedOwner(item, ownerId, fenceToken);
+      item.status = 'COMPLETED';
+      item.local_result = JSON.parse(JSON.stringify(localResult || {}));
+      item.lease_owner = null;
+      item.lease_expires_at_ms = 0;
+      item.last_error = null;
+      item.completed_at = new Date(nowMs).toISOString();
+      item.updated_at = new Date(nowMs).toISOString();
+      return clone(item);
+    },
+
+    async markFailed({ itemId, ownerId, fenceToken, errorMessage = 'Retention step failed', nowMs = Date.now() } = {}) {
+      const item = items.get(itemId);
+      assertFencedOwner(item, ownerId, fenceToken);
+      item.last_error = String(errorMessage || 'Retention step failed').slice(0, 500);
+      item.lease_owner = null;
+      item.lease_expires_at_ms = 0;
+      if (item.attempts >= item.max_attempts) {
+        item.status = 'FAILED';
+      } else {
+        item.status = item.external_completed_at ? 'EXTERNAL_SUCCEEDED' : 'PENDING';
+      }
+      item.updated_at = new Date(nowMs).toISOString();
+      return clone(item);
+    },
+
+    async getById(itemId) {
+      return clone(items.get(itemId) || null);
+    },
+
+    async getByIdempotencyKey(idempotencyKey) {
+      const id = byIdempotencyKey.get(String(idempotencyKey || ''));
+      return id ? clone(items.get(id) || null) : null;
+    }
+  };
+}
+
+/**
+ * Verifies active lease ownership (heartbeat + optional distributed Redis check + fence match).
+ * Rejects stale workers with RetentionOutboxError('STALE_LEASE_FENCE') before side effects or commits.
+ */
+async function assertRetentionLeaseValid(leaseContext) {
+  if (!leaseContext) return;
+  const { leaseName = RETENTION_LEASE_NAME, ownerId, fenceToken, heartbeat, opts = {} } = leaseContext;
+  if (heartbeat?.lost) {
+    throw new RetentionOutboxError('STALE_LEASE_FENCE', `Retention lease "${leaseName}" already lost by owner ${ownerId}.`, {
+      ownerId,
+      fenceToken
+    });
+  }
+  if (heartbeat && typeof heartbeat.renewNow === 'function') {
+    const renewRes = await heartbeat.renewNow();
+    if (renewRes.lost) {
+      throw new RetentionOutboxError('STALE_LEASE_FENCE', `Retention lease "${leaseName}" lost during renewal for owner ${ownerId}.`, {
+        ownerId,
+        fenceToken
+      });
+    }
+    if (renewRes.transientError && !heartbeat.isValid()) {
+      throw new RetentionOutboxError('STALE_LEASE_FENCE', `Retention lease "${leaseName}" TTL exhausted during transient outage.`, {
+        ownerId,
+        fenceToken
+      });
+    }
+    return;
+  }
+  if (ownerId) {
+    const renewRes = await renewDistributedLeaseStatus(leaseName, ownerId, leaseContext.ttlSeconds || 30, {
+      ...opts,
+      expectedFenceToken: fenceToken
+    });
+    if (renewRes.lost) {
+      throw new RetentionOutboxError('STALE_LEASE_FENCE', `Retention lease "${leaseName}" expired or taken over by another worker.`, {
+        ownerId,
+        fenceToken
+      });
+    }
+  }
+}
+
+/**
+ * Executes a single claimed retention outbox item crash-safely and idempotently:
+ * 1. Checks durable external completion (outbox row + receipt store + Redis KV) to avoid duplicate external calls.
+ * 2. Verifies fenced lease ownership BEFORE external ops AND BEFORE committing external/local checkpoints.
+ * 3. Persists external receipt immediately upon external success, then checks fence again prior to local state commit.
+ */
+export async function processRetentionOutboxItem({
+  store,
+  item,
+  leaseName = RETENTION_LEASE_NAME,
+  ownerId,
+  fenceToken,
+  ttlSeconds = 30,
+  heartbeat = null,
+  executeExternal,
+  commitLocal,
+  verifyLease = true,
+  opts = {}
+} = {}) {
+  if (!store || !item) {
+    throw new RetentionOutboxError('INVALID_ARGS', 'store and claimed item are required.');
+  }
+  if (!ownerId || item.lease_owner !== ownerId || Number(item.fence_token) !== Number(fenceToken)) {
+    throw new RetentionOutboxError('STALE_LEASE_FENCE', 'Caller does not hold the current fence token for this outbox item.', {
+      itemId: item.id,
+      expectedOwner: item.lease_owner,
+      currentFenceToken: item.fence_token,
+      attemptedOwner: ownerId,
+      attemptedFenceToken: fenceToken
+    });
+  }
+
+  const leaseContext = verifyLease
+    ? { leaseName, ownerId, fenceToken, ttlSeconds, heartbeat, opts }
+    : null;
+  const distReceiptKey = `retention:ext_done:${item.idempotency_key}`;
+
+  // 1. Check whether external operation already completed in a prior crashed attempt
+  let externalResult = item.external_result || null;
+  let externalAlreadyDone = Boolean(item.external_completed_at);
+
+  if (!externalAlreadyDone && typeof store.hasExternalReceipt === 'function') {
+    const localReceipt = await store.hasExternalReceipt(item.idempotency_key);
+    if (localReceipt) {
+      externalAlreadyDone = true;
+      externalResult = localReceipt.result || {};
+    }
+  }
+
+  if (!externalAlreadyDone && Object.keys(opts || {}).length > 0) {
+    const distReceipt = await distributedGetJsonWithStatus(distReceiptKey, opts);
+    if (distReceipt.ok && distReceipt.value) {
+      externalAlreadyDone = true;
+      externalResult = distReceipt.value.result || {};
+    }
+  }
+
+  // 2. Run external operation ONLY if no idempotent completion receipt exists
+  if (!externalAlreadyDone) {
+    if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+    externalResult = await executeExternal(item, {
+      idempotencyKey: item.idempotency_key,
+      ownerId,
+      fenceToken
+    });
+
+    // Persist idempotent external completion receipt immediately so any crash/takeover after this line skips re-running external effects
+    if (typeof store.recordExternalReceipt === 'function') {
+      await store.recordExternalReceipt(item.idempotency_key, externalResult || {});
+    }
+    if (Object.keys(opts || {}).length > 0) {
+      await distributedSetJson(distReceiptKey, {
+        idempotencyKey: item.idempotency_key,
+        completedAt: new Date().toISOString(),
+        result: externalResult || {}
+      }, 86400, opts).catch(() => {});
+    }
+
+    // Re-verify lease BEFORE committing external checkpoint (handles lease loss right after external op succeeded)
+    if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+    await store.markExternalCompleted({
+      itemId: item.id,
+      ownerId,
+      fenceToken,
+      externalResult: externalResult || {}
+    });
+  } else if (!item.external_completed_at) {
+    // Reconcile missing local external checkpoint from durable external receipt
+    if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+    await store.markExternalCompleted({
+      itemId: item.id,
+      ownerId,
+      fenceToken,
+      externalResult: externalResult || {}
+    });
+  }
+
+  // 3. Re-verify fenced ownership right before committing local state changes
+  if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+  const localResult = await commitLocal(item, {
+    idempotencyKey: item.idempotency_key,
+    externalResult: externalResult || {},
+    ownerId,
+    fenceToken
+  });
+
+  if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+  const completedItem = await store.markCompleted({
+    itemId: item.id,
+    ownerId,
+    fenceToken,
+    localResult: localResult || {}
+  });
+
+  return {
+    ok: true,
+    skippedDuplicateExternal: externalAlreadyDone,
+    item: completedItem,
+    externalResult,
+    localResult
+  };
+}
 
 /**
  * Parses internal `storage://<bucket>/<path>` and Supabase `/storage/v1/object/...` URLs.
@@ -278,10 +667,16 @@ export async function purgeExpiredProctoringEvidence({
   nowMs = Date.now(),
   cloudinaryClient = cloudinary,
   dryRun = false,
-  logger = console
+  logger = console,
+  leaseContext = null,
+  outboxStore = null,
+  opts = {}
 } = {}) {
   if (!db || db.isStub) {
     throw new Error('Database client is required for evidence retention purge.');
+  }
+  if (leaseContext) {
+    await assertRetentionLeaseValid(leaseContext);
   }
   const cleanDays = Math.max(1, Number(retentionDays) || DEFAULT_RETENTION_DAYS);
   const nowIso = new Date(nowMs).toISOString();
@@ -360,27 +755,11 @@ export async function purgeExpiredProctoringEvidence({
     }
   }
 
-  const mediaResult = await destroyMediaAssets({
-    urls: Array.from(mediaUrlsToDelete),
-    supabaseAdmin: db,
-    cloudinaryClient,
-    dryRun,
-    logger
-  });
-
-  const failedStorageKeys = new Set(
-    (mediaResult.errors || []).map((entry) => {
-      const parts = String(entry).split(':');
-      return parts.length >= 2 ? parts.slice(1, -1).join(':') : String(entry);
-    }).filter(Boolean)
-  );
-  const canDeleteMediaUrl = (url) => {
-    if (!url || failedStorageKeys.size === 0) return true;
-    for (const key of failedStorageKeys) {
-      if (String(url).includes(key)) return false;
-    }
-    return true;
-  };
+  const evidenceIds = evidenceRes.rows.map((r) => r.id).filter(Boolean);
+  const eventIds = eligibleEventRows.map((r) => r.id).filter(Boolean);
+  const snapshotIds = snapshotsRes.rows.map((r) => r.id).filter(Boolean);
+  const faceSnapshotIds = faceSnapshotsRes.rows.map((r) => r.id).filter(Boolean);
+  const sortedMediaUrls = Array.from(mediaUrlsToDelete).sort();
 
   const counts = {
     events: dryRun ? eligibleEventRows.length : 0,
@@ -389,8 +768,30 @@ export async function purgeExpiredProctoringEvidence({
     faceSnapshots: dryRun ? faceSnapshotsRes.count : 0
   };
 
-  if (!dryRun) {
-    // Delete DB rows ONLY after remote media assets are destroyed (preserving pointers on storage destroy errors)
+  let mediaResult = {
+    plannedCount: sortedMediaUrls.length,
+    storageDeletedCount: 0,
+    cloudinaryDeletedCount: 0,
+    errors: []
+  };
+
+  const commitDbDeletesAndClearUrls = async (effectiveMediaResult) => {
+    const failedStorageKeys = new Set(
+      (effectiveMediaResult?.errors || []).map((entry) => {
+        const parts = String(entry).split(':');
+        return parts.length >= 2 ? parts.slice(1, -1).join(':') : String(entry);
+      }).filter(Boolean)
+    );
+    const canDeleteMediaUrl = (url) => {
+      if (!url || failedStorageKeys.size === 0) return true;
+      for (const key of failedStorageKeys) {
+        if (String(url).includes(key)) return false;
+      }
+      return true;
+    };
+
+    if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+
     counts.evidence = await deleteRowsByIds({
       db,
       table: 'proctoring_evidence',
@@ -415,7 +816,8 @@ export async function purgeExpiredProctoringEvidence({
       ids: faceSnapshotsRes.rows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
     });
 
-    // Clear stale snapshot references on students and exam_results
+    if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+
     const uniquePurgedUrls = Array.from(new Set(purgedSnapshotUrls.filter((u) => u && canDeleteMediaUrl(u))));
     for (let i = 0; i < uniquePurgedUrls.length; i += 100) {
       const chunk = uniquePurgedUrls.slice(i, i + 100);
@@ -424,6 +826,83 @@ export async function purgeExpiredProctoringEvidence({
         db.from('exam_results').update({ face_snapshot_url: null }).in('face_snapshot_url', chunk)
       ]);
     }
+    return { counts: { ...counts } };
+  };
+
+  if (dryRun) {
+    mediaResult = await destroyMediaAssets({
+      urls: sortedMediaUrls,
+      supabaseAdmin: db,
+      cloudinaryClient,
+      dryRun: true,
+      logger
+    });
+  } else if (outboxStore) {
+    const idempotencyKey = buildRetentionIdempotencyKey({
+      opType: 'RETENTION_PURGE_SWEEP',
+      cutoffIso: cutoffIso.slice(0, 10),
+      urls: sortedMediaUrls,
+      ids: [...evidenceIds, ...eventIds, ...snapshotIds, ...faceSnapshotIds]
+    });
+    const enq = await outboxStore.enqueue({
+      idempotencyKey,
+      opType: 'RETENTION_PURGE_SWEEP',
+      payload: {
+        retentionDays: cleanDays,
+        cutoffIso,
+        mediaCount: sortedMediaUrls.length
+      }
+    });
+    if (enq.item?.status === 'COMPLETED') {
+      mediaResult = enq.item.external_result || mediaResult;
+    } else {
+      const workerId = leaseContext?.ownerId || createLeaseOwnerToken('retention_sweep');
+      const fenceToken = Number(leaseContext?.fenceToken) > 0
+        ? Number(leaseContext.fenceToken)
+        : Number(enq.item?.fence_token || 0) + 1;
+      const claimed = await outboxStore.claimNext({
+        workerId,
+        fenceToken,
+        leaseTtlMs: Math.max(5000, ((leaseContext?.ttlSeconds || 60) * 1000)),
+        supersedeLowerFence: Boolean(leaseContext?.fenceToken)
+      });
+      if (!claimed) {
+        throw new RetentionOutboxError(
+          'OUTBOX_CLAIM_CONFLICT',
+          `Retention outbox item for sweep ${idempotencyKey.slice(0, 12)} is currently leased by another active worker.`
+        );
+      }
+      const obxOutcome = await processRetentionOutboxItem({
+        store: outboxStore,
+        item: claimed,
+        leaseName: leaseContext?.leaseName || RETENTION_LEASE_NAME,
+        ownerId: workerId,
+        fenceToken,
+        ttlSeconds: leaseContext?.ttlSeconds || 60,
+        heartbeat: leaseContext?.heartbeat || null,
+        verifyLease: Boolean(leaseContext),
+        opts,
+        executeExternal: async () => destroyMediaAssets({
+          urls: sortedMediaUrls,
+          supabaseAdmin: db,
+          cloudinaryClient,
+          dryRun: false,
+          logger
+        }),
+        commitLocal: async (_item, { externalResult }) => commitDbDeletesAndClearUrls(externalResult)
+      });
+      mediaResult = obxOutcome.externalResult || mediaResult;
+    }
+  } else {
+    if (leaseContext) await assertRetentionLeaseValid(leaseContext);
+    mediaResult = await destroyMediaAssets({
+      urls: sortedMediaUrls,
+      supabaseAdmin: db,
+      cloudinaryClient,
+      dryRun: false,
+      logger
+    });
+    await commitDbDeletesAndClearUrls(mediaResult);
   }
 
   const purgedCount = counts.events + counts.evidence + counts.snapshots + counts.faceSnapshots;
@@ -555,18 +1034,20 @@ export async function purgeWithdrawnConsentMedia({
   if (!cleanId) return { ok: false, error: 'studentId is required.' };
   const cleanExamId = examId && RETENTION_UUID_RE.test(String(examId).trim()) ? String(examId).trim() : null;
   const mediaUrls = new Set();
+  const pendingDeletes = [];
 
   if (db && !db.isStub) {
-    const deleteTableMedia = async (table, urlColumn) => {
+    const collectTableMedia = async (table, urlColumn) => {
       try {
         let selQuery = db.from(table).select(`id, ${urlColumn}`).eq('student_id', cleanId);
         if (cleanExamId) selQuery = selQuery.eq('exam_id', cleanExamId);
         const { data } = await selQuery;
-        for (const r of data || []) {
+        const rows = Array.isArray(data) ? data : [];
+        for (const r of rows) {
           if (r?.[urlColumn]) mediaUrls.add(String(r[urlColumn]));
         }
-        if (data?.length) {
-          await db.from(table).delete().in('id', data.map((r) => r.id));
+        if (rows.length > 0) {
+          pendingDeletes.push({ table, urlColumn, rows });
         }
       } catch (err) {
         if (!isMissingSchemaOrColumn(err)) {
@@ -575,9 +1056,47 @@ export async function purgeWithdrawnConsentMedia({
       }
     };
 
-    await deleteTableMedia('proctor_snapshots', 'snapshot_url');
-    await deleteTableMedia('proctor_face_snapshots', 'snapshot_url');
-    await deleteTableMedia('proctoring_evidence', 'file_url');
+    await collectTableMedia('proctor_snapshots', 'snapshot_url');
+    await collectTableMedia('proctor_face_snapshots', 'snapshot_url');
+    await collectTableMedia('proctoring_evidence', 'file_url');
+  }
+
+  // Destroy remote backing media FIRST so DB pointers remain intact for retry on partial storage errors
+  const mediaResult = await destroyMediaAssets({
+    urls: Array.from(mediaUrls),
+    supabaseAdmin: db,
+    cloudinaryClient,
+    dryRun: false,
+    logger
+  });
+
+  const failedStorageKeys = new Set(
+    (mediaResult.errors || []).map((entry) => {
+      const parts = String(entry).split(':');
+      return parts.length >= 2 ? parts.slice(1, -1).join(':') : String(entry);
+    }).filter(Boolean)
+  );
+  const canDeleteUrl = (url) => {
+    if (!url || failedStorageKeys.size === 0) return true;
+    for (const key of failedStorageKeys) {
+      if (String(url).includes(key)) return false;
+    }
+    return true;
+  };
+
+  if (db && !db.isStub) {
+    for (const { table, urlColumn, rows } of pendingDeletes) {
+      try {
+        const safeIds = rows.filter((r) => canDeleteUrl(r?.[urlColumn])).map((r) => r.id).filter(Boolean);
+        if (safeIds.length > 0) {
+          await db.from(table).delete().in('id', safeIds);
+        }
+      } catch (err) {
+        if (!isMissingSchemaOrColumn(err)) {
+          logger.warn?.(`[Consent Withdraw Cleanup] ${table} delete warning:`, err?.message || err);
+        }
+      }
+    }
 
     try {
       let evtQuery = db.from('proctoring_events').delete().eq('student_id', cleanId);
@@ -590,14 +1109,6 @@ export async function purgeWithdrawnConsentMedia({
     }
   }
 
-  const mediaResult = await destroyMediaAssets({
-    urls: Array.from(mediaUrls),
-    supabaseAdmin: db,
-    cloudinaryClient,
-    dryRun: false,
-    logger
-  });
-
   return {
     ok: true,
     mediaDeletedCount: (mediaResult.storageDeletedCount || 0) + (mediaResult.cloudinaryDeletedCount || 0),
@@ -606,11 +1117,76 @@ export async function purgeWithdrawnConsentMedia({
 }
 
 /**
+ * Runs a single fenced-lease-guarded retention purge cycle with active heartbeat renewal.
+ */
+export async function runFencedRetentionCycle({
+  db,
+  cloudinaryClient = cloudinary,
+  outboxStore = null,
+  retentionDays = Number(process.env.PROCTORING_EVIDENCE_RETENTION_DAYS) || DEFAULT_RETENTION_DAYS,
+  ttlSeconds = 1800,
+  ownerId = createLeaseOwnerToken('retention'),
+  leaseName = RETENTION_LEASE_NAME,
+  onPurged = null,
+  logger = console,
+  opts = {}
+} = {}) {
+  const lease = await acquireFencedLeaseStatus(leaseName, ttlSeconds, ownerId, opts);
+  if (!lease.acquired) {
+    return {
+      skipped: true,
+      reason: lease.reason,
+      ownerId: lease.ownerId,
+      fenceToken: null
+    };
+  }
+
+  const heartbeat = createLeaseHeartbeat({
+    leaseName,
+    ownerId,
+    fenceToken: lease.fenceToken,
+    ttlSeconds,
+    logger,
+    opts
+  });
+
+  try {
+    const result = await purgeExpiredProctoringEvidence({
+      db,
+      retentionDays,
+      cloudinaryClient,
+      logger,
+      outboxStore,
+      opts,
+      leaseContext: {
+        leaseName,
+        ownerId,
+        fenceToken: lease.fenceToken,
+        ttlSeconds,
+        heartbeat,
+        opts
+      }
+    });
+    if (typeof onPurged === 'function') {
+      await Promise.resolve(onPurged(result)).catch(() => {});
+    }
+    return result;
+  } finally {
+    heartbeat.stop();
+    await releaseDistributedLease(leaseName, ownerId, {
+      ...opts,
+      expectedFenceToken: lease.fenceToken
+    }).catch(() => {});
+  }
+}
+
+/**
  * Starts a distributed-lease-guarded periodic retention purge loop on worker-enabled pods.
  */
 export function startEvidenceRetentionWorker({
   db,
   cloudinaryClient = cloudinary,
+  outboxStore = null,
   intervalMs = Math.max(60_000, Number(process.env.EVIDENCE_PURGE_INTERVAL_MS) || 12 * 60 * 60 * 1000),
   onPurged = null,
   logger = console
@@ -621,22 +1197,18 @@ export function startEvidenceRetentionWorker({
   }
 
   const runCycle = async () => {
-    let hasLease = false;
     try {
-      hasLease = await acquireDistributedLease('proctoring_evidence_retention_purge', 1800);
-      if (!hasLease) return null;
-      const result = await purgeExpiredProctoringEvidence({ db, cloudinaryClient, logger });
-      if (typeof onPurged === 'function') {
-        await Promise.resolve(onPurged(result)).catch(() => {});
-      }
-      return result;
+      const result = await runFencedRetentionCycle({
+        db,
+        cloudinaryClient,
+        outboxStore,
+        onPurged,
+        logger
+      });
+      return result?.skipped ? null : result;
     } catch (err) {
       logger.warn?.('[Evidence Retention Worker] Cycle warning:', err?.message || err);
       return null;
-    } finally {
-      if (hasLease) {
-        await releaseDistributedLease('proctoring_evidence_retention_purge').catch(() => {});
-      }
     }
   };
 

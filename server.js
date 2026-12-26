@@ -10429,6 +10429,23 @@ async function resolveVerifiedWebRtcContext(req) {
   if (blockCheck.blocked) {
     return { ok: false, status: 403, error: blockCheck.reason, code: blockCheck.code };
   }
+  const consentCheck = await hasValidActiveConsent({
+    db: supabaseAdmin,
+    studentId: userId,
+    examId: tokenExamId,
+    noticeVersion: CONSENT_NOTICE_VERSION
+  });
+  if (!consentCheck.allowed) {
+    const unavailable = consentCheck.code === 'CONSENT_VERIFICATION_UNAVAILABLE' || consentCheck.code === 'CONSENT_DB_UNAVAILABLE';
+    return {
+      ok: false,
+      status: unavailable ? 503 : 451,
+      error: unavailable
+        ? 'Privacy consent verification is temporarily unavailable. Please retry shortly.'
+        : 'Explicit affirmative privacy and proctoring consent is required before continuing.',
+      code: unavailable ? consentCheck.code : 'CONSENT_REQUIRED'
+    };
+  }
 
   const rawReqSessionId = req.body?.examSessionId ?? req.query?.examSessionId;
   const suppliedSessionId = (rawReqSessionId && rawReqSessionId !== 'undefined' && rawReqSessionId !== 'null')
@@ -11256,6 +11273,14 @@ app.post('/api/exam-session/verify', verifyUserJWT, async (req, res) => {
 
     if (new Date(session.expires_at) < new Date()) {
       return res.status(400).json({ error: 'Exam session has expired' });
+    }
+
+    if (!isAdminRole(req.role)) {
+      const consentOk = await enforceCandidateConsentGate(req, res, {
+        studentId,
+        examId: session.exam_id || null
+      });
+      if (!consentOk) return;
     }
 
     res.json({
@@ -12479,6 +12504,8 @@ app.get('/api/student/exams/:examId/questions', verifyUserJWT, async (req, res) 
       if (!await isExamSessionJtiActive({ examId, studentId, token: examSessionToken, claimLegacy: true })) {
         return res.status(409).json({ error: 'This exam session was superseded by another device.', code: 'SESSION_SUPERSEDED' });
       }
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
+      if (!consentOk) return;
     }
 
     // 1. Verify exam existence via single-flight read cache (coalesces 100k concurrent exam starts)
@@ -12924,6 +12951,13 @@ app.post('/api/student/exams/:examId/rehydrate-session', verifyUserJWT, async (r
       hasPartialExamToken = false;
     }
   }
+  if (!isAdminRole(req.role) && (hasFullExamToken || hasPartialExamToken)) {
+    const consentOk = await enforceCandidateConsentGate(req, res, {
+      studentId,
+      examId: String(examId).trim()
+    });
+    if (!consentOk) return;
+  }
   const ambientSessTok = String(req.cookies?.hrta_session_token || req.cookies?.studentSessionToken || req.cookies?.sessionToken || '').trim();
   const csrfSeed = ambientSessTok ? setCsrfSeedCookie(res, ambientSessTok) : (req.cookies?.hrta_csrf_seed || '');
   const draftKeyMaterial = (hasFullExamToken && examSigningKey)
@@ -13301,6 +13335,8 @@ app.post('/api/student/exams/:examId/save-draft', verifyUserJWT, async (req, res
       if (await isExamSessionTokenRevoked(examSessionToken, examId, studentId)) {
         return res.status(403).json({ error: 'Exam session token has been revoked.', code: 'TERMINAL_SESSION_REVOKED' });
       }
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
+      if (!consentOk) return;
     }
     const saveOutcome = await withSubjectiveLock(`draft:${draftId}`, async () => {
       const { data: existingDraft, error: draftErr } = await supabaseAdmin
@@ -21034,6 +21070,8 @@ app.get('/api/exams/:id/questions', verifyUserJWT, async (req, res) => {
       if (!await isExamSessionJtiActive({ examId: id, studentId, token: examSessionToken, claimLegacy: true })) {
         return res.status(409).json({ error: 'This exam session was superseded by another device.', code: 'SESSION_SUPERSEDED' });
       }
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: id });
+      if (!consentOk) return;
     }
 
     const exam = await examMetaReadCache.getOrLoad(String(id), async () => {
