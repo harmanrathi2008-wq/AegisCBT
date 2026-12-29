@@ -12,6 +12,9 @@ const CSV_FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
 
 function getBackupSigningSecret(explicitSecret = undefined) {
   if (explicitSecret !== undefined) return String(explicitSecret || '').trim();
+  if (process.env.NODE_ENV === 'production') {
+    return String(process.env.BACKUP_SIGNING_SECRET || '').trim();
+  }
   return String(
     process.env.BACKUP_SIGNING_SECRET ||
     process.env.APP_HMAC_SECRET ||
@@ -103,6 +106,15 @@ export function buildInstitutionalBackupBundle({
         created_at: row.created_at,
         pii_redacted: true
       }));
+    }
+    if (!includePii && tableName === 'questions') {
+      rows = rows.map((row) => {
+        const { correct_answer: _ca, explanation: _exp, ...safeQuestion } = row || {};
+        return {
+          ...safeQuestion,
+          answer_redacted: true
+        };
+      });
     }
     if (tableName === 'admins') {
       const secretFields = new Set(['mfa_secret', 'totp_secret', 'password_hash', 'password', 'refresh_token_hash']);

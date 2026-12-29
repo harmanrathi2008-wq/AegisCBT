@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { extractRealClientIp } from './blockManager.js';
 import {
+  prefixKey,
   setBoundedMapEntry,
   isRedisConfigured,
   distributedSet,
@@ -105,7 +106,7 @@ export function advancedRateLimiter(options = {}) {
     // Batched distributed block check (1 Upstash pipeline round-trip instead of N)
     if (useRedis && trackingSpecs.length > 0) {
       const blockPipe = await executeRedisPipeline(
-        trackingSpecs.map(({ key }) => ['GET', `advrl:block:${key}`])
+        trackingSpecs.map(({ key }) => ['GET', prefixKey(`advrl:block:${key}`)])
       );
       if (blockPipe.ok && Array.isArray(blockPipe.results)) {
         for (let i = 0; i < trackingSpecs.length; i++) {
@@ -136,7 +137,7 @@ export function advancedRateLimiter(options = {}) {
     if (useRedis && trackingSpecs.length > 0) {
       const incrCommands = [];
       for (const { key } of trackingSpecs) {
-        const redisKey = `advrl:${key}`;
+        const redisKey = prefixKey(`advrl:${key}`);
         incrCommands.push(['INCR', redisKey]);
         incrCommands.push(['EXPIRE', redisKey, String(windowSeconds), 'NX']);
       }
@@ -171,7 +172,7 @@ export function advancedRateLimiter(options = {}) {
           }
         } else if (resCount && resCount.count > limit) {
           const blockedUntil = now + blockDurationMs;
-          blockWrites.push(distributedSet(`advrl:block:${key}`, String(blockedUntil), blockSeconds));
+          blockWrites.push(distributedSet(prefixKey(`advrl:block:${key}`), String(blockedUntil), blockSeconds));
           setBoundedMapEntry(
             rateLimitCache,
             key,

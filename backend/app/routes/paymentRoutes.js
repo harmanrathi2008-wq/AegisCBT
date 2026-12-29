@@ -80,6 +80,14 @@ export function createPaymentRoutes(deps) {
     });
   }
 
+  async function serializeOrderLock(orderId, fn) {
+    return withDistributedLock(`payment:order:${String(orderId).trim()}`, fn, {
+      ttlSeconds: 20,
+      waitTimeoutMs: 5000,
+      failOpenOnRedisError: process.env.NODE_ENV !== 'production'
+    });
+  }
+
   function getClientIp(req) {
     return (req?.realIp || extractRealClientIp(req) || '127.0.0.1').trim();
   }
@@ -641,14 +649,26 @@ export function createPaymentRoutes(deps) {
         return res.status(400).json({ error: 'Invalid orderId format.' });
       }
 
-      return await serializeCheckoutOp(`verify:${cleanOrderId || targetGwOrderId}`, async () => {
-        let query = supabaseAdmin.from('batch_payment_orders').select('*');
-        if (cleanOrderId) {
-          query = query.eq('id', cleanOrderId);
-        } else {
-          query = query.eq('gateway_order_id', targetGwOrderId);
+      let canonicalOrderId = cleanOrderId;
+      if (!canonicalOrderId) {
+        const { data: lookupOrder, error: lookupErr } = await supabaseAdmin
+          .from('batch_payment_orders')
+          .select('id')
+          .eq('gateway_order_id', targetGwOrderId)
+          .maybeSingle();
+        if (lookupErr || !lookupOrder?.id) {
+          return res.status(404).json({ error: 'Payment order not found.' });
         }
-        const { data: order, error: oErr } = await query.maybeSingle();
+        canonicalOrderId = String(lookupOrder.id);
+      }
+
+      return await serializeCheckoutOp(`verify:${cleanOrderId || targetGwOrderId}`, async () => {
+        return await serializeOrderLock(canonicalOrderId, async () => {
+        const { data: order, error: oErr } = await supabaseAdmin
+          .from('batch_payment_orders')
+          .select('*')
+          .eq('id', canonicalOrderId)
+          .maybeSingle();
 
         if (oErr || !order) {
           return res.status(404).json({ error: 'Payment order not found.' });
@@ -786,8 +806,12 @@ export function createPaymentRoutes(deps) {
           order: finalized.order,
           expiresAt: finalized.expiresAt
         });
+        });
       });
     } catch (err) {
+      if (err?.status === 503 || err?.status === 409) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
       console.error('[Verify Payment Error]:', err.message);
       return res.status(500).json({ error: 'Payment verification failed.' });
     }
@@ -804,6 +828,7 @@ export function createPaymentRoutes(deps) {
       }
 
       return await serializeCheckoutOp(`verify:${String(orderId).trim()}`, async () => {
+        return await serializeOrderLock(orderId, async () => {
         const { data: order, error } = await supabaseAdmin
           .from('batch_payment_orders')
           .select('*')
@@ -903,8 +928,12 @@ export function createPaymentRoutes(deps) {
           reconciledStatus: gwStatus.status || order.status,
           message: gwStatus.error || 'No captured payment confirmed by gateway yet.'
         });
+        });
       });
     } catch (err) {
+      if (err?.status === 503 || err?.status === 409) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
       console.error('[Order Reconcile Error]:', err.message);
       return res.status(500).json({ error: 'Failed to reconcile payment order.' });
     }
@@ -921,6 +950,7 @@ export function createPaymentRoutes(deps) {
       }
 
       return await serializeCheckoutOp(String(orderId).trim(), async () => {
+        return await serializeOrderLock(orderId, async () => {
         const { data: order, error } = await supabaseAdmin
           .from('batch_payment_orders')
           .select('*')
@@ -933,6 +963,13 @@ export function createPaymentRoutes(deps) {
         }
         if (!canCancelPendingOrder(order.status)) {
           return res.status(409).json({ error: `Cannot cancel order in status "${order.status}".` });
+        }
+
+        if (order.voucher_id) {
+          const released = await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
+          if (released?.ok === false) {
+            return res.status(503).json({ error: 'Voucher release failed; retry cancellation.' });
+          }
         }
 
         const { data: cancelled, error: updErr } = await supabaseAdmin
@@ -952,13 +989,6 @@ export function createPaymentRoutes(deps) {
           return res.status(409).json({ error: 'Order state changed concurrently; refresh receipts.' });
         }
 
-        if (order.voucher_id) {
-          const released = await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
-          if (released?.ok === false) {
-            return res.status(503).json({ error: 'Voucher release failed; retry cancellation.' });
-          }
-        }
-
         auditLogQueue.enqueue({
           eventType: 'BATCH_PAYMENT_ORDER_CANCELLED',
           description: `Cancelled unpaid order ${order.receipt_no} and released any reserved voucher`,
@@ -968,6 +998,7 @@ export function createPaymentRoutes(deps) {
         }, supabaseAdmin);
 
         return res.status(200).json({ success: true, order: cancelled });
+        });
       });
     } catch (err) {
       if (err?.code === 'DISTRIBUTED_LOCK_TIMEOUT') {

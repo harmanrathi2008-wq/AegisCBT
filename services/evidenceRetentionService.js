@@ -1127,19 +1127,58 @@ export async function purgeWithdrawnConsentMedia({
   const cleanExamId = examId && RETENTION_UUID_RE.test(String(examId).trim()) ? String(examId).trim() : null;
   const mediaUrls = new Set();
   const pendingDeletes = [];
+  let heldSkippedCount = 0;
+
+  const activeHoldScope = (db && !db.isStub)
+    ? await fetchActiveHoldScope({ db })
+    : { protectedAttemptPairs: new Set(), protectedSessionIds: new Set(), protectedSnapshotUrls: new Set(), isProtectedRow: () => false };
 
   if (db && !db.isStub) {
-    const collectTableMedia = async (table, urlColumn) => {
+    const resolveProctoringSessionIds = async () => {
+      if (!cleanExamId) return null;
       try {
-        let selQuery = db.from(table).select(`id, ${urlColumn}`).eq('student_id', cleanId);
-        if (cleanExamId) selQuery = selQuery.eq('exam_id', cleanExamId);
+        const { data } = await db
+          .from('proctoring_sessions')
+          .select('id')
+          .eq('student_id', cleanId)
+          .eq('exam_id', cleanExamId);
+        return (Array.isArray(data) ? data : []).map((r) => r?.id).filter(Boolean);
+      } catch (err) {
+        if (!isMissingSchemaOrColumn(err)) {
+          logger.warn?.('[Consent Withdraw Cleanup] proctoring_sessions resolve warning:', err?.message || err);
+        }
+        return [];
+      }
+    };
+
+    const collectTableMedia = async (table, urlColumn, selectCols = 'id, student_id, exam_id') => {
+      try {
+        let selQuery = db.from(table).select(`${selectCols}, ${urlColumn}`).eq('student_id', cleanId);
+        if (table === 'proctoring_evidence') {
+          if (cleanExamId) {
+            const sessionIds = await resolveProctoringSessionIds();
+            if (!sessionIds || sessionIds.length === 0) return;
+            selQuery = selQuery.in('proctoring_session_id', sessionIds);
+          }
+        } else if (cleanExamId) {
+          selQuery = selQuery.eq('exam_id', cleanExamId);
+        }
         const { data } = await selQuery;
         const rows = Array.isArray(data) ? data : [];
+        const unheldRows = [];
         for (const r of rows) {
+          const holdCheckRow = table === 'proctoring_evidence' && cleanExamId && !r.exam_id
+            ? { ...r, exam_id: cleanExamId }
+            : r;
+          if (activeHoldScope.isProtectedRow(holdCheckRow)) {
+            heldSkippedCount += 1;
+            continue;
+          }
+          unheldRows.push(r);
           if (r?.[urlColumn]) mediaUrls.add(String(r[urlColumn]));
         }
-        if (rows.length > 0) {
-          pendingDeletes.push({ table, urlColumn, rows });
+        if (unheldRows.length > 0) {
+          pendingDeletes.push({ table, urlColumn, rows: unheldRows });
         }
       } catch (err) {
         if (!isMissingSchemaOrColumn(err)) {
@@ -1148,9 +1187,9 @@ export async function purgeWithdrawnConsentMedia({
       }
     };
 
-    await collectTableMedia('proctor_snapshots', 'snapshot_url');
-    await collectTableMedia('proctor_face_snapshots', 'snapshot_url');
-    await collectTableMedia('proctoring_evidence', 'file_url');
+    await collectTableMedia('proctor_snapshots', 'snapshot_url', 'id, student_id, exam_id');
+    await collectTableMedia('proctor_face_snapshots', 'snapshot_url', 'id, student_id, exam_id');
+    await collectTableMedia('proctoring_evidence', 'file_url', 'id, student_id, proctoring_session_id');
   }
 
   // Destroy remote backing media FIRST so DB pointers remain intact for retry on partial storage errors
@@ -1190,19 +1229,27 @@ export async function purgeWithdrawnConsentMedia({
       }
     }
 
-    try {
-      let evtQuery = db.from('proctoring_events').delete().eq('student_id', cleanId);
-      if (cleanExamId) evtQuery = evtQuery.eq('exam_id', cleanExamId);
-      await evtQuery;
-    } catch (err) {
-      if (!isMissingSchemaOrColumn(err)) {
-        logger.warn?.('[Consent Withdraw Cleanup] proctoring_events warning:', err?.message || err);
+    const hasHeldStudentExam = cleanExamId
+      ? activeHoldScope.protectedAttemptPairs.has(`${cleanExamId}:${cleanId}`)
+      : Array.from(activeHoldScope.protectedAttemptPairs).some((pair) => pair.endsWith(`:${cleanId}`));
+    if (hasHeldStudentExam) {
+      heldSkippedCount += 1;
+    } else {
+      try {
+        let evtQuery = db.from('proctoring_events').delete().eq('student_id', cleanId);
+        if (cleanExamId) evtQuery = evtQuery.eq('exam_id', cleanExamId);
+        await evtQuery;
+      } catch (err) {
+        if (!isMissingSchemaOrColumn(err)) {
+          logger.warn?.('[Consent Withdraw Cleanup] proctoring_events warning:', err?.message || err);
+        }
       }
     }
   }
 
   return {
     ok: true,
+    heldSkippedCount,
     mediaDeletedCount: (mediaResult.storageDeletedCount || 0) + (mediaResult.cloudinaryDeletedCount || 0),
     mediaResult
   };

@@ -143,16 +143,19 @@ export function createPaymentFlowService(deps) {
     }
 
     if (isMissingPaymentSchemaError(error)) {
-      const { count: orderCount } = await supabaseAdmin
+      const { count: orderCount, error: ordErr } = await supabaseAdmin
         .from('batch_payment_orders')
         .select('id', { count: 'exact', head: true })
         .eq('voucher_id', voucherId)
         .in('student_id', candidateIds)
         .in('status', ['created', 'pending', 'verified']);
+      if (ordErr) {
+        throw new Error(`Voucher usage fallback check failed: ${ordErr.message}`);
+      }
       return Number(orderCount || 0);
     }
 
-    return 0;
+    throw new Error(`Voucher usage check failed: ${error.message || 'database_error'}`);
   }
 
   /**
@@ -183,7 +186,12 @@ export function createPaymentFlowService(deps) {
     }
 
     // Graceful fallback only in non-production environments when Migration 43 RPC is not yet installed
-    const usedByStudent = await getStudentVoucherUsageCount(voucher.id, studentId);
+    let usedByStudent = 0;
+    try {
+      usedByStudent = await getStudentVoucherUsageCount(voucher.id, studentId);
+    } catch (_) {
+      return { ok: false, error: UNIFORM_VOUCHER_ERROR };
+    }
     const perStudentLimit = Math.max(1, Math.round(Number(voucher.per_student_limit || 1)));
     if (usedByStudent >= perStudentLimit) {
       return { ok: false, error: UNIFORM_VOUCHER_ERROR };
@@ -209,6 +217,10 @@ export function createPaymentFlowService(deps) {
       });
       if (!error) return { ok: true };
       if (isMissingPaymentSchemaError(error)) {
+        if (process.env.NODE_ENV === 'production') {
+          console.error('[Payment Flow] Atomic voucher release RPC release_batch_voucher_for_order_atomic is missing in production.');
+          return { ok: false, error: 'Atomic voucher release RPC unavailable in production.' };
+        }
         const fallback = await supabaseAdmin.rpc('release_batch_voucher_atomic', { p_voucher_id: voucherId });
         if (!fallback?.error) return { ok: true, compatibilityFallback: true };
         return { ok: false, error: fallback.error.message || 'Voucher reservation release failed.' };

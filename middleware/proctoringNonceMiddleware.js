@@ -224,10 +224,13 @@ export function createProctoringNonceIssuerMiddleware({ guard = telemetryReplayG
       req.proctoringNonceSession = issued;
       return next();
     } catch (err) {
-      return res.status(500).json({
+      const status = (Number.isInteger(err?.status) && err.status >= 400 && err.status < 600) ? err.status : 500;
+      return res.status(status).json({
         success: false,
-        code: 'NONCE_ISSUE_FAILED',
-        error: 'Failed to generate cryptographic telemetry nonce.'
+        code: err?.code || 'NONCE_ISSUE_FAILED',
+        error: status === 503
+          ? (err.message || 'Proctoring nonce persistence store unavailable.')
+          : 'Failed to generate cryptographic telemetry nonce.'
       });
     }
   };

@@ -27,7 +27,8 @@ test('1. HIGH-01: verifyAdminJWT Fast-Paths 3 & 4 reject cross-subnet replay on 
     `
     const {
       crypto, jwt, supabaseAdmin, isAdminRole, extractRealClientIp, extractRequestAuthToken,
-      isTokenRevokedInStore, isUserRevokedInStore, logSecurityEvent, getJwtCandidateSecrets,
+      isTokenRevokedInStore, isUserRevokedInStore, isJwtRevokedByCutoff = async () => false,
+      logSecurityEvent, getJwtCandidateSecrets,
       sanitizePostgrestValue, UUID_RE, isSupabaseConfigured, activeAdminSessions,
       revokedTokenCache, distributedSet
     } = deps;
@@ -90,6 +91,7 @@ test('1. HIGH-01: verifyAdminJWT Fast-Paths 3 & 4 reject cross-subnet replay on 
     extractRequestAuthToken: (req) => ({ token: req.headers.authorization.slice(7) }),
     isTokenRevokedInStore: async () => false,
     isUserRevokedInStore: async () => false,
+    isJwtRevokedByCutoff: async () => false,
     logSecurityEvent: async () => {},
     getJwtCandidateSecrets: () => [],
     sanitizePostgrestValue: (v) => String(v || ''),
@@ -694,5 +696,306 @@ test('10. Final Cleanup Regressions: MFA backfill CLI, voucher toggle & CSV expo
         assert.match(prev, /DROP\s+POLICY\s+IF\s+EXISTS/i, `${f}:${idx + 1} has bare CREATE POLICY without preceding DROP POLICY IF EXISTS`);
       }
     });
+  }
+});
+
+test('11. Pass-7 Regressions (A-01 through A-20): legal holds, student mutation gates, backup redaction, cache eviction, payment locking, AI/consent hardening & DB search_path pinning', async () => {
+  const { purgeWithdrawnConsentMedia } = await import('../services/evidenceRetentionService.js');
+  const { buildInstitutionalBackupBundle } = await import('../services/backupExportService.js');
+  const { BoundedTtlCache } = await import('../services/distributedStore.js');
+  const { parseDecimalCurrencyToMinorUnits } = await import('../services/paymentService.js');
+  const { createPaymentFlowService } = await import('../backend/app/services/paymentFlowService.js');
+  const { buildConsentNotice, validateConsentGrantPayload, CONSENT_PURPOSES } = await import('../services/consentService.js');
+  const { default: aiService } = await import('../backend/app/services/ai/aiService.js');
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const importExportSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/adminExportWebhookImportRoutes.js'), 'utf8');
+  const payRoutesSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/paymentRoutes.js'), 'utf8');
+  const payWhSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/paymentWebhookAdminRoutes.js'), 'utf8');
+  const proctorSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/proctoringRoutes.js'), 'utf8');
+  const nonceMwSrc = fs.readFileSync(path.join(ROOT, 'middleware/proctoringNonceMiddleware.js'), 'utf8');
+  const aiRoutesSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/aiRoutes.js'), 'utf8');
+  const aiQuotaSrc = fs.readFileSync(path.join(ROOT, 'backend/app/services/ai/aiQuotaService.js'), 'utf8');
+  const tursoSrc = fs.readFileSync(path.join(ROOT, 'backend/app/services/ai/tursoService.js'), 'utf8');
+  const advRlSrc = fs.readFileSync(path.join(ROOT, 'middleware/advancedRateLimiter.js'), 'utf8');
+  const mig60 = fs.readFileSync(path.join(ROOT, 'supabase/migrations/60_pin_remaining_search_paths.sql'), 'utf8');
+
+  // [A-01] purgeWithdrawnConsentMedia skips legal-held attempts and resolves proctoring_session_id for examId
+  const examUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const heldStudent = '11111111-1111-4111-8111-111111111111';
+  const freeStudent = '22222222-2222-4222-8222-222222222222';
+  const destroyedPublicIds = [];
+  const deletedTables = [];
+  let evidenceFilteredBySessionId = false;
+
+  const makeChain = (tableName, rows) => {
+    const state = { filters: [] };
+    const chain = {
+      select() { return chain; },
+      eq(col, val) {
+        if (tableName === 'proctoring_evidence' && col === 'proctoring_session_id') evidenceFilteredBySessionId = true;
+        state.filters.push({ col, val });
+        return chain;
+      },
+      in(col, vals) {
+        if (tableName === 'proctoring_evidence' && col === 'proctoring_session_id') evidenceFilteredBySessionId = true;
+        return chain;
+      },
+      is() { return chain; },
+      or() { return chain; },
+      limit() { return chain; },
+      delete() {
+        deletedTables.push(tableName);
+        return chain;
+      },
+      update() { return chain; },
+      then(resolve, reject) {
+        if (typeof rows === 'function') {
+          return Promise.resolve(rows(state.filters)).then(resolve, reject);
+        }
+        return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+      }
+    };
+    return chain;
+  };
+
+  const mockRetentionDb = {
+    from(table) {
+      if (table === 'proctor_locks') {
+        return makeChain(table, [{ id: 'lock-1', student_id: heldStudent, exam_id: examUuid, status: 'locked' }]);
+      }
+      if (table === 'exam_results') {
+        return makeChain(table, [{ id: 'res-held', student_id: heldStudent, exam_id: examUuid, status: 'in_progress' }]);
+      }
+      if (table === 'proctoring_sessions') {
+        return makeChain(table, [{ id: 'psess-1', exam_id: examUuid, student_id: heldStudent, status: 'ended' }]);
+      }
+      if (table === 'proctor_snapshots') {
+        return makeChain(table, (filters) => {
+          const stuFilter = filters.find((f) => f.col === 'student_id')?.val;
+          const allSnaps = [
+            {
+              id: 'snap-held',
+              student_id: heldStudent,
+              exam_id: examUuid,
+              snapshot_url: 'https://res.cloudinary.com/testcloud/image/authenticated/s--sig--/v1/hrta_face_verification/held.jpg'
+            },
+            {
+              id: 'snap-free',
+              student_id: freeStudent,
+              exam_id: examUuid,
+              snapshot_url: 'https://res.cloudinary.com/testcloud/image/authenticated/s--sig--/v1/hrta_face_verification/free.jpg'
+            }
+          ];
+          return { data: stuFilter ? allSnaps.filter((s) => s.student_id === stuFilter) : allSnaps, error: null };
+        });
+      }
+      if (table === 'proctoring_evidence') {
+        return makeChain(table, []);
+      }
+      return makeChain(table, []);
+    }
+  };
+  const origCloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  let retentionHeldOut;
+  let retentionFreeOut;
+  try {
+    process.env.CLOUDINARY_CLOUD_NAME = 'testcloud';
+    const cloudClient = {
+      uploader: { destroy: async (pubId) => { destroyedPublicIds.push(pubId); return { result: 'ok' }; } }
+    };
+    retentionHeldOut = await purgeWithdrawnConsentMedia({
+      db: mockRetentionDb,
+      cloudinaryClient: cloudClient,
+      studentId: heldStudent,
+      examId: examUuid
+    });
+    assert.equal(evidenceFilteredBySessionId, true, 'proctoring_evidence must filter by proctoring_session_id');
+    assert.ok(retentionHeldOut.heldSkippedCount >= 1);
+    assert.equal(destroyedPublicIds.includes('hrta_face_verification/held'), false);
+    assert.equal(deletedTables.includes('proctoring_events'), false, 'proctoring_events delete skipped when attempt is under legal hold');
+
+    retentionFreeOut = await purgeWithdrawnConsentMedia({
+      db: mockRetentionDb,
+      cloudinaryClient: cloudClient,
+      studentId: freeStudent,
+      examId: examUuid
+    });
+    assert.equal(retentionFreeOut.heldSkippedCount, 0);
+    assert.equal(destroyedPublicIds.includes('hrta_face_verification/free'), true);
+    assert.equal(deletedTables.includes('proctoring_events'), true);
+  } finally {
+    if (origCloudName === undefined) delete process.env.CLOUDINARY_CLOUD_NAME;
+    else process.env.CLOUDINARY_CLOUD_NAME = origCloudName;
+  }
+
+  // [A-02] PUT /api/admin/students/:id gates sensitive identity/status/batch mutations
+  assert.ok(serverSrc.includes("app.put('/api/admin/students/:id', verifyAdminJWT, gateSensitiveStudentMutation,"));
+  assert.ok(serverSrc.includes("code: 'SUPERADMIN_REQUIRED_FOR_STUDENT_MUTATION'"));
+
+  // [A-03] Bulk student CSV import restricts preview/commit to super_admin + 2FA/audit + ignoreDuplicates
+  assert.match(importExportSrc, /router\.post\('\/admin\/import\/preview',\s*verifyAdminJWT,\s*requireSuperAdmin,/);
+  assert.match(importExportSrc, /router\.post\('\/admin\/import\/commit',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*stepUp2FaMiddleware,\s*auditReasonMiddleware,/);
+  assert.ok(importExportSrc.includes("ignoreDuplicates: true"));
+
+  // [A-04] Expired-draft auto-close runs under draft lock + status CAS + result_seal_hmac
+  const draftIdx = serverSrc.indexOf("app.post('/api/student/exams/:examId/draft'");
+  const draftEndIdx = serverSrc.indexOf("app.post('/api/student/exams/:examId/save-draft'", draftIdx);
+  const draftSlice = serverSrc.slice(draftIdx, draftEndIdx > draftIdx ? draftEndIdx : draftIdx + 20000);
+  assert.ok(draftSlice.includes('withSubjectiveLock(`draft:${existingDraft.id}`'));
+  assert.ok(draftSlice.includes('const autoCloseSeal = computeExamResultSealHmac('));
+  assert.match(draftSlice, /\.eq\('status',\s*'in_progress'\)\s*\.select\('id'\)/);
+
+  // [A-05] /admin/export/snapshot enforces step-up 2FA + audit reason unconditionally; backup redacts answers & ignores APP_HMAC_SECRET fallback in prod
+  assert.match(importExportSrc, /router\.get\('\/admin\/export\/snapshot',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*stepUp2FaMiddleware,\s*auditReasonMiddleware,\s*heavyRequestLimiter/);
+  const origEnv = process.env.NODE_ENV;
+  const origBackupSec = process.env.BACKUP_SIGNING_SECRET;
+  const origHmacSec = process.env.APP_HMAC_SECRET;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.BACKUP_SIGNING_SECRET;
+    process.env.APP_HMAC_SECRET = 'fallback-must-not-work-in-prod';
+    const unsignedBundle = buildInstitutionalBackupBundle({
+      tables: { questions: [{ id: 'q1', exam_id: examUuid, question_text: '2+2?', correct_answer: '4', explanation: 'basic math' }] },
+      includePii: false
+    });
+    assert.equal(unsignedBundle.manifest.manifestHmac, undefined);
+    assert.equal(unsignedBundle.tables.questions[0].correct_answer, undefined);
+    assert.equal(unsignedBundle.tables.questions[0].explanation, undefined);
+    assert.equal(unsignedBundle.tables.questions[0].answer_redacted, true);
+
+    process.env.BACKUP_SIGNING_SECRET = 'dedicated-backup-signing-secret-for-test-only-32chars';
+    const signedBundle = buildInstitutionalBackupBundle({
+      tables: { questions: [{ id: 'q1', exam_id: examUuid, question_text: '2+2?', correct_answer: '4', explanation: 'basic math' }] },
+      includePii: false
+    });
+    assert.match(String(signedBundle.manifest.manifestHmac || ''), /^v1:[0-9a-f]{64}$/);
+  } finally {
+    if (origEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = origEnv;
+    if (origBackupSec === undefined) delete process.env.BACKUP_SIGNING_SECRET; else process.env.BACKUP_SIGNING_SECRET = origBackupSec;
+    if (origHmacSec === undefined) delete process.env.APP_HMAC_SECRET; else process.env.APP_HMAC_SECRET = origHmacSec;
+  }
+
+  // [A-06] BoundedTtlCache.prototype.deleteWhere + zero remaining .cache?.entries?.() loops in server.js + unban/unsuspend Redis cleanup
+  const btc = new BoundedTtlCache(100, 60_000);
+  btc.set('t1', { user: { id: 'u1' } });
+  btc.set('t2', { user: { id: 'u2' } });
+  const evicted = btc.deleteWhere((_k, entry) => entry?.value?.user?.id === 'u1');
+  assert.equal(evicted, 1);
+  assert.equal(btc.get('t1'), undefined);
+  assert.ok(btc.get('t2'));
+  assert.equal(serverSrc.includes('.cache?.entries?.()'), false);
+  assert.ok(serverSrc.includes('distributedDel(`revoked_user:${id}`)'));
+
+  // [A-07] & [A-08] 30s TTL on userRevokedBeforeCache & tokenIssuedAtMs on all activeAdminSessions stores + Fast-Path 3/4 cutoff checks
+  assert.ok(serverSrc.includes('userRevokedBeforeCache.set(cleanId, { cutoffMs, expiresAt: Date.now() + 30 * 1000 })'));
+  assert.ok(serverSrc.includes('tokenIssuedAtMs: fp3IssuedAtMs || Date.now()'));
+  assert.ok(serverSrc.includes('tokenIssuedAtMs: fp4IssuedAtMs || Date.now()'));
+
+  // [A-09] GET /api/verify-scorecard-token checks result_seal_hmac
+  const verScIdx = serverSrc.indexOf("app.get('/api/verify-scorecard-token'");
+  const verScSlice = serverSrc.slice(verScIdx, verScIdx + 8000);
+  assert.ok(verScSlice.includes('verifyExamResultSealHmac(resultData)'));
+  assert.ok(verScSlice.includes("code: 'RESULT_SEAL_VERIFICATION_FAILED'"));
+
+  // [A-10] DELETE subjective-image runs Postgres CAS BEFORE Cloudinary destroy
+  const delImgIdx = serverSrc.indexOf("app.delete('/api/student/exams/:examId/subjective-image'");
+  const delImgSlice = serverSrc.slice(delImgIdx, delImgIdx + 5000);
+  const casPos = delImgSlice.indexOf(".eq('status', 'in_progress')");
+  const destroyPos = delImgSlice.indexOf('cloudinary.uploader.destroy');
+  assert.ok(casPos > 0 && destroyPos > 0 && casPos < destroyPos);
+
+  // [A-12] & [A-13] Unified payment:order:<id> lock across verify, reconcile, cancel, webhook & admin revoke (+ 2FA/audit gate)
+  assert.ok(payRoutesSrc.includes('withDistributedLock(`payment:order:${String(orderId).trim()}`'));
+  assert.ok(payWhSrc.includes('withDistributedLock(`payment:order:${order.id}`'));
+  assert.match(payWhSrc, /router\.post\('\/admin\/payments\/orders\/:orderId\/revoke',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*stepUp2FaMiddleware,\s*auditReasonMiddleware,/);
+
+  // [A-14] & [A-16] Migration 60 pins search_path & adds increment_student_ai_quota_atomic; INFLIGHT TTL=120s; Turso asset ownership & fail-closed usage
+  assert.ok(mig60.includes('SET search_path = public, pg_temp'));
+  assert.ok(mig60.includes('CREATE OR REPLACE FUNCTION public.increment_student_ai_quota_atomic('));
+  assert.ok(aiQuotaSrc.includes('INFLIGHT_TTL_SECONDS = 120'));
+  assert.ok(aiRoutesSrc.indexOf('incrementInFlight(actualStudentId)') < aiRoutesSrc.indexOf('checkAiBurstRateLimit(actualStudentId'));
+  assert.ok(aiRoutesSrc.includes('AI usage history store is temporarily unavailable; please retry shortly.'));
+  assert.ok(tursoSrc.includes('isAssetOwnedByStudent(pubId, validIds)'));
+
+  // [A-15] Consent service rejects trivial dummy guardian referenceToken on minor consent
+  const validPurposes = Object.fromEntries(CONSENT_PURPOSES.map((p) => [p.key, true]));
+  const minorDummyCheck = validateConsentGrantPayload({
+    noticeVersion: buildConsentNotice().noticeVersion,
+    purposes: validPurposes,
+    isMinor: true,
+    guardianAttestation: {
+      guardianName: 'Parent One',
+      guardianContact: 'parent@example.org',
+      verificationMethod: 'parent_email',
+      referenceToken: '1234',
+      confirmed: true
+    }
+  });
+  assert.equal(minorDummyCheck.valid, false);
+  assert.equal(minorDummyCheck.code, 'GUARDIAN_ATTESTATION_INVALID');
+
+  // [A-17] & [A-18] risk_version CAS in proctoringRoutes + 503 status preservation
+  assert.equal((proctorSrc.match(/CONCURRENT_RISK_UPDATE/g) || []).length, 2);
+  assert.ok(proctorSrc.includes("const status = err?.status === 503 ? 503 : 500;"));
+  assert.ok(nonceMwSrc.includes('Number.isInteger(err?.status)') && nonceMwSrc.includes('status === 503'));
+
+  // [A-19] Exact decimal currency conversion + production fail-closed voucher release
+  assert.equal(parseDecimalCurrencyToMinorUnits('19.99'), 1999);
+  assert.equal(parseDecimalCurrencyToMinorUnits('100.5'), 10050);
+  assert.equal(parseDecimalCurrencyToMinorUnits(undefined), null);
+  assert.ok(payWhSrc.includes('parseDecimalCurrencyToMinorUnits(orderObj.order_amount)'));
+
+  const prevNodeEnv2 = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    const flowProd = createPaymentFlowService({
+      supabaseAdmin: {
+        from() { return makeChain('batch_voucher_redemptions', []); },
+        rpc: async () => ({ data: null, error: { code: '42883', message: 'function release_batch_voucher_for_order_atomic does not exist' } })
+      },
+      decryptStudent: (x) => x,
+      stripSqlLikeWildcards: (x) => x,
+      invalidateAccessPolicyCache: () => {},
+      invalidateExamAccessCaches: () => {},
+      paymentSecurityTelemetry: {},
+      pushSecurityEvent: () => {},
+      auditLogQueue: { enqueue: () => {} },
+      outboundWebhookManager: { emit: async () => {} },
+      uuidRegex: /^[0-9a-f-]{36}$/i
+    });
+    const relRes = await flowProd.releaseVoucherSlot({ voucherId: 'v-1', orderId: 'o-1' });
+    assert.equal(relRes.ok, false);
+  } finally {
+    if (prevNodeEnv2 === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevNodeEnv2;
+  }
+
+  // [A-20] advrl prefixKey, aiRoutes admin quota step-up/audit gates & scrubPiiForLlm IP/phone redaction
+  assert.ok(advRlSrc.includes('prefixKey(`advrl:${key}`)'));
+  assert.match(aiRoutesSrc, /router\.post\('\/admin\/quotas',\s*requireAiStepUp2FA,\s*requireAiAuditReason/);
+  assert.match(aiRoutesSrc, /router\.post\('\/admin\/quotas\/override',\s*requireAiStepUp2FA,\s*requireAiAuditReason/);
+  assert.match(aiRoutesSrc, /router\.post\('\/admin\/quotas\/reset-student',\s*requireAiStepUp2FA,\s*requireAiAuditReason/);
+  const origCallGroq = aiService._callGroqChatModel;
+  const origActiveModels = aiService.activeChatModels;
+  let scrubbedPrompt = '';
+  try {
+    aiService.activeChatModels = ['mock-json-model'];
+    aiService._callGroqChatModel = async (_model, messages) => {
+      scrubbedPrompt = String(messages?.[1]?.content || '');
+      return 'Clean report';
+    };
+    await aiService.generateProctoringReport({
+      studentName: 'Jane Doe',
+      examTitle: 'Chem Final',
+      riskScore: 10,
+      riskLevel: 'LOW',
+      events: [{ timestamp: '2026-06-01T10:00:00Z', event_type: 'TAB_SWITCH', details: 'IP 203.0.113.45 alt 2001:db8:85a3::8a2e:370:7334 call +91-9876543210' }]
+    });
+    assert.equal(scrubbedPrompt.includes('203.0.113.45'), false);
+    assert.equal(scrubbedPrompt.includes('8a2e:370:7334'), false);
+    assert.equal(scrubbedPrompt.includes('9876543210'), false);
+  } finally {
+    aiService._callGroqChatModel = origCallGroq;
+    aiService.activeChatModels = origActiveModels;
   }
 });

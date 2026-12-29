@@ -40,15 +40,8 @@ export function createAdminExportWebhookImportRoutes(deps) {
     ? requireAuditReason
     : (_req, res) => res.status(503).json({ error: 'Audit reason middleware not configured.' });
 
-  const requireStepUpForPiiSnapshot = (req, res, next) => {
-    if (String(req.query.includePii || 'false').toLowerCase() === 'true') {
-      return stepUp2FaMiddleware(req, res, () => auditReasonMiddleware(req, res, next));
-    }
-    return next();
-  };
-
   // INSTITUTIONAL DATA EXPORT & BACKUP SNAPSHOT ROUTES
-  router.get('/admin/export/snapshot', verifyAdminJWT, requireSuperAdmin, requireStepUpForPiiSnapshot, heavyRequestLimiter, async (req, res) => {
+  router.get('/admin/export/snapshot', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, heavyRequestLimiter, async (req, res) => {
     if (!isSupabaseConfigured) {
       return res.status(503).json({ error: 'Database is not configured.' });
     }
@@ -255,7 +248,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
   });
 
   // SECURE BULK CSV IMPORTER
-  router.post('/admin/import/preview', verifyAdminJWT, (req, res) => {
+  router.post('/admin/import/preview', verifyAdminJWT, requireSuperAdmin, (req, res) => {
     try {
       const type = String(req.body?.type || '').trim().toLowerCase();
       const csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
@@ -286,7 +279,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     }
   });
 
-  router.post('/admin/import/commit', verifyAdminJWT, heavyRequestLimiter, async (req, res) => {
+  router.post('/admin/import/commit', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, heavyRequestLimiter, async (req, res) => {
     if (!isSupabaseConfigured) {
       return res.status(503).json({ error: 'Database is not configured.' });
     }
@@ -356,7 +349,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
 
         const { data: inserted, error: insertErr } = await supabaseAdmin
           .from('students')
-          .upsert(payload.map((p) => p.encrypted), { onConflict: 'application_id' })
+          .upsert(payload.map((p) => p.encrypted), { onConflict: 'application_id', ignoreDuplicates: true })
           .select('id, application_id');
         if (insertErr) throw insertErr;
         const insertedList = Array.isArray(inserted) ? inserted : [];

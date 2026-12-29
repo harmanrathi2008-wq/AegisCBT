@@ -21,6 +21,24 @@ import { setBoundedMapEntry, isRedisConfigured, distributedGetJson, distributedG
 import { auditLogQueue } from '../../../services/auditLogQueue.js';
 
 const isSuperAdminRole = (role) => String(role || '').trim().toLowerCase() === 'super_admin';
+const requireAiStepUp2FA = (req, res, next) => {
+  if (typeof req.app?.locals?.requireStepUp2FA === 'function') {
+    return req.app.locals.requireStepUp2FA(req, res, next);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(500).json({ success: false, error: 'Step-up 2FA middleware unavailable.' });
+  }
+  return next();
+};
+const requireAiAuditReason = (req, res, next) => {
+  if (typeof req.app?.locals?.requireAuditReason === 'function') {
+    return req.app.locals.requireAuditReason(req, res, next);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(500).json({ success: false, error: 'Audit reason middleware unavailable.' });
+  }
+  return next();
+};
 import {
   localInFlightCache,
   localDailyCountCache,
@@ -889,8 +907,20 @@ async function checkAndReserveQuota(studentId, userRole, supabaseAdmin, requeste
     const sinceTimestamp = explicitResetAnchor || getIstDayStartIso(now);
     const memCount = getResetAwareLocalCount(candidateKeys, todayDateStr, explicitResetAnchor);
 
-    const [tursoCount, distDailyUsed, distInFlight] = await Promise.all([
-      tursoService.getDailyUserMessageCount(candidateKeys, sinceTimestamp).catch(() => 0),
+    let tursoCount = 0;
+    try {
+      tursoCount = await tursoService.getDailyUserMessageCount(candidateKeys, sinceTimestamp);
+    } catch (tursoErr) {
+      console.warn('[AI Routes] Daily usage history lookup failed:', tursoErr?.message || tursoErr);
+      return {
+        allowed: false,
+        status: 503,
+        quotaExceeded: false,
+        isLocked: false,
+        error: 'AI usage history store is temporarily unavailable; please retry shortly.'
+      };
+    }
+    const [distDailyUsed, distInFlight] = await Promise.all([
       getDistributedDailyUsed(actualStudentId, todayDateStr, explicitResetAnchor).catch(() => 0),
       getDistributedInFlightCount(actualStudentId).catch(() => 0)
     ]);
@@ -983,11 +1013,29 @@ async function checkAndReserveQuota(studentId, userRole, supabaseAdmin, requeste
       };
     }
 
-    // 7. DISTRIBUTED PER-MINUTE & PER-HOURLY BURST GUARDS + ATOMIC IN-FLIGHT SLOT (only when reserving)
+    // 7. ATOMIC IN-FLIGHT SLOT CHECK BEFORE BURST/HOURLY BUCKETS (so concurrent rejection does not burn rate-limit slots)
     if (reserveSlot) {
+      const activeSlots = await incrementInFlight(actualStudentId);
+      if (baselineUsage + activeSlots > effectiveQuota) {
+        await decrementInFlight(actualStudentId);
+        return {
+          allowed: false,
+          quotaExceeded: false,
+          isLocked: false,
+          burstLimited: true,
+          concurrentLimited: true,
+          retryAfterSeconds: 15,
+          limit: effectiveQuota,
+          used: baselineUsage,
+          remaining: Math.max(0, effectiveQuota - baselineUsage),
+          error: 'Your previous AI doubt request is still finishing. Please wait 15 seconds before sending another question.'
+        };
+      }
+
       const minuteLimit = resolvedPolicy.minuteLimit || 3;
       const burst = await checkAiBurstRateLimit(actualStudentId, minuteLimit);
       if (!burst.allowed) {
+        await decrementInFlight(actualStudentId);
         const retryAfterSeconds = Math.max(5, Number(burst.retryAfter) || 30);
         return {
           allowed: false,
@@ -1005,6 +1053,7 @@ async function checkAndReserveQuota(studentId, userRole, supabaseAdmin, requeste
       const hourlyLimit = resolvedPolicy.hourlyLimit || 15;
       const hourly = await checkAiHourlyRateLimit(actualStudentId, hourlyLimit);
       if (!hourly.allowed) {
+        await decrementInFlight(actualStudentId);
         const retryAfterSeconds = Math.max(30, Number(hourly.retryAfter) || 300);
         return {
           allowed: false,
@@ -1017,23 +1066,6 @@ async function checkAndReserveQuota(studentId, userRole, supabaseAdmin, requeste
           used: baselineUsage,
           remaining: Math.max(0, effectiveQuota - baselineUsage),
           error: `Hourly AI limit of ${hourlyLimit} questions reached. Please wait ${Math.ceil(retryAfterSeconds / 60)} minute(s) before asking another doubt.`
-        };
-      }
-
-      const activeSlots = await incrementInFlight(actualStudentId);
-      if (baselineUsage + activeSlots > effectiveQuota) {
-        await decrementInFlight(actualStudentId);
-        return {
-          allowed: false,
-          quotaExceeded: false,
-          isLocked: false,
-          burstLimited: true,
-          concurrentLimited: true,
-          retryAfterSeconds: 15,
-          limit: effectiveQuota,
-          used: baselineUsage,
-          remaining: Math.max(0, effectiveQuota - baselineUsage),
-          error: 'Your previous AI doubt request is still finishing. Please wait 15 seconds before sending another question.'
         };
       }
     }
@@ -1087,29 +1119,54 @@ async function releaseReservation(
       const distUsed = await getDistributedDailyUsed(actualStudentId || studentId, todayDateStr, sinceTimestamp).catch(() => 0);
 
       const isUuid = actualStudentId && UUID_REGEX.test(String(actualStudentId));
-      let freshDbUsed = 0;
-      if (supabaseAdmin && isUuid) {
+      const lockUntil = getIstNextMidnightIso(now);
+      let newCount = Math.max(currentMemory, previousUsed, distUsed) + 1;
+      let isExceeded = effectiveQuota > 0 && newCount >= effectiveQuota;
+      let persistedViaRpc = false;
+
+      if (supabaseAdmin && isUuid && typeof supabaseAdmin.rpc === 'function') {
         try {
-          const { data: qRow } = await supabaseAdmin
-            .from('student_ai_quotas')
-            .select('queries_used, last_reset_date')
-            .eq('student_id', actualStudentId)
-            .maybeSingle();
-          if (qRow && qRow.last_reset_date === todayDateStr) {
-            freshDbUsed = Math.max(0, Number(qRow.queries_used) || 0);
+          const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc('increment_student_ai_quota_atomic', {
+            p_student_id: actualStudentId,
+            p_date: todayDateStr,
+            p_limit: effectiveQuota > 0 ? effectiveQuota : 0,
+            p_lock_until: lockUntil,
+            p_lock_reason: 'Daily AI question quota exhausted. Locked until 12:00 AM IST.',
+            p_daily_quota: existingDailyQuota
+          });
+          if (!rpcErr && rpcRes) {
+            const row = Array.isArray(rpcRes) ? rpcRes[0] : rpcRes;
+            if (row && Number.isFinite(Number(row.queries_used))) {
+              newCount = Math.max(newCount, Number(row.queries_used));
+              isExceeded = Boolean(row.is_locked) || (effectiveQuota > 0 && newCount >= effectiveQuota);
+              persistedViaRpc = true;
+            }
           }
         } catch (_) {}
       }
 
-      const baseCount = Math.max(currentMemory, previousUsed, distUsed, freshDbUsed);
-      const newCount = baseCount + 1;
+      if (!persistedViaRpc) {
+        let freshDbUsed = 0;
+        if (supabaseAdmin && isUuid) {
+          try {
+            const { data: qRow } = await supabaseAdmin
+              .from('student_ai_quotas')
+              .select('queries_used, last_reset_date')
+              .eq('student_id', actualStudentId)
+              .maybeSingle();
+            if (qRow && qRow.last_reset_date === todayDateStr) {
+              freshDbUsed = Math.max(0, Number(qRow.queries_used) || 0);
+            }
+          } catch (_) {}
+        }
+        newCount = Math.max(currentMemory, previousUsed, distUsed, freshDbUsed) + 1;
+        isExceeded = effectiveQuota > 0 && newCount >= effectiveQuota;
+      }
+
       setResetAwareLocalCount(allKeys, todayDateStr, newCount, sinceTimestamp);
       await setDistributedDailyUsed(actualStudentId || studentId, todayDateStr, newCount, sinceTimestamp);
 
-      const isExceeded = effectiveQuota > 0 && newCount >= effectiveQuota;
-
       if (isExceeded) {
-        const lockUntil = getIstNextMidnightIso(now);
         const remainingCooldownSeconds = Math.max(60, Math.ceil((Date.parse(lockUntil) - now) / 1000));
         const lockPayload = {
           lockedAt: new Date(now).toISOString(),
@@ -1120,7 +1177,7 @@ async function releaseReservation(
         allKeys.forEach((k) => localLockCache.set(k, lockPayload, remainingCooldownSeconds * 1000));
         await setDistributedStudentLock(actualStudentId || studentId, todayDateStr, lockPayload);
 
-        if (supabaseAdmin && isUuid) {
+        if (supabaseAdmin && isUuid && !persistedViaRpc) {
           const { error: lockErr } = await supabaseAdmin
             .from('student_ai_quotas')
             .upsert({
@@ -1144,7 +1201,7 @@ async function releaseReservation(
           lockUntil,
           remainingCooldownSeconds
         };
-      } else if (supabaseAdmin && isUuid) {
+      } else if (supabaseAdmin && isUuid && !persistedViaRpc) {
         // IMPORTANT: Do NOT overwrite lock_reason here so RESET_AT:<iso> marker stays intact all day
         const { error: usageErr } = await supabaseAdmin
           .from('student_ai_quotas')
@@ -2171,7 +2228,7 @@ router.get('/admin/quotas', async (req, res) => {
   }
 });
 
-router.post('/admin/quotas', async (req, res) => {
+router.post('/admin/quotas', requireAiStepUp2FA, requireAiAuditReason, async (req, res) => {
   try {
     const userRole = req.role || req.user?.role;
     if (!isSuperAdminRole(userRole)) {
@@ -2262,7 +2319,7 @@ router.post('/admin/quotas', async (req, res) => {
   }
 });
 
-router.post('/admin/quotas/override', async (req, res) => {
+router.post('/admin/quotas/override', requireAiStepUp2FA, requireAiAuditReason, async (req, res) => {
   try {
     const userRole = req.role || req.user?.role;
     if (!isSuperAdminRole(userRole)) {
@@ -2367,7 +2424,7 @@ router.post('/admin/quotas/override', async (req, res) => {
   }
 });
 
-router.post('/admin/quotas/reset-student', async (req, res) => {
+router.post('/admin/quotas/reset-student', requireAiStepUp2FA, requireAiAuditReason, async (req, res) => {
   try {
     const userRole = req.role || req.user?.role;
     if (!isSuperAdminRole(userRole)) {

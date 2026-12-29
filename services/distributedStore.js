@@ -62,6 +62,18 @@ export class BoundedTtlCache {
     return this.store.delete(key);
   }
 
+  deleteWhere(predicate) {
+    if (typeof predicate !== 'function') return 0;
+    let deleted = 0;
+    for (const [k, entry] of this.store.entries()) {
+      if (predicate(k, entry)) {
+        this.store.delete(k);
+        deleted++;
+      }
+    }
+    return deleted;
+  }
+
   clear() {
     this.store.clear();
   }

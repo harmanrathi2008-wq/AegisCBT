@@ -106,11 +106,18 @@ describe('SSRF-Protected Signed Outbound Webhooks', () => {
     assert.equal(dnsSafePublic, true);
 
     const mgr = new OutboundWebhookManager();
+    const shortSecretRes = mgr.registerEndpoint({
+      name: 'Short Secret Reject',
+      url: 'https://erp.school.edu/hook',
+      events: ['exam.submitted'],
+      secret: 'short-secret-123'
+    });
+    assert.equal(shortSecretRes.ok, false);
     const reg = mgr.registerEndpoint({
       name: 'Campus ERP',
       url: 'https://erp.school.edu/hook',
       events: ['exam.submitted'],
-      secret: 'test-webhook-secret-123'
+      secret: 'test-webhook-secret-minimum-32-bytes-ok'
     });
     assert.equal(reg.ok, true);
 

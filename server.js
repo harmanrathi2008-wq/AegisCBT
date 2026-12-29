@@ -1578,7 +1578,7 @@ async function getUserRevokedBeforeMs(userId) {
       if (rawCutoff) {
         const parsed = Number(rawCutoff);
         if (Number.isFinite(parsed) && parsed > 0) {
-          userRevokedBeforeCache.set(cleanId, { cutoffMs: parsed, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+          userRevokedBeforeCache.set(cleanId, { cutoffMs: parsed, expiresAt: Date.now() + 30 * 1000 });
           return parsed;
         }
       }
@@ -1606,7 +1606,7 @@ async function getUserRevokedBeforeMs(userId) {
       } else if (revRow?.revoked_at) {
         const cutoffMs = Date.parse(revRow.revoked_at);
         if (Number.isFinite(cutoffMs) && cutoffMs > 0) {
-          userRevokedBeforeCache.set(cleanId, { cutoffMs, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+          userRevokedBeforeCache.set(cleanId, { cutoffMs, expiresAt: Date.now() + 30 * 1000 });
           return cutoffMs;
         }
       }
@@ -1946,7 +1946,7 @@ async function verifyAdminJWT(req, res, next) {
   try {
     const { data: sessionRows, error: saErr } = await supabaseAdmin
       .from('session_activity')
-      .select('user_id, ip_address, user_agent, is_revoked, expires_at')
+      .select('user_id, ip_address, user_agent, is_revoked, expires_at, created_at')
       .eq('refresh_token_hash', tokenHash)
       .order('created_at', { ascending: false })
       .limit(1);
@@ -1955,6 +1955,12 @@ async function verifyAdminJWT(req, res, next) {
       const sessionAct = sessionRows[0];
       if (!sessionAct.is_revoked && (!sessionAct.expires_at || new Date(sessionAct.expires_at) >= new Date())) {
         if (await isUserRevokedInStore(sessionAct.user_id)) {
+          return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
+        }
+        const fp3IssuedAtMs = sessionAct.created_at && Number.isFinite(Date.parse(sessionAct.created_at))
+          ? Date.parse(sessionAct.created_at)
+          : 0;
+        if (await isJwtRevokedByCutoff(sessionAct.user_id, { iat: fp3IssuedAtMs ? fp3IssuedAtMs / 1000 : 0 })) {
           return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
         }
         const originEval3 = evaluateSessionOrigin(sessionAct.ip_address, sessionAct.user_agent, clientIpForAdmin, clientUaForAdmin, { strict: true });
@@ -1975,6 +1981,7 @@ async function verifyAdminJWT(req, res, next) {
           activeAdminSessions.set(tokenHash, {
             user: req.user,
             role: normalizedRole,
+            tokenIssuedAtMs: fp3IssuedAtMs || Date.now(),
             origIp: sessionAct.ip_address || clientIpForAdmin,
             origUa: sessionAct.user_agent || clientUaForAdmin,
             expiresAt: Date.now() + 30 * 1000
@@ -2016,10 +2023,11 @@ async function verifyAdminJWT(req, res, next) {
         }
         let pinnedOrigIp = clientIpForAdmin;
         let pinnedOrigUa = clientUaForAdmin;
+        let fp4IssuedAtMs = 0;
         if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
           const { data: saRows4, error: saErr4 } = await supabaseAdmin
             .from('session_activity')
-            .select('ip_address, user_agent, is_revoked, expires_at')
+            .select('ip_address, user_agent, is_revoked, expires_at, created_at')
             .eq('refresh_token_hash', tokenHash)
             .order('created_at', { ascending: false })
             .limit(1);
@@ -2043,6 +2051,12 @@ async function verifyAdminJWT(req, res, next) {
           }
           pinnedOrigIp = sessionAct4.ip_address || clientIpForAdmin;
           pinnedOrigUa = sessionAct4.user_agent || clientUaForAdmin;
+          if (sessionAct4.created_at && Number.isFinite(Date.parse(sessionAct4.created_at))) {
+            fp4IssuedAtMs = Date.parse(sessionAct4.created_at);
+          }
+        }
+        if (adminRecord.id && await isJwtRevokedByCutoff(adminRecord.id, { iat: fp4IssuedAtMs ? fp4IssuedAtMs / 1000 : 0 })) {
+          return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
         }
         const normalizedRole = adminRecord.role === 'superadmin' ? 'super_admin' : adminRecord.role;
         req.user = { ...adminRecord, role: normalizedRole };
@@ -2050,6 +2064,7 @@ async function verifyAdminJWT(req, res, next) {
         activeAdminSessions.set(tokenHash, {
           user: req.user,
           role: normalizedRole,
+          tokenIssuedAtMs: fp4IssuedAtMs || Date.now(),
           origIp: pinnedOrigIp,
           origUa: pinnedOrigUa,
           expiresAt: Date.now() + 30 * 1000
@@ -2148,11 +2163,10 @@ registerSoarActionHooks({
             activeAdminSessions.delete(key);
           }
         }
-        for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
-          if (sess?.value?.user?.id === userId || sess?.value?.user?.sub === userId) {
-            sessionResolutionCache.delete(key);
-          }
-        }
+        sessionResolutionCache.deleteWhere((_key, sess) => {
+          const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
+          return Boolean(uid && String(uid) === String(userId));
+        });
         if (isRedisConfigured()) {
           try {
             await distributedSet(`revoked_user:${userId}`, '1', 7 * 24 * 60 * 60);
@@ -3694,6 +3708,8 @@ app.use('/api/public', advancedRateLimiter({ windowMs: 60 * 1000, max: 60, ipMax
 app.use('/api', verifyCSRF);
 
 // Mount Modular System Routes with strict session authentication
+app.locals.requireStepUp2FA = requireStepUp2FA;
+app.locals.requireAuditReason = requireAuditReason;
 app.use('/api/ai', verifyUserJWT, aiRoutes);
 app.use('/api/proctoring', verifyUserJWT, proctoringRoutes);
 
@@ -5820,6 +5836,7 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
       activeAdminSessions.set(tokenHash, {
         user: { id: stored.userId, email: stored.userEmail, role: stored.role, name: stored.displayName },
         role: stored.role,
+        tokenIssuedAtMs: Date.now(),
         origIp: ip,
         origUa: req.headers['user-agent'] || '',
         expiresAt: Date.now() + 30 * 1000
@@ -8659,6 +8676,16 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
       return res.status(403).json({ error: 'This scorecard has not been published yet or is revoked.' });
     }
 
+    const hasStoredSeal = typeof resultData.result_seal_hmac === 'string' && resultData.result_seal_hmac.trim().length > 0;
+    const sealVerified = hasStoredSeal ? verifyExamResultSealHmac(resultData) : false;
+    if (hasStoredSeal && !sealVerified) {
+      return res.status(403).json({
+        error: 'Scorecard integrity seal mismatch detected.',
+        code: 'RESULT_SEAL_VERIFICATION_FAILED',
+        sealVerified: false
+      });
+    }
+
     // Now fetch questions for this exam
     const { data: questionsData, error: questionsError } = await supabaseAdmin
       .from('questions')
@@ -8758,6 +8785,7 @@ app.get('/api/verify-scorecard-token', authLimiter, async (req, res) => {
       exams: resultData.exams ? sanitizeExamForCandidate(resultData.exams) : null,
       students: safeStudent,
       security_token: signScorecardAccessToken(String(resultData.id), secret),
+      sealVerified,
       attempt_number
     };
 
@@ -13500,71 +13528,100 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
           });
         } else {
           // Automatically close expired draft WITH authoritative grading + session/subjective revocation
-          // so candidates cannot reset an expired exam timer indefinitely or lose valid saved answers.
+          // under draft lock + status='in_progress' CAS + HMAC seal.
+          let closedConcurrently = false;
           try {
-            const hardDeadlineIso = draftWindowCheck.hardDeadlineIso || new Date(startedTimeMs + effectiveDurationMin * 60 * 1000).toISOString();
-            const { data: examQuestions } = await supabaseAdmin
-              .from('questions')
-              .select('*')
-              .eq('exam_id', examId)
-              .order('order_index', { ascending: true });
+            await withSubjectiveLock(`draft:${existingDraft.id}`, async () => {
+              const hardDeadlineIso = draftWindowCheck.hardDeadlineIso || new Date(startedTimeMs + effectiveDurationMin * 60 * 1000).toISOString();
+              const { data: examQuestions } = await supabaseAdmin
+                .from('questions')
+                .select('*')
+                .eq('exam_id', examId)
+                .order('order_index', { ascending: true });
 
-            const evalOutcome = evaluateExamQuestions({
-              questions: examQuestions || [],
-              exam: exam || {},
-              answers: existingDraft.answers || {},
-              subjectiveScores: existingDraft.subjective_scores || {},
-              marksAdjustments: existingDraft.marks_adjustments || {},
-              questionStatuses: existingDraft.question_statuses || {}
-            });
+              const evalOutcome = evaluateExamQuestions({
+                questions: examQuestions || [],
+                exam: exam || {},
+                answers: existingDraft.answers || {},
+                subjectiveScores: existingDraft.subjective_scores || {},
+                marksAdjustments: existingDraft.marks_adjustments || {},
+                questionStatuses: existingDraft.question_statuses || {}
+              });
 
-            const { error: closeDraftErr } = await supabaseAdmin
-              .from('exam_results')
-              .update({
-                status: 'submitted',
-                submitted_at: hardDeadlineIso,
-                total_score: evalOutcome.rawTotalScore ?? evalOutcome.clampedScore,
-                score: evalOutcome.rawTotalScore ?? evalOutcome.clampedScore,
+              const closedScore = evalOutcome.rawTotalScore ?? evalOutcome.clampedScore;
+              const autoCloseSeal = computeExamResultSealHmac({
+                id: existingDraft.id,
+                student_id: existingDraft.student_id || studentId,
+                exam_id: examId,
+                total_score: closedScore,
                 total_marks: evalOutcome.finalTotalMarks,
                 percentage: evalOutcome.percentage,
-                correct_count: evalOutcome.correctCount,
-                wrong_count: evalOutcome.wrongCount,
-                unattempted_count: evalOutcome.unattemptedCount
-              })
-              .eq('id', existingDraft.id)
-              .eq('exam_id', examId)
-              .eq('student_id', studentId);
-            if (closeDraftErr) {
-              throw closeDraftErr;
-            }
+                rank: existingDraft.rank ?? null,
+                status: 'submitted',
+                published_at: null
+              });
 
-            const revokedAtMs = Date.now();
-            const sKeys = Array.from(new Set([existingDraft.student_id, studentId].filter(Boolean).map((v) => String(v).trim().toLowerCase())));
-            await Promise.allSettled([
-              supabaseAdmin
-                .from('subjective_session_revocations')
-                .upsert([
-                  {
-                    jti: `revoked_attempt_${existingDraft.id}`,
-                    attempt_id: existingDraft.id,
-                    exam_id: examId,
-                    student_id: existingDraft.student_id || studentId,
-                    revoked_at: new Date(revokedAtMs).toISOString(),
-                    expires_at: new Date(revokedAtMs + 86400000).toISOString()
-                  }
-                ], { onConflict: 'jti' }),
-              ...sKeys.map((sKey) =>
-                distributedSet(`revoked:exam_sess_before:${examId}:${sKey}`, String(revokedAtMs), 86400)
-              )
-            ]);
-            // Consume active retake grants on expired-attempt auto-close so a fresh draft cannot immediately re-open
-            await consumeRetakeGrants({ studentId, examId });
+              const { data: closedRows, error: closeDraftErr } = await supabaseAdmin
+                .from('exam_results')
+                .update({
+                  status: 'submitted',
+                  submitted_at: hardDeadlineIso,
+                  total_score: closedScore,
+                  score: closedScore,
+                  total_marks: evalOutcome.finalTotalMarks,
+                  percentage: evalOutcome.percentage,
+                  correct_count: evalOutcome.correctCount,
+                  wrong_count: evalOutcome.wrongCount,
+                  unattempted_count: evalOutcome.unattemptedCount,
+                  ...(autoCloseSeal ? { result_seal_hmac: autoCloseSeal } : {})
+                })
+                .eq('id', existingDraft.id)
+                .eq('exam_id', examId)
+                .eq('student_id', studentId)
+                .eq('status', 'in_progress')
+                .select('id');
+              if (closeDraftErr) {
+                throw closeDraftErr;
+              }
+              if (!closedRows || closedRows.length === 0) {
+                closedConcurrently = true;
+                return;
+              }
+
+              const revokedAtMs = Date.now();
+              const sKeys = Array.from(new Set([existingDraft.student_id, studentId].filter(Boolean).map((v) => String(v).trim().toLowerCase())));
+              await Promise.allSettled([
+                supabaseAdmin
+                  .from('subjective_session_revocations')
+                  .upsert([
+                    {
+                      jti: `revoked_attempt_${existingDraft.id}`,
+                      attempt_id: existingDraft.id,
+                      exam_id: examId,
+                      student_id: existingDraft.student_id || studentId,
+                      revoked_at: new Date(revokedAtMs).toISOString(),
+                      expires_at: new Date(revokedAtMs + 86400000).toISOString()
+                    }
+                  ], { onConflict: 'jti' }),
+                ...sKeys.map((sKey) =>
+                  distributedSet(`revoked:exam_sess_before:${examId}:${sKey}`, String(revokedAtMs), 86400)
+                )
+              ]);
+              // Consume active retake grants on expired-attempt auto-close so a fresh draft cannot immediately re-open
+              await consumeRetakeGrants({ studentId, examId });
+            });
             hasPersonalOverride = false;
             isLateApproved = false;
             hasRetakeGrant = Boolean(isCallerAdmin);
           } catch (closeErr) {
             console.error('[Draft Auto-Close Error]:', sanitizeForLog(closeErr?.message || 'close failed', 200));
             return res.status(503).json({ error: 'Unable to finalize expired exam attempt. Please retry.' });
+          }
+          if (closedConcurrently && !isCallerAdmin) {
+            return res.status(409).json({
+              error: 'This examination attempt has already been submitted or closed.',
+              code: 'ATTEMPT_ALREADY_COMPLETED'
+            });
           }
           effectiveSubmittedCount += 1;
           attemptNumber = effectiveSubmittedCount + 1;
@@ -14792,21 +14849,7 @@ app.delete('/api/student/exams/:examId/subjective-image', verifyUserJWT, async (
         throw err;
       }
 
-      // 1. Destroy from Cloudinary (handles both authenticated and legacy public uploads cleanly)
-      if (targetImg.public_id) {
-        try {
-          const parsedAsset = targetImg.secure_url ? parseCloudinaryAssetPath(targetImg.secure_url) : null;
-          const delType = parsedAsset?.deliveryType || 'authenticated';
-          await cloudinary.uploader.destroy(targetImg.public_id, { type: delType });
-          if (delType !== 'upload') {
-            await cloudinary.uploader.destroy(targetImg.public_id, { type: 'upload' }).catch(() => {});
-          }
-        } catch (e) {
-          console.warn('[Cloudinary Delete Warning]:', e.message);
-        }
-      }
-
-      // 2. Remove and re-index page numbers
+      // 1. Remove and re-index page numbers in Postgres FIRST under status = 'in_progress' CAS
       const remainingImages = subj.images
         .filter(img => img.id !== imageId)
         .map((img, idx) => ({ ...img, page_number: idx + 1 }));
@@ -14835,6 +14878,20 @@ app.delete('/api/student/exams/:examId/subjective-image', verifyUserJWT, async (
         const conflictErr = new Error('Exam attempt is no longer active; image deletion rejected.');
         conflictErr.statusCode = 409;
         throw conflictErr;
+      }
+
+      // 2. Destroy from Cloudinary only AFTER Postgres CAS commit succeeds
+      if (targetImg.public_id) {
+        try {
+          const parsedAsset = targetImg.secure_url ? parseCloudinaryAssetPath(targetImg.secure_url) : null;
+          const delType = parsedAsset?.deliveryType || 'authenticated';
+          await cloudinary.uploader.destroy(targetImg.public_id, { type: delType });
+          if (delType !== 'upload') {
+            await cloudinary.uploader.destroy(targetImg.public_id, { type: 'upload' }).catch(() => {});
+          }
+        } catch (e) {
+          console.warn('[Cloudinary Delete Warning]:', e.message);
+        }
       }
 
       // Broadcast Realtime deletion
@@ -15005,19 +15062,42 @@ app.post('/api/admin/students', verifyAdminJWT, async (req, res) => {
   }
 });
 
-app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
+const SENSITIVE_STUDENT_MUTATION_FIELDS = new Set([
+  'email', 'date_of_birth', 'is_suspended', 'is_banned', 'status', 'batch_id'
+]);
+const gateSensitiveStudentMutation = (req, res, next) => {
+  const body = req.body;
+  const touchesSensitive = Boolean(
+    body && typeof body === 'object' && Object.keys(body).some((k) => SENSITIVE_STUDENT_MUTATION_FIELDS.has(k) && body[k] !== undefined)
+  );
+  if (!touchesSensitive) return next();
+  return requireSuperAdmin(req, res, () => requireStepUp2FA(req, res, () => requireAuditReason(req, res, next)));
+};
+
+app.put('/api/admin/students/:id', verifyAdminJWT, gateSensitiveStudentMutation, async (req, res) => {
   const id = String(req.params.id || '').trim();
   if (!UUID_RE.test(id)) {
     return res.status(400).json({ error: 'Valid student UUID is required.' });
   }
   try {
     const rawUpdates = req.body || {};
-    const allowedFields = [
+    const isCallerSuperAdmin = isSuperAdminRole(req.role);
+    const standardAllowedFields = [
       'full_name', 'father_name', 'mother_name', 'gender', 'category',
-      'date_of_birth', 'email', 'phone', 'is_suspended', 'is_banned',
-      'batch_id', 'profile_photo_url', 'snapshot_url', 'status'
+      'phone', 'profile_photo_url', 'snapshot_url'
     ];
+    const allowedFields = isCallerSuperAdmin
+      ? [...standardAllowedFields, ...SENSITIVE_STUDENT_MUTATION_FIELDS]
+      : standardAllowedFields;
     const encryptedUpdates = {};
+    for (const field of SENSITIVE_STUDENT_MUTATION_FIELDS) {
+      if (rawUpdates[field] !== undefined && !isCallerSuperAdmin) {
+        return res.status(403).json({
+          error: 'Superadmin authorization required to modify identity, suspension, ban, status, or batch fields.',
+          code: 'SUPERADMIN_REQUIRED_FOR_STUDENT_MUTATION'
+        });
+      }
+    }
     for (const field of allowedFields) {
       if (rawUpdates[field] !== undefined) {
         if ((field === 'profile_photo_url' || field === 'snapshot_url') && rawUpdates[field]) {
@@ -15086,12 +15166,10 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
     ) {
       const cleanSuspendedId = String(id);
       revokedUsersCache.add(cleanSuspendedId, 7 * 24 * 60 * 60 * 1000);
-      for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
+      sessionResolutionCache.deleteWhere((_key, sess) => {
         const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
-        if (uid && String(uid) === cleanSuspendedId) {
-          sessionResolutionCache.delete(key);
-        }
-      }
+        return Boolean(uid && String(uid) === cleanSuspendedId);
+      });
       if (isRedisConfigured()) {
         distributedSet(`revoked_user:${cleanSuspendedId}`, '1', 7 * 24 * 60 * 60).catch((err) =>
           console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
@@ -15180,12 +15258,10 @@ app.delete('/api/admin/students/:id', verifyAdminJWT, requireSuperAdmin, require
     for (const cleanId of idsToRevoke) {
       revokedUsersCache.add(cleanId, 7 * 24 * 60 * 60 * 1000);
       studentStatusCache.delete(cleanId);
-      for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
+      sessionResolutionCache.deleteWhere((_key, sess) => {
         const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
-        if (uid && String(uid) === cleanId) {
-          sessionResolutionCache.delete(key);
-        }
-      }
+        return Boolean(uid && String(uid) === cleanId);
+      });
       if (isRedisConfigured()) {
         distributedSet(`revoked_user:${cleanId}`, '1', 7 * 24 * 60 * 60).catch((err) =>
           console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
@@ -19157,28 +19233,27 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
     if (error) throw error;
 
     const evictUserSessionCaches = (targetUid) => {
-      for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
+      sessionResolutionCache.deleteWhere((_key, sess) => {
         const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
-        if (uid && String(uid) === targetUid) {
-          sessionResolutionCache.delete(key);
-        }
-      }
-      for (const [key, neg] of validTokenNegCache.cache?.entries?.() || []) {
-        if (String(key).includes(targetUid) || String(neg?.value || '') === targetUid) {
-          validTokenNegCache.delete(key);
-        }
-      }
+        return Boolean(uid && String(uid) === targetUid);
+      });
+      validTokenNegCache.deleteWhere((key, neg) => (
+        String(key).includes(targetUid) || String(neg?.value || '') === targetUid
+      ));
     };
 
     if (is_suspended) {
       studentStatusCache.set(id, { blocked: true }, 86400 * 1000);
       revokedUsersCache.add(id, 7 * 24 * 60 * 60 * 1000);
+      const redisRevWrites = [];
       if (isRedisConfigured()) {
-        distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch((err) =>
-          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
-        );
-        distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch((err) =>
-          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        redisRevWrites.push(
+          distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch((err) =>
+            console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+          ),
+          distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch((err) =>
+            console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+          )
         );
       }
       evictUserSessionCaches(id);
@@ -19202,19 +19277,28 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
               validTokenNegCache.delete(row.refresh_token_hash);
               revokedTokenCache.add(row.refresh_token_hash, 24 * 60 * 60 * 1000);
               if (isRedisConfigured()) {
-                distributedDel(`sess_cache:${row.refresh_token_hash}`).catch(() => {});
-                distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch((err) =>
-                  console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+                redisRevWrites.push(
+                  distributedDel(`sess_cache:${row.refresh_token_hash}`).catch(() => {}),
+                  distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch((err) =>
+                    console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+                  )
                 );
               }
             }
           }
         }
       } catch (_) {}
+      if (redisRevWrites.length > 0) {
+        await Promise.allSettled(redisRevWrites);
+      }
     } else {
       studentStatusCache.set(id, { blocked: false }, 30 * 1000);
+      revokedUsersCache.delete(id);
       if (isRedisConfigured()) {
-        distributedDel(`student:blocked:${id}`).catch(() => {});
+        await Promise.allSettled([
+          distributedDel(`student:blocked:${id}`),
+          distributedDel(`revoked_user:${id}`)
+        ]);
       }
       evictUserSessionCaches(id);
     }
@@ -19242,28 +19326,27 @@ app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async
     if (error) throw error;
 
     const evictUserSessionCaches = (targetUid) => {
-      for (const [key, sess] of sessionResolutionCache.cache?.entries?.() || []) {
+      sessionResolutionCache.deleteWhere((_key, sess) => {
         const uid = sess?.value?.user?.id || sess?.value?.user?.sub;
-        if (uid && String(uid) === targetUid) {
-          sessionResolutionCache.delete(key);
-        }
-      }
-      for (const [key, neg] of validTokenNegCache.cache?.entries?.() || []) {
-        if (String(key).includes(targetUid) || String(neg?.value || '') === targetUid) {
-          validTokenNegCache.delete(key);
-        }
-      }
+        return Boolean(uid && String(uid) === targetUid);
+      });
+      validTokenNegCache.deleteWhere((key, neg) => (
+        String(key).includes(targetUid) || String(neg?.value || '') === targetUid
+      ));
     };
 
     if (is_banned) {
       studentStatusCache.set(id, { blocked: true }, 86400 * 1000);
       revokedUsersCache.add(id, 7 * 24 * 60 * 60 * 1000);
+      const redisRevWrites = [];
       if (isRedisConfigured()) {
-        distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch((err) =>
-          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
-        );
-        distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch((err) =>
-          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        redisRevWrites.push(
+          distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch((err) =>
+            console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+          ),
+          distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch((err) =>
+            console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+          )
         );
       }
       evictUserSessionCaches(id);
@@ -19287,19 +19370,28 @@ app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async
               validTokenNegCache.delete(row.refresh_token_hash);
               revokedTokenCache.add(row.refresh_token_hash, 24 * 60 * 60 * 1000);
               if (isRedisConfigured()) {
-                distributedDel(`sess_cache:${row.refresh_token_hash}`).catch(() => {});
-                distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch((err) =>
-                  console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+                redisRevWrites.push(
+                  distributedDel(`sess_cache:${row.refresh_token_hash}`).catch(() => {}),
+                  distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch((err) =>
+                    console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+                  )
                 );
               }
             }
           }
         }
       } catch (_) {}
+      if (redisRevWrites.length > 0) {
+        await Promise.allSettled(redisRevWrites);
+      }
     } else {
       studentStatusCache.set(id, { blocked: false }, 30 * 1000);
+      revokedUsersCache.delete(id);
       if (isRedisConfigured()) {
-        distributedDel(`student:blocked:${id}`).catch(() => {});
+        await Promise.allSettled([
+          distributedDel(`student:blocked:${id}`),
+          distributedDel(`revoked_user:${id}`)
+        ]);
       }
       evictUserSessionCaches(id);
     }

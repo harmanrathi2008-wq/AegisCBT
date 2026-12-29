@@ -500,7 +500,12 @@ router.post('/session-nonce', async (req, res) => {
       trustModel: 'client_reported_signal'
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: 'Failed to issue telemetry session nonce.' });
+    const status = err?.status === 503 ? 503 : 500;
+    return res.status(status).json({
+      success: false,
+      ...(err?.code ? { code: err.code } : {}),
+      error: err?.message || 'Failed to issue telemetry session nonce.'
+    });
   }
 });
 
@@ -1334,14 +1339,19 @@ router.patch('/events/:eventId/review', async (req, res) => {
 
     const recalculatedScore = computeReviewScoreFromEvents(allEvents || []);
 
-    const targetQuery = submissionId && UUID_RE.test(String(submissionId).trim())
-      ? db.from('exam_results').select('id, marks_adjustments').eq('id', String(submissionId).trim()).limit(1)
-      : db.from('exam_results').select('id, marks_adjustments').in('student_id', candidateIds).eq('exam_id', ev.exam_id).order('created_at', { ascending: false }).limit(1);
+    const targetId = submissionId && UUID_RE.test(String(submissionId).trim()) ? String(submissionId).trim() : null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const targetQuery = targetId
+        ? db.from('exam_results').select('id, marks_adjustments').eq('id', targetId).limit(1)
+        : db.from('exam_results').select('id, marks_adjustments').in('student_id', candidateIds).eq('exam_id', ev.exam_id).order('created_at', { ascending: false }).limit(1);
 
-    const { data: subRows } = await targetQuery;
-    if (subRows && subRows[0]) {
+      const { data: subRows } = await targetQuery;
+      if (!subRows || !subRows[0]) break;
       const curAdj = subRows[0].marks_adjustments || {};
-      const expectedVersion = Number(curAdj.risk_version || 0);
+      const hasRiskVersion = curAdj.risk_version !== undefined && curAdj.risk_version !== null;
+      const expectedVersion = hasRiskVersion && Number.isFinite(Number(curAdj.risk_version))
+        ? Number(curAdj.risk_version)
+        : 0;
       const nextAdj = {
         ...curAdj,
         ai_risk_score: recalculatedScore,
@@ -1349,9 +1359,19 @@ router.patch('/events/:eventId/review', async (req, res) => {
         last_human_review_at: reviewedAt,
         last_human_reviewer: req.user?.id || 'admin'
       };
-      const { error: revUpdErr } = await db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', subRows[0].id);
+      let updQ = db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', subRows[0].id);
+      updQ = hasRiskVersion
+        ? updQ.eq('marks_adjustments->>risk_version', String(expectedVersion))
+        : updQ.is('marks_adjustments->>risk_version', null);
+      const { data: updatedRows, error: revUpdErr } = await updQ.select('id');
       if (revUpdErr) {
         return res.status(500).json({ success: false, error: 'Failed to persist recalculated risk score.' });
+      }
+      if (!Array.isArray(updatedRows) || updatedRows.length > 0) {
+        break;
+      }
+      if (attempt === 2) {
+        return res.status(409).json({ success: false, code: 'CONCURRENT_RISK_UPDATE', error: 'Risk score updated concurrently; please retry.' });
       }
     }
 
@@ -1394,24 +1414,39 @@ router.patch('/accommodations/:examId/:studentId', async (req, res) => {
     const normalizedAcc = normalizeAccommodations(req.body || {});
     const candidateIds = await resolveAllStudentIds(db, studentId);
 
-    const { data: rows } = await db
-      .from('exam_results')
-      .select('id, marks_adjustments')
-      .in('student_id', candidateIds)
-      .eq('exam_id', examId)
-      .order('created_at', { ascending: false })
-      .limit(1);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: rows } = await db
+        .from('exam_results')
+        .select('id, marks_adjustments')
+        .in('student_id', candidateIds)
+        .eq('exam_id', examId)
+        .order('created_at', { ascending: false })
+        .limit(1);
 
-    if (rows?.[0]) {
+      if (!rows?.[0]) break;
       const curAdj = rows[0].marks_adjustments || {};
+      const hasRiskVersion = curAdj.risk_version !== undefined && curAdj.risk_version !== null;
+      const expectedVersion = hasRiskVersion && Number.isFinite(Number(curAdj.risk_version))
+        ? Number(curAdj.risk_version)
+        : 0;
       const nextAdj = {
         ...curAdj,
-        risk_version: Number(curAdj.risk_version || 0) + 1,
+        risk_version: expectedVersion + 1,
         accommodations: normalizedAcc
       };
-      const { error: accUpdErr } = await db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', rows[0].id);
+      let accQ = db.from('exam_results').update({ marks_adjustments: nextAdj }).eq('id', rows[0].id);
+      accQ = hasRiskVersion
+        ? accQ.eq('marks_adjustments->>risk_version', String(expectedVersion))
+        : accQ.is('marks_adjustments->>risk_version', null);
+      const { data: updatedAccRows, error: accUpdErr } = await accQ.select('id');
       if (accUpdErr) {
         return res.status(500).json({ success: false, error: 'Failed to persist candidate accommodations.' });
+      }
+      if (!Array.isArray(updatedAccRows) || updatedAccRows.length > 0) {
+        break;
+      }
+      if (attempt === 2) {
+        return res.status(409).json({ success: false, code: 'CONCURRENT_RISK_UPDATE', error: 'Accommodations updated concurrently; please retry.' });
       }
     }
 

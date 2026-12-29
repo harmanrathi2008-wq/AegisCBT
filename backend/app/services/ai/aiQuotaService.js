@@ -19,7 +19,8 @@ import {
 const RESET_MARKER_PREFIX = 'RESET_AT:';
 const POLICY_CACHE_TTL_SEC = 30;
 const LOCK_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
-const INFLIGHT_TTL_MS = 45_000;
+const INFLIGHT_TTL_SECONDS = 120;
+const INFLIGHT_TTL_MS = INFLIGHT_TTL_SECONDS * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 export const BATCH_TIER_PRIORITY = {
@@ -576,7 +577,7 @@ export async function incrementInFlight(studentUuid) {
   const currentLocal = (localInFlightCache.get(key) || 0) + 1;
   localInFlightCache.set(key, currentLocal, INFLIGHT_TTL_MS);
 
-  const dist = await distributedIncrWithWindow(`ai_inflight:${key}`, 30);
+  const dist = await distributedIncrWithWindow(`ai_inflight:${key}`, INFLIGHT_TTL_SECONDS);
   if (dist.backend === 'redis') {
     return Math.max(currentLocal, dist.count);
   }

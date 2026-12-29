@@ -742,6 +742,9 @@ Strict Identity & Security Guidelines:
     const scrubPiiForLlm = (text) => {
       let out = cleanTextField(text, 300)
         .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]')
+        .replace(/(?:[0-9a-f]{0,4}:){3,7}[0-9a-f]{0,4}/gi, '[REDACTED_IP]')
+        .replace(/(?<!\d)(?:\+?\d[\d\s\-()]{7,18}\d)(?!\d)/g, '[REDACTED_PHONE]')
         .replace(/\b[A-Z]{2,8}-\d{4,}\b/g, '[REDACTED_ID]');
       if (safeStudentName && safeStudentName !== 'Candidate' && safeStudentName.length >= 2) {
         const escapedName = safeStudentName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

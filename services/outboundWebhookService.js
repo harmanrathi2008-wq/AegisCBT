@@ -436,8 +436,12 @@ export class OutboundWebhookManager {
       return { ok: false, error: `Maximum ${this.maxEndpoints} webhook endpoints reached.` };
     }
 
+    const providedSecret = typeof secret === 'string' ? secret.trim() : '';
+    if (providedSecret && providedSecret.length < 32) {
+      return { ok: false, error: 'Webhook signing secret must be at least 32 characters when explicitly supplied.' };
+    }
     const resolvedId = id || crypto.randomUUID();
-    const resolvedSecret = String(secret || '').trim() || crypto.randomBytes(24).toString('hex');
+    const resolvedSecret = providedSecret || crypto.randomBytes(24).toString('hex');
     const record = {
       id: resolvedId,
       name: String(name || 'Institutional Webhook').trim().slice(0, 80),

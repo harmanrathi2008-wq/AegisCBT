@@ -122,10 +122,16 @@ export function isCandidateMinorFromDob(rawDob, referenceDate = new Date()) {
   return age < 18;
 }
 
+const DEV_CONSENT_IP_HASH_KEY = crypto.randomBytes(32);
+
 export function hashIpForConsent(ip = '') {
   const cleanIp = String(ip || '').replace(/^::ffff:/, '').trim();
   if (!cleanIp) return null;
-  const key = String(process.env.AUDIT_SECRET || process.env.JWT_SECRET || 'consent-audit-salt');
+  const envKey = String(process.env.AUDIT_SECRET || process.env.APP_HMAC_SECRET || process.env.JWT_SECRET || '').trim();
+  if (!envKey && process.env.NODE_ENV === 'production') {
+    throw new Error('AUDIT_SECRET, APP_HMAC_SECRET, or JWT_SECRET is required to hash consent IP addresses in production.');
+  }
+  const key = envKey || DEV_CONSENT_IP_HASH_KEY;
   return crypto.createHmac('sha256', key).update(cleanIp).digest('hex');
 }
 
@@ -193,11 +199,22 @@ export function validateConsentGrantPayload({
     ]);
     const validContact = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(guardianContact) || /^\+?[0-9\s\-()]{7,20}$/.test(guardianContact);
 
-    if (guardianName.length < 2 || !validContact || !allowedMethods.has(verificationMethod) || referenceToken.length < 4 || !confirmed) {
+    // TODO(minor-guardian-otp): verify referenceToken against issued guardian OTP challenge store when enabled
+    const trivialDummyTokens = new Set(['0000', '1234', 'test', 'none', 'null', 'na', 'n/a', 'undefined']);
+    const isTrivialToken = trivialDummyTokens.has(referenceToken.toLowerCase()) || /^(.)\1+$/.test(referenceToken);
+    if (
+      guardianName.length < 2 ||
+      !validContact ||
+      !allowedMethods.has(verificationMethod) ||
+      referenceToken.length < 6 ||
+      isTrivialToken ||
+      !/^[A-Za-z0-9._:-]{6,120}$/.test(referenceToken) ||
+      !confirmed
+    ) {
       return {
         valid: false,
         code: 'GUARDIAN_ATTESTATION_INVALID',
-        error: 'Guardian attestation must include valid guardian name, contact (email or phone), allowed verification method, reference token (>=4 chars), and explicit confirmation.'
+        error: 'Guardian attestation must include valid guardian name, contact (email or phone), allowed verification method, non-trivial reference token (>=6 chars), and explicit confirmation.'
       };
     }
 

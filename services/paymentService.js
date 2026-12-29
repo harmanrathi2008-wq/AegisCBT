@@ -21,6 +21,23 @@ export const UNIFORM_VOUCHER_ERROR = 'Voucher code is invalid or not eligible fo
 
 const ACTIVE_ENROLLMENT_STATUSES = new Set(['active', 'enrolled', 'approved', 'verified']);
 
+export function parseDecimalCurrencyToMinorUnits(rawAmount) {
+  if (typeof rawAmount === 'number') {
+    if (!Number.isFinite(rawAmount)) return null;
+    rawAmount = String(rawAmount);
+  }
+  const str = String(rawAmount ?? '').trim();
+  const match = str.match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match) return null;
+  const sign = match[1] === '-' ? -1 : 1;
+  const whole = Number(match[2]);
+  const fracRaw = (match[3] || '').padEnd(2, '0');
+  const cents = Number(fracRaw.slice(0, 2));
+  if (!Number.isSafeInteger(whole) || !Number.isSafeInteger(cents)) return null;
+  const roundUp = fracRaw.length > 2 && Number(fracRaw[2]) >= 5 ? 1 : 0;
+  return sign * (whole * 100 + cents + roundUp);
+}
+
 export function normalizeVoucherCode(code) {
   return String(code || '')
     .trim()
@@ -717,8 +734,8 @@ export async function fetchGatewayPaymentStatus({
       return { ok: false, verified: false, error: order?.message || 'Failed to fetch Cashfree order.' };
     }
     const orderIdMatches = String(order.order_id) === String(gatewayOrderId || '');
-    const fetchedMinor = Math.round(Number(order.order_amount) * 100);
-    const amountMatches = Number.isFinite(fetchedMinor) && fetchedMinor === Number(expectedAmountPaise);
+    const fetchedMinor = parseDecimalCurrencyToMinorUnits(order.order_amount);
+    const amountMatches = fetchedMinor !== null && fetchedMinor === Number(expectedAmountPaise);
     const currencyMatches = String(order.order_currency || '').toUpperCase() === cleanCurrency;
     if (!orderIdMatches || !amountMatches || !currencyMatches) {
       return { ok: false, verified: false, tamperDetected: true, error: 'Cashfree order ID, amount, or currency mismatch.' };
@@ -763,7 +780,7 @@ export async function fetchGatewayPaymentStatus({
       const successPay = payList.find(
         (p) =>
           String(p?.payment_status || '').toUpperCase() === 'SUCCESS' &&
-          Math.round(Number(p?.payment_amount || 0) * 100) === Number(expectedAmountPaise) &&
+          parseDecimalCurrencyToMinorUnits(p?.payment_amount ?? 0) === Number(expectedAmountPaise) &&
           String(p?.payment_currency || cleanCurrency).toUpperCase() === cleanCurrency
       );
       if (!successPay) {

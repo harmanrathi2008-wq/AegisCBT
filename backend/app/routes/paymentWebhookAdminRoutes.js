@@ -8,13 +8,14 @@
 
 import express from 'express';
 import { createModularRouterLimiter } from '../../../middleware/rateLimiters.js';
-import { BoundedMap } from '../../../services/distributedStore.js';
+import { BoundedMap, withDistributedLock } from '../../../services/distributedStore.js';
 import {
   SUPPORTED_GATEWAYS,
   normalizeVoucherCode,
   hashVoucherCode,
   buildVoucherPreview,
   sha256Hex,
+  parseDecimalCurrencyToMinorUnits,
   RAZORPAY_WEBHOOK_REPLAY_WINDOW_SEC,
   verifyRazorpayWebhookSignature,
   verifyCashfreeWebhookSignature,
@@ -294,8 +295,8 @@ export function createPaymentWebhookAdminRoutes(deps) {
       gatewayOrderId = String(orderObj.order_id || refundObj.order_id || '');
       gatewayPaymentId = String(payObj.cf_payment_id || refundObj.cf_payment_id || orderObj.cf_order_id || '');
       gatewayEventId = String(payload.event_time ? `${eventType}:${gatewayOrderId}:${payload.event_time}` : `${eventType}:${rawHash.slice(0, 16)}`);
-      if (orderObj.order_amount != null) amountPaise = Math.round(Number(orderObj.order_amount) * 100);
-      else if (refundObj.refund_amount != null) amountPaise = Math.round(Number(refundObj.refund_amount) * 100);
+      if (orderObj.order_amount != null) amountPaise = parseDecimalCurrencyToMinorUnits(orderObj.order_amount);
+      else if (refundObj.refund_amount != null) amountPaise = parseDecimalCurrencyToMinorUnits(refundObj.refund_amount);
       if (orderObj.order_currency) currency = String(orderObj.order_currency).toUpperCase();
       else if (refundObj.refund_currency) currency = String(refundObj.refund_currency).toUpperCase();
     } else if (gw === 'stripe') {
@@ -498,6 +499,16 @@ export function createPaymentWebhookAdminRoutes(deps) {
       return res.status(200).json({ received: true, matched: false });
     }
 
+    const processLockedOrderWebhook = async () => {
+      const { data: lockedOrder } = await supabaseAdmin
+        .from('batch_payment_orders')
+        .select('*')
+        .eq('id', order.id)
+        .maybeSingle();
+      if (lockedOrder) {
+        order = lockedOrder;
+      }
+
     if (isRevokeEvent) {
       if (isFailOnly && order.status === 'verified') {
         await persistWebhookDelivery({
@@ -522,6 +533,12 @@ export function createPaymentWebhookAdminRoutes(deps) {
         return res.status(200).json({ received: true, action: 'ignored_already_verified' });
       }
       if (isFailOnly && canCancelPendingOrder(order.status)) {
+        if (order.voucher_id) {
+          const released = await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
+          if (released?.ok === false) {
+            return res.status(503).json({ error: 'Voucher reservation release failed; retry webhook.' });
+          }
+        }
         const { data: failedOrder, error: failedOrderError } = await supabaseAdmin
           .from('batch_payment_orders')
           .update({
@@ -560,12 +577,6 @@ export function createPaymentWebhookAdminRoutes(deps) {
               errorReason: failedOrderError?.message || 'Payment order status changed before failure transition'
             });
             return res.status(503).json({ error: 'Payment failure transition failed; retry webhook.' });
-          }
-        }
-        if (order.voucher_id) {
-          const released = await releaseVoucherSlot({ voucherId: order.voucher_id, orderId: order.id });
-          if (released?.ok === false) {
-            return res.status(503).json({ error: 'Voucher reservation release failed; retry webhook.' });
           }
         }
         await persistWebhookDelivery({
@@ -813,6 +824,20 @@ export function createPaymentWebhookAdminRoutes(deps) {
       sourceIp: clientIp
     });
     return res.status(200).json({ received: true, action: 'logged' });
+    };
+
+    try {
+      return await withDistributedLock(`payment:order:${order.id}`, processLockedOrderWebhook, {
+        ttlSeconds: 20,
+        waitTimeoutMs: 5000,
+        failOpenOnRedisError: process.env.NODE_ENV !== 'production'
+      });
+    } catch (lockErr) {
+      if (lockErr?.status === 503 || lockErr?.status === 409) {
+        return res.status(503).json({ error: 'Concurrent order processing in progress; retry webhook.' });
+      }
+      throw lockErr;
+    }
   });
 
   // 2. Super-Admin Voucher Governance APIs
@@ -1026,35 +1051,40 @@ export function createPaymentWebhookAdminRoutes(deps) {
     }
   });
 
-  router.post('/admin/payments/orders/:orderId/revoke', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  router.post('/admin/payments/orders/:orderId/revoke', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     try {
       const { orderId } = req.params;
       if (!UUID_RE.test(String(orderId || ''))) {
         return res.status(400).json({ error: 'Invalid order ID format.' });
       }
       const reason = String(req.body?.reason || 'Manual administrator revocation / refund').slice(0, 240);
-      const { data: order, error } = await supabaseAdmin
-        .from('batch_payment_orders')
-        .select('*')
-        .eq('id', orderId)
-        .maybeSingle();
+      return await withDistributedLock(`payment:order:${String(orderId).trim()}`, async () => {
+        const { data: order, error } = await supabaseAdmin
+          .from('batch_payment_orders')
+          .select('*')
+          .eq('id', orderId)
+          .maybeSingle();
 
-      if (error || !order) return res.status(404).json({ error: 'Order not found.' });
+        if (error || !order) return res.status(404).json({ error: 'Order not found.' });
 
-      const revoked = await revokeEnrollmentForOrder({
-        order,
-        newOrderStatus: 'refunded',
-        reason,
-        actorId: req.user?.id || null,
-        actorIp: getClientIp(req),
-        userAgent: req.headers['user-agent'] || 'Admin'
-      });
-      if (!revoked?.ok) {
-        return res.status(500).json({ error: revoked?.error || 'Failed to revoke payment access.' });
-      }
+        const revoked = await revokeEnrollmentForOrder({
+          order,
+          newOrderStatus: 'refunded',
+          reason,
+          actorId: req.user?.id || null,
+          actorIp: getClientIp(req),
+          userAgent: req.headers['user-agent'] || 'Admin'
+        });
+        if (!revoked?.ok) {
+          return res.status(500).json({ error: revoked?.error || 'Failed to revoke payment access.' });
+        }
 
-      return res.status(200).json({ success: true, message: 'Order marked refunded and batch enrollment suspended.' });
+        return res.status(200).json({ success: true, message: 'Order marked refunded and batch enrollment suspended.' });
+      }, { ttlSeconds: 20, waitTimeoutMs: 5000, failOpenOnRedisError: process.env.NODE_ENV !== 'production' });
     } catch (err) {
+      if (err?.status === 503 || err?.status === 409) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
       console.error('[Admin Revoke Order Error]:', err.message);
       return res.status(500).json({ error: 'Failed to revoke order access.' });
     }

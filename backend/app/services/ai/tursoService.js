@@ -583,6 +583,8 @@ class TursoService {
       const failedRetryIds = [];
       for (const pubId of publicIdSet) {
         try {
+          const isOwned = await this.isAssetOwnedByStudent(pubId, validIds);
+          if (!isOwned) continue;
           if (cloudinaryClient?.uploader && typeof cloudinaryClient.uploader.destroy === 'function') {
             await cloudinaryClient.uploader.destroy(pubId, { type: 'authenticated' });
             destroyedCount += 1;
@@ -650,7 +652,7 @@ class TursoService {
       return Number(rs.rows[0]?.cnt || 0);
     } catch (err) {
       console.warn('[Turso Service] Error getting daily usage count:', err.message);
-      return 0;
+      throw err;
     }
   }
 }
