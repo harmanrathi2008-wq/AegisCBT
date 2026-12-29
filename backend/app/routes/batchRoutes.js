@@ -90,6 +90,8 @@ export function createBatchRoutes(deps) {
     supabaseAdmin,
     verifyAdminJWT,
     requireSuperAdmin,
+    requireStepUp2FA,
+    requireAuditReason,
     verifyUserJWT,
     resolveSessionToken,
     sendEmail,
@@ -103,6 +105,12 @@ export function createBatchRoutes(deps) {
 
   const router = express.Router();
   router.use(createModularRouterLimiter('batch_router'));
+  const stepUp2FaMiddleware = typeof requireStepUp2FA === 'function'
+    ? requireStepUp2FA
+    : (_req, res) => res.status(503).json({ error: 'Step-up 2FA middleware not configured.' });
+  const auditReasonMiddleware = typeof requireAuditReason === 'function'
+    ? requireAuditReason
+    : (_req, res) => res.status(503).json({ error: 'Audit reason middleware not configured.' });
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   function getClientIp(req) {
@@ -264,8 +272,8 @@ export function createBatchRoutes(deps) {
     }
   });
 
-  // 3. PUT /api/batches/:id — Update Batch (Superadmin only & Whitelist Mass Assignment Defense)
-  router.put('/batches/:id', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  // 3. PUT /api/batches/:id — Update Batch (Superadmin + StepUp 2FA + Audit Reason & Whitelist Mass Assignment Defense)
+  router.put('/batches/:id', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
       if (!UUID_RE.test(String(id || ''))) {
@@ -370,8 +378,8 @@ export function createBatchRoutes(deps) {
     }
   });
 
-  // 4. DELETE /api/batches/:id — Delete Batch (Superadmin only)
-  router.delete('/batches/:id', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  // 4. DELETE /api/batches/:id — Delete Batch (Superadmin + StepUp 2FA + Audit Reason)
+  router.delete('/batches/:id', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
       if (!UUID_RE.test(String(id || ''))) {

@@ -184,23 +184,25 @@ export function computeMcqMultiplePartialScore(numSelectedCorrect, numTotalCorre
   // Exact standard JEE Advanced 4-mark scheme when posMarks === 4, proportional otherwise
   if (maxMarks === 4) {
     if (numTotalCorrect === 2 && numSelectedCorrect === 1) return 2;
-    if (numTotalCorrect === 3) return numSelectedCorrect === 1 ? 1 : 3;
+    if (numTotalCorrect === 3) return numSelectedCorrect;
     if (numTotalCorrect === 4) return numSelectedCorrect;
   }
   return Math.round(((numSelectedCorrect / numTotalCorrect) * maxMarks) * 100) / 100;
 }
 
 /**
- * Clamps totalScore to >= 0 BEFORE computing percentage so negative marks
- * never yield negative percentages or violate non-negative constraints.
+ * Preserves signed rawTotalScore for official totals and cohort ranking while
+ * clamping only display percentage cleanly to [0, 100].
  */
 export function computeClampedScoreSummary(rawTotalScore, finalTotalMarks) {
-  const clampedScore = Math.max(0, Number.isFinite(rawTotalScore) ? rawTotalScore : 0);
-  const roundedScore = Math.round(clampedScore * 100) / 100;
+  const signedRaw = Number.isFinite(rawTotalScore) ? rawTotalScore : 0;
+  const roundedScore = Math.round(signedRaw * 100) / 100;
+  const nonNegativeForDisplay = Math.max(0, roundedScore);
   const maxMarks = Number(finalTotalMarks) || 0;
-  const percentage = maxMarks > 0 ? Math.min(100, Math.max(0, Math.round((roundedScore / maxMarks) * 100))) : 0;
+  const percentage = maxMarks > 0 ? Math.min(100, Math.max(0, Math.round((nonNegativeForDisplay / maxMarks) * 100))) : 0;
   return {
     totalScore: roundedScore,
+    rawTotalScore: roundedScore,
     clampedScore: roundedScore,
     percentage
   };
@@ -545,6 +547,7 @@ export function evaluateExamQuestions({
   let totalScore = 0;
   let totalMarks = 0;
   let correctCount = 0;
+  let partialCount = 0;
   let wrongCount = 0;
   let unattemptedCount = 0;
   const subjectBreakdown = {};
@@ -752,7 +755,7 @@ export function evaluateExamQuestions({
               subjectBreakdown[subjectName].gained_marks += posMarks;
             } else if (selectedList.length > 0 && correctList.length > 0) {
               isPartial = true;
-              correctCount++;
+              partialCount++;
               subjectBreakdown[subjectName].partial++;
               marksAwarded = computeMcqMultiplePartialScore(selectedList.length, correctList.length, posMarks);
               totalScore += marksAwarded;
@@ -795,18 +798,20 @@ export function evaluateExamQuestions({
   });
 
   const finalTotalMarks = exam?.total_marks ? parseFloat(exam.total_marks) : totalMarks;
-  const { clampedScore, percentage } = computeClampedScoreSummary(totalScore, finalTotalMarks);
-  const attemptedTotal = correctCount + wrongCount;
+  const { rawTotalScore, clampedScore, percentage } = computeClampedScoreSummary(totalScore, finalTotalMarks);
+  const attemptedTotal = correctCount + partialCount + wrongCount;
   const accuracy = attemptedTotal > 0 ? Math.round((correctCount / attemptedTotal) * 1000) / 10 : null;
 
   return {
     totalScore,
+    rawTotalScore,
     totalMarks,
     finalTotalMarks,
     clampedScore,
     percentage,
     accuracy,
     correctCount,
+    partialCount,
     wrongCount,
     unattemptedCount,
     subjectBreakdown,

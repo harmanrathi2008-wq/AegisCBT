@@ -17,6 +17,8 @@ export function createAdminExportWebhookImportRoutes(deps) {
     isSupabaseConfigured,
     verifyAdminJWT,
     requireSuperAdmin,
+    requireStepUp2FA,
+    requireAuditReason,
     heavyRequestLimiter,
     extractRealClientIp,
     pushSecurityEvent,
@@ -31,9 +33,22 @@ export function createAdminExportWebhookImportRoutes(deps) {
 
   const router = express.Router();
   router.use(createModularRouterLimiter('admin_export_router'));
+  const stepUp2FaMiddleware = typeof requireStepUp2FA === 'function'
+    ? requireStepUp2FA
+    : (_req, res) => res.status(503).json({ error: 'Step-up 2FA middleware not configured.' });
+  const auditReasonMiddleware = typeof requireAuditReason === 'function'
+    ? requireAuditReason
+    : (_req, res) => res.status(503).json({ error: 'Audit reason middleware not configured.' });
+
+  const requireStepUpForPiiSnapshot = (req, res, next) => {
+    if (String(req.query.includePii || 'false').toLowerCase() === 'true') {
+      return stepUp2FaMiddleware(req, res, () => auditReasonMiddleware(req, res, next));
+    }
+    return next();
+  };
 
   // INSTITUTIONAL DATA EXPORT & BACKUP SNAPSHOT ROUTES
-  router.get('/admin/export/snapshot', verifyAdminJWT, requireSuperAdmin, heavyRequestLimiter, async (req, res) => {
+  router.get('/admin/export/snapshot', verifyAdminJWT, requireSuperAdmin, requireStepUpForPiiSnapshot, heavyRequestLimiter, async (req, res) => {
     if (!isSupabaseConfigured) {
       return res.status(503).json({ error: 'Database is not configured.' });
     }
@@ -151,7 +166,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     });
   });
 
-  router.post('/admin/webhooks', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  router.post('/admin/webhooks', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     try {
       const { name, url, events, secret } = req.body || {};
       const result = await outboundWebhookManager.registerEndpointPersistent({
@@ -198,7 +213,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     }
   });
 
-  router.delete('/admin/webhooks/:id', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  router.delete('/admin/webhooks/:id', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     const id = String(req.params.id || '').trim();
     if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(id)) {
       return res.status(400).json({ error: 'Invalid webhook endpoint ID format.' });

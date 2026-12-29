@@ -877,8 +877,8 @@ app.get(['/api/keepalive', '/internal/system/ping'], wakeupLimiter, (req, res) =
     return res.status(503).send('Keepalive unavailable');
   }
 
-  const validUrl = urlKey.length === expectedUrlKey.length && crypto.timingSafeEqual(Buffer.from(urlKey), Buffer.from(expectedUrlKey));
-  const validHeader = headerKey.length === expectedHeaderKey.length && crypto.timingSafeEqual(Buffer.from(headerKey), Buffer.from(expectedHeaderKey));
+  const validUrl = secureCompareStrings(urlKey, expectedUrlKey);
+  const validHeader = secureCompareStrings(headerKey, expectedHeaderKey);
 
   if (!validUrl || !validHeader) {
     return res.status(403).send(buildForbiddenHtmlPage(req, 'Access Restricted by Edge Security Policy'));
@@ -1011,6 +1011,43 @@ const getScorecardEmailHmacKey = () => {
 
 const hasVerifiedExamTokenSignature = (token) => verifyExamSessionTokenSignature(token, { env: process.env });
 
+const NON_SESSION_JWT_PURPOSES = new Set([
+  'mfa_setup',
+  'mfa_verify',
+  'mfa_temp',
+  'scorecard',
+  'scorecard_verify',
+  'subjective_upload',
+  'email_verify',
+  'password_reset'
+]);
+
+function computeExamResultSealHmac(record) {
+  const secretRoot = String(process.env.AUDIT_SECRET || '').trim();
+  if (!secretRoot || !record || !record.id || !record.student_id || !record.exam_id) return null;
+  const sealKey = deriveScopedHmacKey(secretRoot, 'EXAM_RESULT_SEAL_V1');
+  const canonical = [
+    String(record.id),
+    String(record.student_id),
+    String(record.exam_id),
+    record.total_score ?? '',
+    record.total_marks ?? '',
+    record.percentage ?? '',
+    record.rank ?? '',
+    String(record.status || ''),
+    record.published_at ? new Date(record.published_at).toISOString() : ''
+  ].join('|');
+  return crypto.createHmac('sha256', sealKey).update(canonical).digest('hex');
+}
+
+function verifyExamResultSealHmac(record) {
+  const storedSeal = typeof record?.result_seal_hmac === 'string' ? record.result_seal_hmac.trim() : '';
+  if (!storedSeal) return false;
+  const expectedSeal = computeExamResultSealHmac(record);
+  if (!expectedSeal) return false;
+  return timingSafeStringEqual(storedSeal, expectedSeal);
+}
+
 const verifyCandidateTokenForPreParse = async (req, { requireAdmin = false } = {}) => {
   const auth = String(req.headers.authorization || '').trim();
   const c = req.cookies || {};
@@ -1058,7 +1095,7 @@ const verifyCandidateTokenForPreParse = async (req, { requireAdmin = false } = {
       for (const secret of jwtSecrets) {
         try {
           const decoded = jwt.verify(tok, secret, { algorithms: ['HS256'] });
-          if (decoded?.purpose === 'mfa_temp' || decoded?.purpose === 'scorecard') continue;
+          if (decoded?.purpose && NON_SESSION_JWT_PURPOSES.has(String(decoded.purpose))) continue;
           if (requireAdmin) {
             const claimRole = String(decoded?.role || decoded?.app_metadata?.role || decoded?.user_metadata?.role || '').trim();
             if (isAdminRole(claimRole)) {
@@ -1525,6 +1562,132 @@ setInterval(() => {
 }, 15 * 60 * 1000).unref();
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const userRevokedBeforeCache = new BoundedMap(20_000);
+
+async function getUserRevokedBeforeMs(userId) {
+  if (!userId || typeof userId !== 'string') return 0;
+  const cleanId = userId.trim();
+  if (!cleanId) return 0;
+  const cached = userRevokedBeforeCache.get(cleanId);
+  if (cached && cached.expiresAt > Date.now() && Number.isFinite(cached.cutoffMs)) {
+    return cached.cutoffMs;
+  }
+  if (isRedisConfigured()) {
+    try {
+      const rawCutoff = await distributedGetStrict(`user_revoked_before:${cleanId}`);
+      if (rawCutoff) {
+        const parsed = Number(rawCutoff);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          userRevokedBeforeCache.set(cleanId, { cutoffMs: parsed, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+          return parsed;
+        }
+      }
+    } catch (err) {
+      if (process.env.NODE_ENV === 'production' && String(process.env.REVOCATION_FAIL_OPEN || '').toLowerCase() !== 'true') {
+        const revErr = new Error('REVOCATION_STORE_UNAVAILABLE');
+        revErr.status = 503;
+        throw revErr;
+      }
+    }
+  }
+  if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+    try {
+      const { data: revRow, error: revErr } = await supabaseAdmin
+        .from('revoked_tokens')
+        .select('revoked_at')
+        .eq('token_id', `user_revoked_before:${cleanId}`)
+        .maybeSingle();
+      if (revErr) {
+        if (process.env.NODE_ENV === 'production' && String(process.env.REVOCATION_FAIL_OPEN || '').toLowerCase() !== 'true') {
+          const storeErr = new Error('REVOCATION_STORE_UNAVAILABLE');
+          storeErr.status = 503;
+          throw storeErr;
+        }
+      } else if (revRow?.revoked_at) {
+        const cutoffMs = Date.parse(revRow.revoked_at);
+        if (Number.isFinite(cutoffMs) && cutoffMs > 0) {
+          userRevokedBeforeCache.set(cleanId, { cutoffMs, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+          return cutoffMs;
+        }
+      }
+    } catch (err) {
+      if (err?.status === 503 || err?.message === 'REVOCATION_STORE_UNAVAILABLE') throw err;
+    }
+  }
+  return 0;
+}
+
+async function isJwtRevokedByCutoff(userId, decoded) {
+  const cutoffMs = await getUserRevokedBeforeMs(userId);
+  if (cutoffMs <= 0) return false;
+  const iatSec = Number(decoded?.iat);
+  const issuedAtMs = Number.isFinite(iatSec) && iatSec > 0 ? iatSec * 1000 : 0;
+  return !issuedAtMs || issuedAtMs <= cutoffMs;
+}
+
+async function revokeAllSessionsForUser(userId, { reason = '', actorId = null, req = null } = {}) {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId) return { ok: false, cutoffMs: 0 };
+  const cutoffMs = Date.now();
+  const cutoffIso = new Date(cutoffMs).toISOString();
+  const expiresAtIso = new Date(cutoffMs + 30 * 24 * 60 * 60 * 1000).toISOString();
+  userRevokedBeforeCache.set(cleanId, { cutoffMs, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+
+  for (const [k, s] of activeAdminSessions.entries()) {
+    if (String(s?.user?.id || '').trim() === cleanId) {
+      activeAdminSessions.delete(k);
+    }
+  }
+  if (sessionResolutionCache?.store instanceof Map) {
+    for (const [k, entry] of sessionResolutionCache.store.entries()) {
+      const uid = String(entry?.value?.user?.id || entry?.value?.user?.sub || '').trim();
+      if (uid === cleanId) {
+        sessionResolutionCache.delete(k);
+      }
+    }
+  }
+
+  let persistenceFailed = false;
+  if (isRedisConfigured()) {
+    const redisOk = await distributedSet(`user_revoked_before:${cleanId}`, String(cutoffMs), 30 * 24 * 60 * 60).catch(() => false);
+    if (redisOk === false) persistenceFailed = true;
+  }
+
+  if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+    try {
+      const { error: revUpsertErr } = await supabaseAdmin
+        .from('revoked_tokens')
+        .upsert({
+          token_id: `user_revoked_before:${cleanId}`,
+          user_id: cleanId,
+          revoked_at: cutoffIso,
+          expires_at: expiresAtIso
+        }, { onConflict: 'token_id' });
+      if (revUpsertErr) persistenceFailed = true;
+    } catch (_) {
+      persistenceFailed = true;
+    }
+    try {
+      await supabaseAdmin
+        .from('session_activity')
+        .update({ is_revoked: true })
+        .eq('user_id', cleanId);
+    } catch (_) {}
+    if (UUID_RE.test(cleanId) && supabaseAdmin?.auth?.admin && typeof supabaseAdmin.auth.admin.signOut === 'function') {
+      await supabaseAdmin.auth.admin.signOut(cleanId, 'global').catch(() => {});
+    }
+  }
+
+  if (req) {
+    await logSecurityEvent(
+      'USER_GLOBAL_SESSION_REVOCATION',
+      `Revoked all sessions for ${cleanId}${reason ? ` [reason: ${reason}]` : ''}`,
+      actorId || cleanId,
+      req
+    ).catch(() => {});
+  }
+  return { ok: !persistenceFailed, cutoffMs, revokedBefore: cutoffIso };
+}
 
 // Distributed user revocation lookup (L1 RAM -> L2 Redis, fail-closed on outage when Redis configured in production)
 async function isUserRevokedInStore(userId) {
@@ -1601,7 +1764,9 @@ async function isTokenRevokedInStore(tokenHash) {
       revokedTokenCache.add(tokenHash, 24 * 60 * 60 * 1000);
       validTokenNegCache.delete(tokenHash);
       if (isRedisConfigured()) {
-        distributedSet(`revoked:${tokenHash}`, '1', 24 * 60 * 60).catch(() => {});
+        distributedSet(`revoked:${tokenHash}`, '1', 24 * 60 * 60).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
       }
       return true;
     }
@@ -1653,7 +1818,10 @@ async function verifyAdminJWT(req, res, next) {
         await logSecurityEvent('ADMIN_SESSION_ORIGIN_MISMATCH', `Rejected cross-network admin replay for ${memSession.user?.id}`, memSession.user?.id, req).catch(() => {});
         return res.status(401).json({ error: 'Admin session origin mismatch detected. Please re-authenticate.', code: 'ADMIN_ORIGIN_MISMATCH' });
       }
-      if (memSession.user?.id && await isUserRevokedInStore(memSession.user.id)) {
+      if (memSession.user?.id && (
+        await isUserRevokedInStore(memSession.user.id) ||
+        (memSession.tokenIssuedAtMs !== undefined && await isJwtRevokedByCutoff(memSession.user.id, { iat: memSession.tokenIssuedAtMs / 1000 }))
+      )) {
         activeAdminSessions.delete(token);
         activeAdminSessions.delete(tokenHash);
         return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
@@ -1671,8 +1839,7 @@ async function verifyAdminJWT(req, res, next) {
       for (const secret of candidateSecrets) {
         try {
           const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
-          const nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify', 'password_reset']);
-          if (decoded?.purpose && nonSessionPurposes.has(String(decoded.purpose))) {
+          if (decoded?.purpose && NON_SESSION_JWT_PURPOSES.has(String(decoded.purpose))) {
             continue;
           }
           const userId = decoded?.id || decoded?.userId || decoded?.sub;
@@ -1705,7 +1872,7 @@ async function verifyAdminJWT(req, res, next) {
           }
 
           if (adminRecord && adminRecord.status !== 'disabled' && isAdminRole(adminRecord.role)) {
-            if (await isUserRevokedInStore(adminRecord.id)) {
+            if (await isUserRevokedInStore(adminRecord.id) || await isJwtRevokedByCutoff(adminRecord.id, decoded)) {
               return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
             }
             const normalizedRole = adminRecord.role === 'superadmin' ? 'super_admin' : adminRecord.role;
@@ -1759,6 +1926,7 @@ async function verifyAdminJWT(req, res, next) {
               activeAdminSessions.set(tokenHash, {
                 user: adminUser,
                 role: normalizedRole,
+                tokenIssuedAtMs: Number.isFinite(Number(decoded?.iat)) ? Number(decoded.iat) * 1000 : 0,
                 origIp: clientIpForAdmin,
                 origUa: clientUaForAdmin,
                 expiresAt: Date.now() + 30 * 1000
@@ -2538,6 +2706,7 @@ async function runLiveSystemHealthProbes({ includeDetails = false } = {}) {
     try {
       const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/api.js', {
         method: 'HEAD',
+        redirect: 'manual',
         signal: AbortSignal.timeout(4000)
       });
       const latencyMs = Date.now() - t0;
@@ -2849,7 +3018,9 @@ async function isStudentSuspendedOrBanned(studentId) {
 
         studentStatusCache.set(cleanId, { blocked: isBlocked }, 30 * 1000);
         if (isBlocked && isRedisConfigured()) {
-          distributedSetJson(`student:blocked:${cleanId}`, { blocked: true }, 24 * 60 * 60).catch(() => {});
+          distributedSetJson(`student:blocked:${cleanId}`, { blocked: true }, 24 * 60 * 60).catch((err) =>
+            console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+          );
         }
         return isBlocked;
       }
@@ -2896,7 +3067,10 @@ async function resolveSessionToken(rawToken, reqContext = null) {
   const cachedSession = sessionResolutionCache.get(hashedToken);
   if (cachedSession) {
     const cachedUid = cachedSession.user?.id || cachedSession.user?.sub;
-    if (cachedUid && await isUserRevokedInStore(cachedUid)) {
+    if (cachedUid && (
+      await isUserRevokedInStore(cachedUid) ||
+      (cachedSession.tokenIssuedAtMs !== undefined && await isJwtRevokedByCutoff(cachedUid, { iat: cachedSession.tokenIssuedAtMs / 1000 }))
+    )) {
       sessionResolutionCache.delete(hashedToken);
       return null;
     }
@@ -2932,7 +3106,10 @@ async function resolveSessionToken(rawToken, reqContext = null) {
       const remoteSession = await distributedGetJson(`sess_cache:${hashedToken}`);
       if (remoteSession && remoteSession.user && remoteSession.role) {
         const remoteUid = remoteSession.user?.id || remoteSession.user?.sub;
-        if (remoteUid && await isUserRevokedInStore(remoteUid)) {
+        if (remoteUid && (
+          await isUserRevokedInStore(remoteUid) ||
+          (remoteSession.tokenIssuedAtMs !== undefined && await isJwtRevokedByCutoff(remoteUid, { iat: remoteSession.tokenIssuedAtMs / 1000 }))
+        )) {
           return null;
         }
         if (remoteSession.role === 'student') {
@@ -2990,15 +3167,15 @@ async function resolveSessionToken(rawToken, reqContext = null) {
     for (const secret of candidateSecrets) {
       try {
         const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
-        const nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify', 'password_reset']);
-        if (decoded?.purpose && nonSessionPurposes.has(String(decoded.purpose))) {
+        if (decoded?.purpose && NON_SESSION_JWT_PURPOSES.has(String(decoded.purpose))) {
           continue;
         }
         const userId = decoded?.id || decoded?.userId || decoded?.sub;
         if (userId) {
-          if (await isUserRevokedInStore(userId)) {
+          if (await isUserRevokedInStore(userId) || await isJwtRevokedByCutoff(userId, decoded)) {
             return null;
           }
+          const tokenIssuedAtMs = Number.isFinite(Number(decoded?.iat)) ? Number(decoded.iat) * 1000 : 0;
           const claimedRole = decoded.role || (decoded.isAdmin ? 'admin' : 'student');
           if (isAdminRole(claimedRole)) {
             let adminRecord = null;
@@ -3030,14 +3207,16 @@ async function resolveSessionToken(rawToken, reqContext = null) {
             const normalizedRole = adminRecord.role === 'superadmin' ? 'super_admin' : adminRecord.role;
             const resolvedAdmin = {
               user: { ...decoded, id: adminRecord.id, email: adminRecord.email, role: normalizedRole, name: adminRecord.name || decoded.name },
-              role: normalizedRole
+              role: normalizedRole,
+              tokenIssuedAtMs
             };
             cacheResolved(resolvedAdmin, 20 * 1000);
             return resolvedAdmin;
           }
           const resolvedStudent = {
             user: { id: userId, email: decoded.email, role: claimedRole, ...decoded },
-            role: claimedRole
+            role: claimedRole,
+            tokenIssuedAtMs
           };
           if (await isStudentSuspendedOrBanned(userId)) {
             return null;
@@ -3057,7 +3236,8 @@ async function resolveSessionToken(rawToken, reqContext = null) {
     try {
       const { data: { user }, error: authErr } = await supabaseAdmin.auth.getUser(token);
       if (!authErr && user && user.id) {
-        if (await isUserRevokedInStore(user.id)) {
+        const supaClaims = jwt.decode(token);
+        if (await isUserRevokedInStore(user.id) || await isJwtRevokedByCutoff(user.id, supaClaims)) {
           return null;
         }
         const cleanSupaEmail = String(user.email || '').trim().toLowerCase();
@@ -3519,6 +3699,8 @@ app.use('/api', createPaymentWebhookAdminRoutes({
   supabaseAdmin,
   verifyAdminJWT,
   requireSuperAdmin,
+  requireStepUp2FA,
+  requireAuditReason,
   extractRealClientIp,
   pushSecurityEvent,
   auditLogQueue,
@@ -3542,6 +3724,8 @@ app.use('/api', createBatchRoutes({
   supabaseAdmin,
   verifyAdminJWT,
   requireSuperAdmin,
+  requireStepUp2FA,
+  requireAuditReason,
   verifyUserJWT,
   resolveSessionToken,
   sendEmail,
@@ -3606,6 +3790,8 @@ app.use('/api', createAdminExportWebhookImportRoutes({
   isSupabaseConfigured,
   verifyAdminJWT,
   requireSuperAdmin,
+  requireStepUp2FA,
+  requireAuditReason,
   heavyRequestLimiter,
   extractRealClientIp,
   pushSecurityEvent,
@@ -3659,6 +3845,7 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
     let revocationPersistenceFailed = false;
     if (token && token.length <= 4096) {
       let isRecognizedSessionToken = false;
+      let recognizedUserId = null;
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
       if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
@@ -3668,27 +3855,46 @@ app.post(['/api/admin/logout', '/api/student/logout', '/api/logout'], authLimite
         ].filter(Boolean)));
         for (const secret of jwtSecrets) {
           try {
-            jwt.verify(token, secret, { algorithms: ['HS256'] });
+            const decodedTok = jwt.verify(token, secret, { algorithms: ['HS256'] });
             isRecognizedSessionToken = true;
+            recognizedUserId = decodedTok?.id || decodedTok?.userId || decodedTok?.sub || null;
             break;
           } catch (_) {}
         }
       } else if (token.split('.').length === 4 || token.split('.').length === 5) {
         isRecognizedSessionToken = hasVerifiedExamTokenSignature(token);
+        if (isRecognizedSessionToken) {
+          recognizedUserId = token.split('.')[1]?.trim() || null;
+        }
       } else if (/^[a-f0-9]{64,128}$/i.test(token)) {
-        if (activeAdminSessions.has(token) || activeAdminSessions.has(tokenHash) || sessionResolutionCache.get(tokenHash)) {
+        const memSess = activeAdminSessions.get(token) || activeAdminSessions.get(tokenHash);
+        const cachedSess = sessionResolutionCache.get(tokenHash);
+        if (memSess || cachedSess) {
           isRecognizedSessionToken = true;
+          recognizedUserId = memSess?.user?.id || cachedSess?.user?.id || null;
         } else {
           try {
             const { data: sessRow } = await supabaseAdmin
               .from('session_activity')
-              .select('id')
+              .select('id, user_id')
               .eq('refresh_token_hash', tokenHash)
               .limit(1)
               .maybeSingle();
-            if (sessRow?.id) isRecognizedSessionToken = true;
+            if (sessRow?.id) {
+              isRecognizedSessionToken = true;
+              recognizedUserId = sessRow.user_id || null;
+            }
           } catch (_) {}
         }
+      }
+
+      if (isRecognizedSessionToken && req.body?.allSessions === true && recognizedUserId) {
+        const globalRev = await revokeAllSessionsForUser(recognizedUserId, {
+          reason: 'User initiated allSessions logout',
+          actorId: recognizedUserId,
+          req
+        });
+        if (!globalRev.ok) revocationPersistenceFailed = true;
       }
 
       if (isRecognizedSessionToken) {
@@ -3791,7 +3997,16 @@ async function requireStepUp2FA(req, res, next) {
       return res.status(400).json({ error: 'Multi-factor authentication (MFA) setup required to perform this action.' });
     }
 
-    const isValid = await verifyTotpWithDistributedReplayGuard(stepUpOtp, dbAdmin.mfa_secret);
+    let decryptedMfaSecret = '';
+    try {
+      decryptedMfaSecret = decryptAdminMfaSecret(dbAdmin.mfa_secret, req.user.id);
+    } catch (mfaDecryptErr) {
+      return res.status(403).json({
+        error: 'Administrator MFA configuration could not be decrypted. Re-provision encrypted MFA secret.',
+        code: 'MFA_SECRET_DECRYPTION_FAILED'
+      });
+    }
+    const isValid = await verifyTotpWithDistributedReplayGuard(stepUpOtp, decryptedMfaSecret);
     if (!isValid) {
       await logSecurityEvent('stepup_failed', `Failed step-up 2FA attempt for user ${req.user.email}`, req.user.id, req);
       return res.status(400).json({ error: 'Step-up authentication failed: Invalid authenticator code.' });
@@ -3815,6 +4030,26 @@ function requireAuditReason(req, res, next) {
   }
   req.auditReason = cleanReason;
   next();
+}
+
+// Admin MFA Secret At-Rest Encryption/Decryption Helpers (v2 AES-256-GCM AAD bound per adminId)
+function encryptAdminMfaSecret(secret, adminId) {
+  const clean = typeof secret === 'string' ? secret.trim() : '';
+  if (!clean) return '';
+  if (/^v\d+:/.test(clean)) return clean;
+  return encryptData(clean, 'session', adminId ? { aad: `admins:mfa_secret:${String(adminId).trim()}` } : {});
+}
+
+function decryptAdminMfaSecret(storedSecret, adminId) {
+  const raw = typeof storedSecret === 'string' ? storedSecret.trim() : '';
+  if (!raw) return '';
+  if (/^v\d+:/.test(raw)) {
+    return decryptData(raw, 'session', adminId ? { aad: `admins:mfa_secret:${String(adminId).trim()}` } : {});
+  }
+  if (process.env.ALLOW_LEGACY_PLAINTEXT_DECRYPT === 'true') {
+    return raw;
+  }
+  throw new Error('Admin MFA secret is not encrypted at rest.');
 }
 
 // Student Data Symmetric Encryption/Decryption Helpers (v2 AES-256-GCM AAD bound per student/field)
@@ -4845,8 +5080,8 @@ async function verifyTurnstileToken(req, res, next) {
     const outcome = response.data;
 
     if (outcome && outcome.success === true) {
-      // Mark token as consumed for 5 minutes (bounded LRU + cross-pod Redis)
-      setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 200_000);
+      // Mark token as consumed for 5 minutes (bounded at 25k + cross-pod Redis)
+      setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 25_000);
       if (isRedisConfigured()) {
         distributedSetJson(`turnstile:used:${tokenHash}`, { used: 1 }, 300).catch(() => {});
       }
@@ -4912,7 +5147,7 @@ async function verifyTurnstileServerSide(token, clientIp) {
 
     const outcome = response.data;
     if (outcome && outcome.success === true) {
-      setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 200_000);
+      setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 25_000);
       if (isRedisConfigured()) {
         distributedSetJson(`turnstile:used:${tokenHash}`, { used: 1 }, 300).catch(() => {});
       }
@@ -5212,8 +5447,8 @@ function verifyTOTP(token, secret, window = 1) {
                    
       const otp = (code % 1000000).toString().padStart(6, '0');
       if (timingSafeStringEqual(otp, cleanToken)) {
-        // Record token in bounded cache to prevent reuse for (window + 1) * 30s
-        setBoundedMapEntry(consumedTotpCache, replayKey, now + (window + 1) * 30000, 200_000);
+        // Record token in bounded cache (max 25k) to prevent reuse for (window + 1) * 30s
+        setBoundedMapEntry(consumedTotpCache, replayKey, now + (window + 1) * 30000, 25_000);
         return true;
       }
     }
@@ -5405,7 +5640,16 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
       return res.status(mfaGate.status).json({ error: mfaGate.error, code: mfaGate.code });
     }
 
-    const isValid = await verifyTotpWithDistributedReplayGuard(code, dbAdmin.mfa_secret);
+    let decryptedMfaSecret = '';
+    try {
+      decryptedMfaSecret = decryptAdminMfaSecret(dbAdmin.mfa_secret, stored.userId);
+    } catch (mfaDecryptErr) {
+      return res.status(403).json({
+        error: 'Administrator MFA configuration could not be decrypted. Contact governance.',
+        code: 'MFA_SECRET_DECRYPTION_FAILED'
+      });
+    }
+    const isValid = await verifyTotpWithDistributedReplayGuard(code, decryptedMfaSecret);
     if (!isValid) {
       // Capture IP Address & Log failed attempt to track anomalies
       recordAuthOutcome({ ip, account: stored.userEmail, success: false });
@@ -8915,7 +9159,7 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
     }
 
 
-    const buildPublicScorecardDTO = (r, securityToken, securityHash) => {
+    const buildPublicScorecardDTO = (r, securityToken, securityHash, sealVerified = false) => {
       const s = r.students ? decryptStudent(r.students) : {};
       const e = r.exams || {};
 
@@ -8936,7 +9180,9 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
         wrong_count: r.wrong_count || 0,
         unattempted_count: r.unattempted_count || 0,
         status: r.status || 'published',
-        verification_status: 'AUTHENTIC_VERIFIED',
+        verification_status: sealVerified ? 'AUTHENTIC_VERIFIED' : 'LEGACY_UNSEALED',
+        sealVerified: Boolean(sealVerified),
+        seal_verified: Boolean(sealVerified),
         verified_at: new Date().toISOString(),
         security_token: securityToken,
         security_hash: securityHash,
@@ -8982,14 +9228,26 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
         return res.status(404).json({ error: 'Scorecard record not found or has not been published.' });
       }
 
-      const securityHash = crypto
-        .createHmac('sha256', deriveScopedHmacKey(secret, 'SCORECARD_INTEGRITY_SEAL'))
-        .update(`${targetResult.id}:${targetResult.student_id}:${targetResult.total_marks}`)
-        .digest('hex');
+      const hasStoredSeal = typeof targetResult.result_seal_hmac === 'string' && targetResult.result_seal_hmac.trim().length > 0;
+      const sealVerified = hasStoredSeal ? verifyExamResultSealHmac(targetResult) : false;
+      if (hasStoredSeal && !sealVerified) {
+        return res.status(403).json({
+          error: 'Scorecard integrity seal mismatch detected.',
+          code: 'RESULT_SEAL_VERIFICATION_FAILED',
+          sealVerified: false
+        });
+      }
+
+      const securityHash = sealVerified
+        ? crypto
+            .createHmac('sha256', deriveScopedHmacKey(secret, 'SCORECARD_INTEGRITY_SEAL'))
+            .update(`${targetResult.id}:${targetResult.student_id}:${targetResult.total_marks}`)
+            .digest('hex')
+        : null;
 
       return res.json({
         success: true,
-        result: buildPublicScorecardDTO(targetResult, String(token).trim(), securityHash)
+        result: buildPublicScorecardDTO(targetResult, String(token).trim(), securityHash, sealVerified)
       });
     }
 
@@ -9086,17 +9344,29 @@ app.post('/api/public/verify-scorecard', async (req, res) => {
 
     const targetResult = targetResults[0];
 
-    // Generate domain-separated Verification Hash & Token
-    const securityHash = crypto
-      .createHmac('sha256', deriveScopedHmacKey(secret, 'SCORECARD_INTEGRITY_SEAL'))
-      .update(`${targetResult.id}:${targetResult.student_id}:${targetResult.total_marks}`)
-      .digest('hex');
+    const hasStoredSeal = typeof targetResult.result_seal_hmac === 'string' && targetResult.result_seal_hmac.trim().length > 0;
+    const sealVerified = hasStoredSeal ? verifyExamResultSealHmac(targetResult) : false;
+    if (hasStoredSeal && !sealVerified) {
+      return res.status(403).json({
+        error: 'Scorecard integrity seal mismatch detected.',
+        code: 'RESULT_SEAL_VERIFICATION_FAILED',
+        sealVerified: false
+      });
+    }
+
+    // Generate domain-separated Verification Hash & Token (only when cryptographic seal is verified)
+    const securityHash = sealVerified
+      ? crypto
+          .createHmac('sha256', deriveScopedHmacKey(secret, 'SCORECARD_INTEGRITY_SEAL'))
+          .update(`${targetResult.id}:${targetResult.student_id}:${targetResult.total_marks}`)
+          .digest('hex')
+      : null;
 
     const securityToken = signScorecardAccessToken(String(targetResult.id), secret);
 
     res.json({
       success: true,
-      result: buildPublicScorecardDTO(targetResult, securityToken, securityHash)
+      result: buildPublicScorecardDTO(targetResult, securityToken, securityHash, sealVerified)
     });
 
   } catch (err) {
@@ -9633,10 +9903,12 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
     const {
       totalMarks,
       finalTotalMarks,
+      rawTotalScore,
       clampedScore,
       percentage,
       accuracy,
       correctCount,
+      partialCount,
       wrongCount,
       unattemptedCount,
       subjectBreakdown
@@ -9780,14 +10052,28 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
         ? existingAdjustments.ai_risk_score
         : 0;
     const mergedAiRiskScore = Math.min(100, Math.max(aiRiskScore, existingProctorRisk) + timingAnalysis.reviewScoreBonus);
+    const authoritativeScore = Number.isFinite(rawTotalScore) ? rawTotalScore : clampedScore;
     const finalAdjustments = {
       ...existingAdjustments,
       ai_risk_score: mergedAiRiskScore,
       server_behavioral_signals: timingAnalysis.signals,
       submission_sha256: submissionHash,
       accuracy,
+      partial_count: partialCount,
       subject_breakdown: subjectBreakdown
     };
+
+    const submitResultSeal = computeExamResultSealHmac({
+      id: targetDraftId,
+      student_id: authoritativeStudentId,
+      exam_id: draft.exam_id,
+      total_score: authoritativeScore,
+      total_marks: finalTotalMarks,
+      percentage,
+      rank: draft.rank ?? null,
+      status: 'submitted',
+      published_at: null
+    });
 
     // 7. Atomic DB Updates (Compare-And-Set on status = 'in_progress' to prevent double submission races)
     const { data: updatedRows, error: updateErr } = await supabaseAdmin
@@ -9796,7 +10082,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
         answers: finalAnswers,
         question_statuses: validatedTimeSpent,
         status: 'submitted',
-        total_score: clampedScore, // enforce check_score_non_negative consistently with percentage
+        total_score: authoritativeScore,
         total_marks: finalTotalMarks,
         percentage,
         correct_count: correctCount,
@@ -9804,7 +10090,8 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
         unattempted_count: unattemptedCount,
         submitted_at: submissionTimestamp,
         attempt_number: attemptNumber,
-        marks_adjustments: finalAdjustments
+        marks_adjustments: finalAdjustments,
+        ...(submitResultSeal ? { result_seal_hmac: submitResultSeal } : {})
       })
       .eq('id', targetDraftId)
       .eq('status', 'in_progress')
@@ -9966,7 +10253,7 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
             ip_address: ip, 
             user_agent: userAgentString,
             submitted_post_expiry: isExpired,
-            score: clampedScore
+            score: authoritativeScore
           },
           ip_address: ip
         });
@@ -9986,8 +10273,9 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
       examTitle: exam.title,
       studentId: authoritativeStudentId,
       resultId: targetDraftId,
-      totalScore: clampedScore,
+      totalScore: authoritativeScore,
       correctCount,
+      partialCount,
       wrongCount,
       unattemptedCount,
       submittedAt: submissionTimestamp,
@@ -9997,10 +10285,11 @@ app.post('/api/submit-exam', submitExamLimiter, verifyUserJWT, async (req, res) 
     return res.json({
       success: true,
       data: {
-        total_score: clampedScore,
+        total_score: authoritativeScore,
         total_marks: finalTotalMarks,
         percentage,
         correct_count: correctCount,
+        partial_count: partialCount,
         wrong_count: wrongCount,
         unattempted_count: unattemptedCount
       }
@@ -11119,6 +11408,19 @@ app.post('/api/exam-session/start', verifyUserJWT, async (req, res) => {
       const authorized = await isStudentAuthorizedForExam(studentId, examId, req.role, null, req.user?.email);
       if (!authorized) {
         return res.status(403).json({ error: 'Access Denied: You are not authorized or enrolled for this examination.' });
+      }
+      const startExamSessionToken = String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || '').trim();
+      if (!verifyExamSessionToken(startExamSessionToken, examId, studentId)) {
+        return res.status(403).json({
+          error: 'Exam session token required before starting telemetry session.',
+          code: 'EXAM_SESSION_TOKEN_REQUIRED'
+        });
+      }
+      if (await isExamSessionTokenRevoked(startExamSessionToken, examId, studentId)) {
+        return res.status(403).json({
+          error: 'Examination session token has been revoked.',
+          code: 'EXAM_SESSION_TOKEN_REVOKED'
+        });
       }
       const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
       if (!consentOk) return;
@@ -12258,6 +12560,9 @@ app.get('/api/student/exams/:examId', (req, res, next) => {
       .eq('id', examId)
       .single();
     if (error || !exam) return res.status(404).json({ error: 'Exam not found' });
+    if (!isAdminRole(req.role) && !isExamOpenForCandidates(exam)) {
+      return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
+    }
     res.json(isAdminRole(req.role) ? exam : sanitizeExamForCandidate(exam));
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch exam.' });
@@ -12659,11 +12964,12 @@ app.get('/api/student/exams/:examId/access-status', verifyUserJWT, async (req, r
       (lateReqRes.data && lateReqRes.data.status === 'approved' && lateReqRes.data.direct_access === true)
     );
 
+    const canExposeExamMeta = isAdminRole(req.role) || (Boolean(isAuth) && isExamOpenForCandidates(examRes.data));
     res.json({
       success: true,
       authorized: !!isAuth,
-      hasDirectAccess,
-      exam: examRes.data || null
+      hasDirectAccess: canExposeExamMeta ? hasDirectAccess : false,
+      exam: canExposeExamMeta ? (examRes.data || null) : null
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to verify exam access status.' });
@@ -13185,8 +13491,8 @@ app.post('/api/student/exams/:examId/draft', verifyUserJWT, async (req, res) => 
               .update({
                 status: 'submitted',
                 submitted_at: hardDeadlineIso,
-                total_score: evalOutcome.clampedScore,
-                score: evalOutcome.clampedScore,
+                total_score: evalOutcome.rawTotalScore ?? evalOutcome.clampedScore,
+                score: evalOutcome.rawTotalScore ?? evalOutcome.clampedScore,
                 total_marks: evalOutcome.finalTotalMarks,
                 percentage: evalOutcome.percentage,
                 correct_count: evalOutcome.correctCount,
@@ -13750,7 +14056,12 @@ app.post('/api/student/exams/:examId/complete-assignment', verifyUserJWT, async 
 // HRTA UNIFIED SUBJECTIVE ANSWER ENGINE & ZERO-TRUST QR UPLOAD ENDPOINTS
 // =
 
-const SUBJECTIVE_SECRET = process.env.JWT_SECRET || process.env.SUPER_ADMIN_SECRET;
+function getSubjectiveSigningKey() {
+  const baseSecret = String(process.env.EXAM_SESSION_SECRET || process.env.JWT_SECRET || '').trim();
+  if (!baseSecret) return null;
+  return deriveScopedHmacKey(baseSecret, 'SUBJECTIVE_UPLOAD_TOKEN_V2');
+}
+
 // Queued Promise-chain mutex to eliminate spin-lock polling and event loop starvation under high concurrency
 async function withSubjectiveLock(key, fn) {
   const dist = await getDistributedStoreModule();
@@ -13760,28 +14071,32 @@ async function withSubjectiveLock(key, fn) {
     {
       ttlSeconds: 15,
       waitTimeoutMs: 15000,
+      fenced: true,
+      renewLease: true,
       failOpenOnRedisError: process.env.NODE_ENV !== 'production'
     }
   );
 }
 
 function signSubjectiveToken(payload) {
-  if (!SUBJECTIVE_SECRET) {
+  const subjectiveSigningKey = getSubjectiveSigningKey();
+  if (!subjectiveSigningKey) {
     throw new Error('Subjective signing secret is not configured.');
   }
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto.createHmac('sha256', SUBJECTIVE_SECRET).update(`${header}.${body}`).digest('base64url');
+  const signature = crypto.createHmac('sha256', subjectiveSigningKey).update(`${header}.${body}`).digest('base64url');
   return `${header}.${body}.${signature}`;
 }
 
 function verifySubjectiveToken(token) {
-  if (!token || typeof token !== 'string' || !SUBJECTIVE_SECRET) return null;
+  const subjectiveSigningKey = getSubjectiveSigningKey();
+  if (!token || typeof token !== 'string' || !subjectiveSigningKey) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [header, body, signature] = parts;
   try {
-    const expectedSig = crypto.createHmac('sha256', SUBJECTIVE_SECRET).update(`${header}.${body}`).digest('base64url');
+    const expectedSig = crypto.createHmac('sha256', subjectiveSigningKey).update(`${header}.${body}`).digest('base64url');
     if (!timingSafeStringEqual(signature, expectedSig)) {
       return null;
     }
@@ -13793,6 +14108,7 @@ function verifySubjectiveToken(token) {
       typeof payload.exp !== 'number' ||
       !Number.isFinite(payload.exp) ||
       payload.exp < Math.floor(Date.now() / 1000) ||
+      !payload.aid ||
       !payload.eid ||
       !payload.sid ||
       !payload.qid ||
@@ -14745,7 +15061,9 @@ app.put('/api/admin/students/:id', verifyAdminJWT, async (req, res) => {
         }
       }
       if (isRedisConfigured()) {
-        distributedSet(`revoked_user:${cleanSuspendedId}`, '1', 7 * 24 * 60 * 60).catch(() => {});
+        distributedSet(`revoked_user:${cleanSuspendedId}`, '1', 7 * 24 * 60 * 60).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
       }
       supabaseAdmin
         .from('session_activity')
@@ -14837,7 +15155,9 @@ app.delete('/api/admin/students/:id', verifyAdminJWT, requireSuperAdmin, require
         }
       }
       if (isRedisConfigured()) {
-        distributedSet(`revoked_user:${cleanId}`, '1', 7 * 24 * 60 * 60).catch(() => {});
+        distributedSet(`revoked_user:${cleanId}`, '1', 7 * 24 * 60 * 60).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
       }
       try {
         await supabaseAdmin
@@ -16193,7 +16513,7 @@ async function handleUpdateGlobalSystemPolicy(req, res) {
 }
 
 // 8. Admin: Update Global System Policy (unified on GLOBAL_DEFAULT + strict field allowlist + cache invalidation)
-app.put('/api/admin/policies/global', verifyAdminJWT, requireSuperAdmin, handleUpdateGlobalSystemPolicy);
+app.put('/api/admin/policies/global', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, handleUpdateGlobalSystemPolicy);
 
 // 9. Admin: Update Batch Policy & Batch Tier
 app.put('/api/admin/policies/batch/:batchId', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
@@ -16358,37 +16678,47 @@ app.get('/api/admin/key-status', verifyAdminJWT, requireSuperAdmin, requireStepU
 
 app.post('/api/admin/rotate-keys', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, async (req, res) => {
   try {
-    if (process.env.NODE_ENV === 'production' && process.env.ENCRYPTION_KEY_ROTATION_PERSISTED !== 'true') {
+    let envState = null;
+    if (process.env.ENCRYPTION_KEY_ROTATION_STATE) {
+      try {
+        envState = JSON.parse(process.env.ENCRYPTION_KEY_ROTATION_STATE);
+      } catch (_) {
+        return res.status(400).json({
+          error: 'Invalid ENCRYPTION_KEY_ROTATION_STATE JSON configuration.',
+          code: 'INVALID_KEY_ROTATION_STATE'
+        });
+      }
+    }
+
+    const hasPreProvisionedKeys = Boolean(
+      envState &&
+      typeof envState.activeVersion === 'string' &&
+      envState.keys &&
+      typeof envState.keys === 'object'
+    );
+
+    if (!hasPreProvisionedKeys) {
       return res.status(409).json({
-        error: 'Key rotation is disabled on ephemeral production filesystems. Configure persistent secret vault storage and set ENCRYPTION_KEY_ROTATION_PERSISTED=true to enable online key rotation.',
+        error: 'Ephemeral in-memory key generation is disabled. Provision versioned keys externally in ENCRYPTION_KEY_ROTATION_STATE before invoking key reload.',
         code: 'EPHEMERAL_DISK_KEY_ROTATION_BLOCKED'
       });
     }
-    const state = await loadSharedKeyRotationMetadata();
-    const currentVersionNum = parseInt(String(state.activeVersion || 'v1').replace('v', ''), 10) || 1;
-    const newVersion = `v${currentVersionNum + 1}`;
-    const randomSeed = () => crypto.randomBytes(32).toString('hex');
-    const newKeys = {
-      student: randomSeed(),
-      exam: randomSeed(),
-      payment: randomSeed(),
-      video: randomSeed(),
-      session: randomSeed()
-    };
-    rotateEncryptionKeys(newVersion, newKeys);
+
+    const reloadedVersion = String(envState.activeVersion).trim();
+    rotateEncryptionKeys(reloadedVersion, envState.keys);
     if (isRedisConfigured()) {
       await distributedSetJson('key_rotation:state:v1', {
-        activeVersion: newVersion,
-        lastRotated: Date.now()
+        activeVersion: reloadedVersion,
+        lastRotated: envState.lastRotated || Date.now()
       }, 365 * 24 * 60 * 60).catch(() => {});
     }
-    await logSecurityEvent('key_rotation', `Superadmin rotated encryption keys to version ${newVersion} [reason: ${req.auditReason}]`, req.user.id, req);
-    res.json({ ok: true, activeVersion: newVersion });
+    await logSecurityEvent('key_rotation', `Superadmin reloaded encryption keys for version ${reloadedVersion} [reason: ${req.auditReason}]`, req.user.id, req);
+    return res.json({ ok: true, activeVersion: reloadedVersion, reloadedFromEnv: true });
   } catch (err) {
     console.error('Key rotation error:', err.message || err);
     const status = err?.status || 500;
-    res.status(status).json({
-      error: status < 500 ? (err.message || 'Invalid key rotation request.') : 'Failed to rotate keys.',
+    return res.status(status).json({
+      error: status < 500 ? (err.message || 'Invalid key rotation request.') : 'Failed to reload keys.',
       code: err?.code || 'KEY_ROTATION_FAILED'
     });
   }
@@ -16603,7 +16933,9 @@ app.post('/api/admin/sessions/revoke', verifyAdminJWT, requireSuperAdmin, async 
       if (isRedisConfigured()) {
         await Promise.all([
           distributedDel(`sess_cache:${tokenHash}`).catch(() => {}),
-          distributedSet(`revoked:${tokenHash}`, '1', Math.floor(ttlMs / 1000)).catch(() => {})
+          distributedSet(`revoked:${tokenHash}`, '1', Math.floor(ttlMs / 1000)).catch((err) =>
+            console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+          )
         ]);
       }
       try {
@@ -16620,6 +16952,39 @@ app.post('/api/admin/sessions/revoke', verifyAdminJWT, requireSuperAdmin, async 
   } catch (err) {
     console.error('[Session Revoke Error]:', err.message);
     res.status(500).json({ error: 'Failed to revoke session.' });
+  }
+});
+
+app.post('/api/admin/sessions/revoke-all', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, async (req, res) => {
+  try {
+    const requestedTargetId = String(req.body?.userId || req.user?.id || '').trim();
+    if (!requestedTargetId) {
+      return res.status(400).json({ error: 'Target userId is required.' });
+    }
+    if (req.body?.userId !== undefined && !UUID_RE.test(requestedTargetId)) {
+      return res.status(400).json({ error: 'Valid target userId UUID is required.' });
+    }
+    const result = await revokeAllSessionsForUser(requestedTargetId, {
+      reason: req.auditReason,
+      actorId: req.user?.id || null,
+      req
+    });
+    if (!result.ok) {
+      return res.status(503).json({
+        ok: false,
+        error: 'Global session revocation could not be persisted across all stores.',
+        code: 'GLOBAL_SESSION_REVOCATION_INCOMPLETE'
+      });
+    }
+    return res.json({
+      ok: true,
+      userId: requestedTargetId,
+      revokedBefore: result.revokedBefore,
+      cutoffMs: result.cutoffMs
+    });
+  } catch (err) {
+    console.error('[Global Session Revoke Error]:', err.message);
+    return res.status(500).json({ error: 'Failed to revoke all user sessions.' });
   }
 });
 
@@ -17322,7 +17687,7 @@ const DESTRUCTIVE_OR_SCORE_RESULT_KEYS = new Set([
   'published_at'
 ]);
 
-app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) => {
+const validateAndGateResultPatch = (req, res, next) => {
   const submissionId = String(req.params.submissionId || '').trim();
   if (!UUID_RE.test(submissionId)) {
     return res.status(400).json({ error: 'Invalid submissionId format.' });
@@ -17331,38 +17696,36 @@ app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) =
   if (!validation.valid) {
     return res.status(400).json({ error: validation.error });
   }
+  req._validatedResultPatch = validation;
   const mutatedKeys = Object.keys(validation.payload);
   const touchesSensitiveResultFields = mutatedKeys.some((k) => DESTRUCTIVE_OR_SCORE_RESULT_KEYS.has(k));
-  if (touchesSensitiveResultFields) {
-    if (!isSuperAdminRole(req.role)) {
-      return res.status(403).json({
-        error: 'Access Denied: Only super_admin can alter exam scores, marks overrides, or result status.',
-        code: 'SUPERADMIN_REQUIRED_FOR_RESULT_MUTATION'
-      });
-    }
-    const rawReason = req.headers['x-audit-reason'] || req.body?.reason || req.body?.reasonCode || '';
-    const cleanReason = String(rawReason).replace(/[\r\n\t]+/g, ' ').trim();
-    if (cleanReason.length < 6 || cleanReason.length > 300) {
-      return res.status(400).json({
-        error: 'Audit reason code is required (6-300 characters) for score or result status changes.',
-        code: 'AUDIT_REASON_REQUIRED'
-      });
-    }
-    req.auditReason = cleanReason;
+  req._touchesSensitiveResultFields = touchesSensitiveResultFields;
+  if (!touchesSensitiveResultFields) {
+    return next();
   }
+  return requireSuperAdmin(req, res, () => requireStepUp2FA(req, res, () => requireAuditReason(req, res, next)));
+};
+
+app.patch('/api/admin/results/:submissionId', verifyAdminJWT, validateAndGateResultPatch, async (req, res) => {
+  const submissionId = String(req.params.submissionId || '').trim();
+  const validation = req._validatedResultPatch;
+  const touchesSensitiveResultFields = Boolean(req._touchesSensitiveResultFields);
   try {
     const sanitized = {
       ...validation.payload,
       updated_at: new Date().toISOString()
     };
 
-    if (sanitized.marks_adjustments !== undefined || sanitized.subjective_scores !== undefined) {
-      const { data: existingSub } = await supabaseAdmin
-        .from('exam_results')
-        .select('marks_adjustments, subjective_scores')
-        .eq('id', submissionId)
-        .maybeSingle();
+    const needsExistingRow = touchesSensitiveResultFields || sanitized.marks_adjustments !== undefined || sanitized.subjective_scores !== undefined;
+    const { data: existingSub } = needsExistingRow
+      ? await supabaseAdmin
+          .from('exam_results')
+          .select('id, student_id, exam_id, total_score, total_marks, percentage, rank, status, published_at, marks_adjustments, subjective_scores')
+          .eq('id', submissionId)
+          .maybeSingle()
+      : { data: null };
 
+    if (sanitized.marks_adjustments !== undefined || sanitized.subjective_scores !== undefined) {
       if (sanitized.marks_adjustments && typeof sanitized.marks_adjustments === 'object') {
         const prevAdj = existingSub?.marks_adjustments && typeof existingSub.marks_adjustments === 'object'
           ? existingSub.marks_adjustments
@@ -17391,6 +17754,13 @@ app.patch('/api/admin/results/:submissionId', verifyAdminJWT, async (req, res) =
           }
           sanitized.subjective_scores = syncedSubj;
         }
+      }
+    }
+
+    if (touchesSensitiveResultFields && existingSub) {
+      const updatedSeal = computeExamResultSealHmac({ ...existingSub, ...sanitized });
+      if (updatedSeal) {
+        sanitized.result_seal_hmac = updatedSeal;
       }
     }
 
@@ -17433,7 +17803,7 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
   try {
     const { data: targetSub, error: targetFetchErr } = await supabaseAdmin
       .from('exam_results')
-      .select('id, exam_id, total_score, score, total_marks, percentage, rank, percentile, status, started_at, submitted_at, created_at, marks_adjustments, subjective_scores')
+      .select('id, student_id, exam_id, total_score, score, total_marks, percentage, rank, percentile, status, started_at, submitted_at, created_at, marks_adjustments, subjective_scores')
       .eq('id', submissionId)
       .maybeSingle();
 
@@ -17516,15 +17886,26 @@ app.post('/api/admin/results/:submissionId/publish', verifyAdminJWT, async (req,
       }
     }
 
+    const publishResultSeal = computeExamResultSealHmac({ ...targetSub, ...payload });
+    if (publishResultSeal) {
+      payload.result_seal_hmac = publishResultSeal;
+    }
+
     const { data: updatedSub, error: updateErr } = await supabaseAdmin
       .from('exam_results')
       .update(payload)
       .eq('id', submissionId)
+      .in('status', ['submitted', 'reviewed', 'evaluated'])
       .select('*')
       .maybeSingle();
 
     if (updateErr) throw updateErr;
-    if (!updatedSub) return res.status(404).json({ error: 'Submission record not found.' });
+    if (!updatedSub) {
+      return res.status(409).json({
+        error: 'Only submitted, reviewed, or evaluated submissions can be published.',
+        code: 'INVALID_RESULT_STATE_TRANSITION'
+      });
+    }
 
     await logSecurityEvent('RESULT_PUBLISHED', `Admin published result ${submissionId}`, req.user?.id, req).catch(() => {});
     res.json({ success: true, submission: updatedSub });
@@ -17546,11 +17927,17 @@ app.post('/api/admin/results/:submissionId/unpublish', verifyAdminJWT, requireSu
       .from('exam_results')
       .update({ status: 'reviewed', published_at: null, updated_at: new Date().toISOString() })
       .eq('id', submissionId)
+      .eq('status', 'published')
       .select('*')
       .maybeSingle();
 
     if (updateErr) throw updateErr;
-    if (!updatedSub) return res.status(404).json({ error: 'Submission record not found.' });
+    if (!updatedSub) {
+      return res.status(409).json({
+        error: 'Only published submissions can be unpublished.',
+        code: 'INVALID_RESULT_STATE_TRANSITION'
+      });
+    }
 
     await logSecurityEvent('RESULT_UNPUBLISHED', `Superadmin unpublished result ${submissionId} [reason: ${req.auditReason}]`, req.user?.id, req).catch(() => {});
     res.json({ success: true, submission: updatedSub });
@@ -17629,15 +18016,25 @@ app.post('/api/admin/results/:submissionId/toggle-access', verifyAdminJWT, requi
   const { isBlocking } = req.body || {};
   try {
     const nextStatus = isBlocking ? 'blocked' : 'submitted';
-    const { data: updatedSub, error: updateErr } = await supabaseAdmin
+    let toggleQuery = supabaseAdmin
       .from('exam_results')
       .update({ status: nextStatus, updated_at: new Date().toISOString() })
-      .eq('id', submissionId)
+      .eq('id', submissionId);
+    toggleQuery = isBlocking
+      ? toggleQuery.in('status', ['in_progress', 'submitted', 'reviewed'])
+      : toggleQuery.eq('status', 'blocked');
+
+    const { data: updatedSub, error: updateErr } = await toggleQuery
       .select('*')
       .maybeSingle();
 
     if (updateErr) throw updateErr;
-    if (!updatedSub) return res.status(404).json({ error: 'Submission record not found.' });
+    if (!updatedSub) {
+      return res.status(409).json({
+        error: 'Submission is not in a valid state for this access transition.',
+        code: 'INVALID_RESULT_STATE_TRANSITION'
+      });
+    }
 
     res.json({ 
       success: true, 
@@ -17800,6 +18197,9 @@ app.post('/api/admin/proctor-locks/reject', verifyAdminJWT, async (req, res) => 
   if ((studentId && !UUID_RE.test(String(studentId).trim())) || (examId && !UUID_RE.test(String(examId).trim())) || (examResultId && !UUID_RE.test(String(examResultId).trim()))) {
     return res.status(400).json({ error: 'Valid UUIDs are required for studentId, examId, and examResultId.' });
   }
+  if (examResultId && (!studentId || !examId)) {
+    return res.status(400).json({ error: 'studentId and examId are required when rejecting with examResultId.' });
+  }
   try {
     if (studentId && examId) {
       const { error: lockErr } = await supabaseAdmin
@@ -17811,15 +18211,26 @@ app.post('/api/admin/proctor-locks/reject', verifyAdminJWT, async (req, res) => 
     }
 
     if (examResultId) {
-      const { error: resErr } = await supabaseAdmin
+      const { data: updatedRes, error: resErr } = await supabaseAdmin
         .from('exam_results')
         .update({
           status: 'blocked',
           total_score: 0,
           percentage: 0
         })
-        .eq('id', examResultId);
+        .eq('id', examResultId)
+        .eq('student_id', studentId)
+        .eq('exam_id', examId)
+        .in('status', ['in_progress', 'submitted'])
+        .select('id')
+        .maybeSingle();
       if (resErr) throw resErr;
+      if (!updatedRes) {
+        return res.status(409).json({
+          error: 'Target exam attempt does not match student/exam or is no longer in progress/submitted.',
+          code: 'INVALID_RESULT_STATE_TRANSITION'
+        });
+      }
     }
 
     res.json({ success: true, message: 'Unlock request rejected and candidate exam result blocked.' });
@@ -18731,8 +19142,12 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
       studentStatusCache.set(id, { blocked: true }, 86400 * 1000);
       revokedUsersCache.add(id, 7 * 24 * 60 * 60 * 1000);
       if (isRedisConfigured()) {
-        distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch(() => {});
-        distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch(() => {});
+        distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
+        distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
       }
       evictUserSessionCaches(id);
       try {
@@ -18756,7 +19171,9 @@ app.post('/api/admin/students/:id/suspend', verifyAdminJWT, async (req, res) => 
               revokedTokenCache.add(row.refresh_token_hash, 24 * 60 * 60 * 1000);
               if (isRedisConfigured()) {
                 distributedDel(`sess_cache:${row.refresh_token_hash}`).catch(() => {});
-                distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch(() => {});
+                distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch((err) =>
+                  console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+                );
               }
             }
           }
@@ -18810,8 +19227,12 @@ app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async
       studentStatusCache.set(id, { blocked: true }, 86400 * 1000);
       revokedUsersCache.add(id, 7 * 24 * 60 * 60 * 1000);
       if (isRedisConfigured()) {
-        distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch(() => {});
-        distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch(() => {});
+        distributedSetJson(`student:blocked:${id}`, { blocked: true }, 86400).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
+        distributedSet(`revoked_user:${id}`, '1', 7 * 24 * 60 * 60).catch((err) =>
+          console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+        );
       }
       evictUserSessionCaches(id);
       try {
@@ -18835,7 +19256,9 @@ app.post('/api/admin/students/:id/ban', verifyAdminJWT, requireSuperAdmin, async
               revokedTokenCache.add(row.refresh_token_hash, 24 * 60 * 60 * 1000);
               if (isRedisConfigured()) {
                 distributedDel(`sess_cache:${row.refresh_token_hash}`).catch(() => {});
-                distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch(() => {});
+                distributedSet(`revoked:${row.refresh_token_hash}`, '1', 24 * 60 * 60).catch((err) =>
+                  console.error('[SECURITY] Redis revocation write failed:', err?.message || err)
+                );
               }
             }
           }
@@ -18923,8 +19346,8 @@ app.patch('/api/admin/exams/:id/status', verifyAdminJWT, async (req, res) => {
   }
 });
 
-// Admin Delete Exam Endpoint
-app.delete('/api/admin/exams/:id', verifyAdminJWT, async (req, res) => {
+// Admin Delete Exam Endpoint (SuperAdmin + StepUp 2FA + Audit Reason)
+app.delete('/api/admin/exams/:id', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, async (req, res) => {
   const { id } = req.params;
   if (!UUID_RE.test(String(id || '').trim())) {
     return res.status(400).json({ error: 'Valid exam UUID is required.' });
@@ -21083,6 +21506,9 @@ app.get('/api/exams/:id', verifyUserJWT, async (req, res) => {
     if (!data) {
       return res.status(404).json({ error: 'Exam not found' });
     }
+    if (!isAdminRole(req.role) && !isExamOpenForCandidates(data)) {
+      return res.status(403).json({ error: 'This examination is not currently open.', code: 'EXAM_NOT_OPEN' });
+    }
     res.setHeader('Cache-Control', 'private, no-store');
     const safeExam = isAdminRole(req.role) ? data : sanitizeExamForCandidate(data);
     return res.status(200).json({ success: true, exam: safeExam });
@@ -22767,7 +23193,7 @@ app.get('/api/admin/policies/system', verifyAdminJWT, requireSuperAdmin, async (
 });
 
 // PUT /api/admin/policies/system — Unified alias to canonical GLOBAL_DEFAULT upsert handler
-app.put('/api/admin/policies/system', verifyAdminJWT, requireSuperAdmin, handleUpdateGlobalSystemPolicy);
+app.put('/api/admin/policies/system', verifyAdminJWT, requireSuperAdmin, requireStepUp2FA, requireAuditReason, handleUpdateGlobalSystemPolicy);
 
 // GET /api/admin/policies/batch/:batchId — Get batch policy
 app.get('/api/admin/policies/batch/:batchId', verifyAdminJWT, requireSuperAdmin, async (req, res) => {

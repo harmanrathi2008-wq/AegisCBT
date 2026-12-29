@@ -44,6 +44,8 @@ export function createPaymentWebhookAdminRoutes(deps) {
     supabaseAdmin,
     verifyAdminJWT,
     requireSuperAdmin,
+    requireStepUp2FA,
+    requireAuditReason,
     extractRealClientIp,
     pushSecurityEvent,
     auditLogQueue,
@@ -61,6 +63,12 @@ export function createPaymentWebhookAdminRoutes(deps) {
 
   const router = express.Router();
   router.use(createModularRouterLimiter('payment_webhook_admin_router'));
+  const stepUp2FaMiddleware = typeof requireStepUp2FA === 'function'
+    ? requireStepUp2FA
+    : (_req, res) => res.status(503).json({ error: 'Step-up 2FA middleware not configured.' });
+  const auditReasonMiddleware = typeof requireAuditReason === 'function'
+    ? requireAuditReason
+    : (_req, res) => res.status(503).json({ error: 'Audit reason middleware not configured.' });
 
   function getClientIp(req) {
     return (req?.realIp || extractRealClientIp(req) || '127.0.0.1').trim();
@@ -839,7 +847,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
     }
   });
 
-  router.post('/admin/vouchers', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  router.post('/admin/vouchers', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     try {
       const {
         code,

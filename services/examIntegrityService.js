@@ -235,6 +235,17 @@ export function validateExamAcceptanceWindow({
   const startMs = exam?.start_datetime ? Date.parse(exam.start_datetime) : NaN;
   const endMs = exam?.end_datetime ? Date.parse(exam.end_datetime) : NaN;
   const acc = normalizeAccommodations(accommodations || draft?.marks_adjustments?.accommodations || {});
+  const hasExtraTime = acc.extraTimeMultiplier > 1 || acc.extraTimeMinutes > 0;
+  const baseDurationMin = Math.max(1, parseFloat(exam?.duration_minutes) || 180);
+  const effectiveDurationMin = Math.round((baseDurationMin * acc.extraTimeMultiplier + acc.extraTimeMinutes) * 100) / 100;
+  const startedAtMs = draft?.started_at ? Date.parse(draft.started_at) : NaN;
+  const hardDeadlineMs = Number.isFinite(startedAtMs) ? (startedAtMs + effectiveDurationMin * 60 * 1000) : NaN;
+  const acceptedUntilMs = Number.isFinite(hardDeadlineMs) ? (hardDeadlineMs + Math.max(0, Number(gracePeriodMs) || 0)) : NaN;
+  const allowedByAccommodationWindow = Boolean(
+    hasExtraTime &&
+    Number.isFinite(acceptedUntilMs) &&
+    nowMs <= acceptedUntilMs
+  );
 
   if (Number.isFinite(startMs) && nowMs < startMs && !hasPersonalOverride) {
     return {
@@ -245,7 +256,14 @@ export function validateExamAcceptanceWindow({
     };
   }
 
-  if (Number.isFinite(endMs) && nowMs > endMs + gracePeriodMs && !hasPersonalOverride && !isLateApproved && !exam?.lifetime_access) {
+  if (
+    Number.isFinite(endMs) &&
+    nowMs > endMs + gracePeriodMs &&
+    !hasPersonalOverride &&
+    !isLateApproved &&
+    !exam?.lifetime_access &&
+    !allowedByAccommodationWindow
+  ) {
     return {
       allowed: false,
       code: 'EXAM_SCHEDULE_CLOSED',
@@ -254,38 +272,31 @@ export function validateExamAcceptanceWindow({
     };
   }
 
-  if (draft?.started_at) {
-    const baseDurationMin = Math.max(1, parseFloat(exam?.duration_minutes) || 180);
-    const effectiveDurationMin = Math.round((baseDurationMin * acc.extraTimeMultiplier + acc.extraTimeMinutes) * 100) / 100;
-    const startedAtMs = Date.parse(draft.started_at);
-    if (Number.isFinite(startedAtMs)) {
-      const hardDeadlineMs = startedAtMs + effectiveDurationMin * 60 * 1000;
-      const acceptedUntilMs = hardDeadlineMs + Math.max(0, Number(gracePeriodMs) || 0);
-      const remainingMs = Math.max(0, hardDeadlineMs - nowMs);
-      if (nowMs > acceptedUntilMs) {
-        return {
-          allowed: false,
-          code: 'ATTEMPT_WINDOW_EXPIRED',
-          reason: 'Candidate attempt timer and grace window have expired.',
-          hardDeadlineIso: new Date(hardDeadlineMs).toISOString(),
-          effectiveDurationMinutes: effectiveDurationMin,
-          extraTimeMultiplier: acc.extraTimeMultiplier,
-          extraTimeMinutes: acc.extraTimeMinutes,
-          remainingMs: 0,
-          serverNowIso: new Date(nowMs).toISOString()
-        };
-      }
+  if (draft?.started_at && Number.isFinite(startedAtMs)) {
+    const remainingMs = Math.max(0, hardDeadlineMs - nowMs);
+    if (nowMs > acceptedUntilMs) {
       return {
-        allowed: true,
-        inGraceWindow: nowMs > hardDeadlineMs,
+        allowed: false,
+        code: 'ATTEMPT_WINDOW_EXPIRED',
+        reason: 'Candidate attempt timer and grace window have expired.',
         hardDeadlineIso: new Date(hardDeadlineMs).toISOString(),
         effectiveDurationMinutes: effectiveDurationMin,
         extraTimeMultiplier: acc.extraTimeMultiplier,
         extraTimeMinutes: acc.extraTimeMinutes,
-        remainingMs,
+        remainingMs: 0,
         serverNowIso: new Date(nowMs).toISOString()
       };
     }
+    return {
+      allowed: true,
+      inGraceWindow: nowMs > hardDeadlineMs,
+      hardDeadlineIso: new Date(hardDeadlineMs).toISOString(),
+      effectiveDurationMinutes: effectiveDurationMin,
+      extraTimeMultiplier: acc.extraTimeMultiplier,
+      extraTimeMinutes: acc.extraTimeMinutes,
+      remainingMs,
+      serverNowIso: new Date(nowMs).toISOString()
+    };
   }
 
   return {

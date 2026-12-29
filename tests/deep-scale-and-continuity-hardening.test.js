@@ -297,7 +297,10 @@ test('Reverse-engineered exam & auth exploits are blocked (subjective injection,
   assert.equal(srvSrc.includes('Math.max(0, totalScore)'), false, 'Undefined totalScore ReferenceError in submit-exam must stay fixed');
   assert.ok(srvSrc.includes("return await withSubjectiveLock(`draft:${targetDraftId}`, async () => {"), 'submit-exam must acquire per-draft mutex');
   assert.ok(srvSrc.includes("purpose: 'subjective_upload'"), 'Subjective upload token must enforce dedicated purpose');
-  assert.ok(srvSrc.includes("const nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify', 'password_reset'])"));
+  assert.ok(srvSrc.includes("const NON_SESSION_JWT_PURPOSES = new Set(["));
+  for (const purpose of ['mfa_setup', 'mfa_verify', 'mfa_temp', 'scorecard', 'scorecard_verify', 'subjective_upload', 'email_verify', 'password_reset']) {
+    assert.ok(srvSrc.includes(`'${purpose}'`), `NON_SESSION_JWT_PURPOSES must include ${purpose}`);
+  }
   assert.equal(srvSrc.includes('Number(req.query?.attemptNumber)'), false, '/api/exams/:id/questions must compute authoritativeAttemptNumber from DB');
 });
 

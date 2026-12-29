@@ -62,7 +62,7 @@ export function getJwtCandidateSecrets(env = process.env) {
   const candidates = [
     env.JWT_SECRET,
     env.ADMIN_JWT_SECRET,
-    env.SUPER_ADMIN_SECRET
+    env.PREVIOUS_JWT_SECRET
   ]
     .filter((s) => typeof s === 'string' && s.trim() !== '')
     .map((s) => s.trim());

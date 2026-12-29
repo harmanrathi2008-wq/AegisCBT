@@ -113,7 +113,9 @@ export async function verifyTurnstileIfPresent(token, clientIp, options = {}) {
     if (clientIp) params.append('remoteip', String(clientIp));
     const res = await axios.post('https://challenges.cloudflare.com/turnstile/v0/siteverify', params.toString(), {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      timeout: 6000
+      timeout: 6000,
+      maxRedirects: 0,
+      proxy: false
     });
     const ok = Boolean(res.data && res.data.success === true);
     if (ok) {

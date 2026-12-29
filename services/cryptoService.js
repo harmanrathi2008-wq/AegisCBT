@@ -298,10 +298,14 @@ export function decryptData(encryptedData, category, opts = {}) {
     throw new Error('Decryption failed: expected string payload.');
   }
 
-  // Encrypted envelopes start with "v<digits>:" (or registered rotated version)
-  const colonIdx = encryptedData.indexOf(':');
-  const candidateVer = colonIdx > 0 ? encryptedData.slice(0, colonIdx) : '';
-  const looksEncrypted = /^v\d+$/.test(candidateVer) || (candidateVer !== '' && Boolean(keys[candidateVer]));
+  // Require full 4-part (<ver>:<iv>:<ct>:<tag>) or 5-part (v2:<ver>:<iv>:<ct>:<tag>) versioned envelope shape
+  const rawParts = encryptedData.split(':');
+  const candidateVer = rawParts.length === 5 && rawParts[0] === 'v2' ? rawParts[1] : rawParts[0];
+  const hasKnownVer = /^v\d+$/.test(candidateVer) || (candidateVer !== '' && Boolean(keys[candidateVer]));
+  const looksEncrypted = hasKnownVer && (
+    (rawParts.length === 5 && rawParts[0] === 'v2' && Boolean(rawParts[2]) && Boolean(rawParts[4])) ||
+    (rawParts.length === 4 && rawParts[0] !== 'v2' && Boolean(rawParts[1]) && Boolean(rawParts[3]))
+  );
   if (!looksEncrypted) {
     const allowLegacyPlaintext = opts?.allowLegacyPlaintext !== undefined
       ? Boolean(opts.allowLegacyPlaintext)
@@ -349,12 +353,12 @@ export function decryptData(encryptedData, category, opts = {}) {
 }
 
 function decryptRaw(ciphertextHex, key, ivHex, authTagHex, aad = '') {
+  const iv = Buffer.from(String(ivHex || ''), 'hex');
+  const authTag = Buffer.from(String(authTagHex || ''), 'hex');
+  if (iv.length !== 12 || authTag.length !== 16) {
+    throw new Error('Malformed AES-GCM envelope: invalid IV or auth tag length');
+  }
   try {
-    const iv = Buffer.from(String(ivHex || ''), 'hex');
-    const authTag = Buffer.from(String(authTagHex || ''), 'hex');
-    if (iv.length !== 12 || authTag.length !== 16) {
-      return null;
-    }
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     if (aad) {
       decipher.setAAD(Buffer.from(String(aad), 'utf8'));

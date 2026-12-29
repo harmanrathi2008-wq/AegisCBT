@@ -36,7 +36,7 @@ export function computeMcqMultiplePartialScore(numSelectedCorrect, numTotalCorre
 
   if (maxMarks === 4) {
     if (numTotalCorrect === 2 && numSelectedCorrect === 1) return 2;
-    if (numTotalCorrect === 3) return numSelectedCorrect === 1 ? 1 : 3;
+    if (numTotalCorrect === 3) return numSelectedCorrect;
     if (numTotalCorrect === 4) return numSelectedCorrect;
   }
   return Math.round(((numSelectedCorrect / numTotalCorrect) * maxMarks) * 100) / 100;

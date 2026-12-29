@@ -249,7 +249,8 @@ test('9. Round-4 security & stability guards (token-confusion, UUID cast, sessio
   // verifyAdminJWT blocks purpose-scoped non-session JWTs & checks adminRecord.id revocation
   const adminJwtIdx = srv.indexOf('async function verifyAdminJWT(');
   const adminJwtSlice = srv.slice(adminJwtIdx, adminJwtIdx + 6500);
-  assert.ok(adminJwtSlice.includes("nonSessionPurposes = new Set(['mfa_setup', 'mfa_verify', 'subjective_upload', 'scorecard_verify', 'email_verify', 'password_reset'])"));
+  assert.ok(srv.includes("const NON_SESSION_JWT_PURPOSES = new Set(["));
+  assert.ok(adminJwtSlice.includes('NON_SESSION_JWT_PURPOSES.has('));
   assert.ok(adminJwtSlice.includes('isUserRevokedInStore(adminRecord.id)'));
 
   // access-status filters alias IDs to valid UUIDs before .in('student_id', ...)

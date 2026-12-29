@@ -67,12 +67,15 @@ test('AEGIS-022 & AEGIS-030: dlpEgressShield and signSubjectiveAnswersMedia reje
   assert.equal(signed.q1, 'A');
 });
 
-test('AEGIS-027: cryptoService decryptData rejects truncated IV or authTag lengths cleanly', () => {
-  const shortIv = decryptData('v1:aabbcc:deadbeef:00112233445566778899aabbccddeeff', 'student');
-  assert.equal(shortIv, null);
-
-  const shortTag = decryptData('v1:00112233445566778899aabb:deadbeef:001122', 'student');
-  assert.equal(shortTag, null);
+test('AEGIS-027: cryptoService decryptData rejects truncated IV or authTag lengths with explicit error', () => {
+  assert.throws(
+    () => decryptData('v1:aabbcc:deadbeef:00112233445566778899aabbccddeeff', 'student'),
+    /Malformed AES-GCM envelope: invalid IV or auth tag length/
+  );
+  assert.throws(
+    () => decryptData('v1:00112233445566778899aabb:deadbeef:001122', 'student'),
+    /Malformed AES-GCM envelope: invalid IV or auth tag length/
+  );
 });
 
 test('AEGIS-028: evidenceRetentionService rejects .. storage traversal & filters non-UUID aliases', async () => {

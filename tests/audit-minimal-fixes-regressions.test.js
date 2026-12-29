@@ -462,3 +462,181 @@ test('7. Pass-4 Regressions: backup-export sync/order/0o600, restore-verify dote
   assert.ok(prSrc.includes('setNetworkError(true)'));
   assert.ok(prSrc.includes('Connection interrupted'));
 });
+
+test('8. Pass-5 Zero-Trust Regressions: C1-C3, H1-H5, M1, and L2 defenses', async () => {
+  const { getJwtCandidateSecrets } = await import('../services/securityUtils.js');
+
+  // [C1] SUPER_ADMIN_SECRET is decoupled from JWT verification; PREVIOUS_JWT_SECRET supported as verify-only
+  const secrets = getJwtCandidateSecrets({
+    JWT_SECRET: 'jwt_primary',
+    ADMIN_JWT_SECRET: 'admin_secondary',
+    SUPER_ADMIN_SECRET: 'must_not_verify_jwt',
+    PREVIOUS_JWT_SECRET: 'jwt_prev'
+  });
+  assert.deepEqual(secrets, ['jwt_primary', 'admin_secondary', 'jwt_prev']);
+  assert.equal(secrets.includes('must_not_verify_jwt'), false);
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const mig59 = fs.readFileSync(path.join(ROOT, 'supabase/migrations/59_exam_result_seal_hmac.sql'), 'utf8');
+
+  // [C2] exam_results off-DB result_seal_hmac migration, computation, persistence & public verify check
+  assert.ok(mig59.includes('result_seal_hmac TEXT'));
+  assert.ok(serverSrc.includes("deriveScopedHmacKey(secretRoot, 'EXAM_RESULT_SEAL_V1')"));
+  assert.ok(serverSrc.includes('verifyExamResultSealHmac(targetResult)'));
+  assert.ok(serverSrc.includes("code: 'RESULT_SEAL_VERIFICATION_FAILED'"));
+  assert.ok(serverSrc.includes('sealVerified: Boolean(sealVerified)'));
+
+  // [C3] admins.mfa_secret AAD encryption/decryption guard
+  assert.ok(serverSrc.includes("admins:mfa_secret:"));
+  assert.ok(serverSrc.includes('decryptAdminMfaSecret(dbAdmin.mfa_secret'));
+  assert.ok(serverSrc.includes("process.env.ALLOW_LEGACY_PLAINTEXT_DECRYPT === 'true'"));
+
+  // [H1] /api/admin/rotate-keys disables ephemeral random key generation
+  const rotIdx = serverSrc.indexOf("app.post('/api/admin/rotate-keys'");
+  const rotSlice = serverSrc.slice(rotIdx, rotIdx + 1700);
+  assert.equal(rotSlice.includes('randomSeed'), false);
+  assert.ok(rotSlice.includes('EPHEMERAL_DISK_KEY_ROTATION_BLOCKED'));
+
+  // [H2] High-blast-radius admin routes enforce requireSuperAdmin + requireStepUp2FA + requireAuditReason
+  assert.match(serverSrc, /app\.delete\('\/api\/admin\/exams\/:id',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireStepUp2FA,\s*requireAuditReason,/);
+  assert.match(serverSrc, /app\.put\('\/api\/admin\/policies\/global',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireStepUp2FA,\s*requireAuditReason,/);
+  assert.match(serverSrc, /app\.put\('\/api\/admin\/policies\/system',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireStepUp2FA,\s*requireAuditReason,/);
+  assert.ok(serverSrc.includes('validateAndGateResultPatch') && serverSrc.includes('requireStepUp2FA'));
+
+  // [H3] Global user session revocation cutoff & revoke-all endpoint
+  assert.ok(serverSrc.includes('user_revoked_before:'));
+  assert.ok(serverSrc.includes('isJwtRevokedByCutoff('));
+  assert.match(serverSrc, /app\.post\('\/api\/admin\/sessions\/revoke-all',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*requireStepUp2FA,\s*requireAuditReason,/);
+
+  // [H4] Pre-open / unauthorized exam metadata protection
+  const accessIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId/access-status'");
+  const accessSlice = serverSrc.slice(accessIdx, accessIdx + 2500);
+  assert.ok(accessSlice.includes('isExamOpenForCandidates(examRes.data)'));
+  const stuExamIdx = serverSrc.indexOf("app.get('/api/student/exams/:examId'");
+  const stuExamSlice = serverSrc.slice(stuExamIdx, stuExamIdx + 1500);
+  assert.ok(stuExamSlice.includes("code: 'EXAM_NOT_OPEN'"));
+
+  // [H5] Domain-separated HKDF subjective signing, aid claim requirement, and canonical NON_SESSION_JWT_PURPOSES
+  assert.ok(serverSrc.includes("deriveScopedHmacKey(baseSecret, 'SUBJECTIVE_UPLOAD_TOKEN_V2')"));
+  const verSubjIdx = serverSrc.indexOf('function verifySubjectiveToken(');
+  const verSubjSlice = serverSrc.slice(verSubjIdx, verSubjIdx + 900);
+  assert.ok(verSubjSlice.includes('!payload.aid'));
+  assert.ok(serverSrc.includes('const NON_SESSION_JWT_PURPOSES = new Set(['));
+
+  // [M1] /api/exam-session/start requires valid non-revoked examSessionToken for non-admin callers
+  const startIdx = serverSrc.indexOf("app.post('/api/exam-session/start'");
+  const startSlice = serverSrc.slice(startIdx, startIdx + 2500);
+  assert.ok(startSlice.includes("code: 'EXAM_SESSION_TOKEN_REQUIRED'"));
+  assert.ok(startSlice.includes("code: 'EXAM_SESSION_TOKEN_REVOKED'"));
+
+  // [L2] Turnstile outbound calls block redirects / env proxy inheritance
+  const aiRoutesSrc = fs.readFileSync(path.join(ROOT, 'backend/app/routes/aiRoutes.js'), 'utf8');
+  assert.ok(aiRoutesSrc.includes('maxRedirects: 0') && aiRoutesSrc.includes('proxy: false'));
+  assert.ok(serverSrc.includes("redirect: 'manual'"));
+});
+
+test('9. Pass-6 Regressions: state transitions, UTF-8 keepalive compare, accommodation deadline, fenced subjective lock, MSQ/negative scoring, crypto & voucher fail-closed', async () => {
+  const { validateExamAcceptanceWindow } = await import('../services/examIntegrityService.js');
+  const { computeMcqMultiplePartialScore, computeClampedScoreSummary, evaluateExamQuestions } = await import('../services/securityHardeningHelpers.js');
+  const { computeMcqMultiplePartialScore: clientPartialScore } = await import('../src/lib/examScoringMath.js');
+  const { createPaymentFlowService } = await import('../backend/app/services/paymentFlowService.js');
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+
+  // [C1] Admin result status transitions enforce prior-state & owner predicates with 409 conflict handling
+  assert.ok(serverSrc.includes(".in('status', ['submitted', 'reviewed', 'evaluated'])"));
+  assert.ok(serverSrc.includes(".eq('status', 'published')"));
+  assert.ok(serverSrc.includes(".in('status', ['in_progress', 'submitted', 'reviewed'])"));
+  assert.ok(serverSrc.includes("code: 'INVALID_RESULT_STATE_TRANSITION'"));
+  const rejIdx = serverSrc.indexOf("app.post('/api/admin/proctor-locks/reject'");
+  const rejSlice = serverSrc.slice(rejIdx, rejIdx + 1600);
+  assert.ok(rejSlice.includes(".eq('student_id', studentId)") && rejSlice.includes(".in('status', ['in_progress', 'submitted'])"));
+
+  // [H3] Keepalive uses secureCompareStrings instead of string-length + raw timingSafeEqual
+  const keepIdx = serverSrc.indexOf('/api/keepalive');
+  const keepSlice = serverSrc.slice(keepIdx, keepIdx + 800);
+  assert.ok(keepSlice.includes('secureCompareStrings(urlKey, expectedUrlKey)'));
+  assert.ok(keepSlice.includes('secureCompareStrings(headerKey, expectedHeaderKey)'));
+  assert.equal(keepSlice.includes('urlKey.length === expectedUrlKey.length'), false);
+
+  // [H2] Accommodated candidates keep valid started_at + effectiveDurationMs even after global end_datetime
+  const startAt = Date.parse('2026-06-01T09:00:00Z');
+  const endAt = Date.parse('2026-06-01T10:00:00Z');
+  const accCheck = validateExamAcceptanceWindow({
+    exam: { start_datetime: '2026-06-01T09:00:00Z', end_datetime: '2026-06-01T10:00:00Z', duration_minutes: 60 },
+    draft: { started_at: new Date(startAt).toISOString() },
+    accommodations: { extraTimeMultiplier: 1.5, extraTimeMinutes: 0 },
+    nowMs: endAt + 15 * 60 * 1000, // past global end+grace, but inside 90-min accommodated window
+    gracePeriodMs: 2 * 60 * 1000
+  });
+  assert.equal(accCheck.allowed, true);
+  assert.equal(accCheck.effectiveDurationMinutes, 90);
+
+  const nonAccCheck = validateExamAcceptanceWindow({
+    exam: { start_datetime: '2026-06-01T09:00:00Z', end_datetime: '2026-06-01T10:00:00Z', duration_minutes: 60 },
+    draft: { started_at: new Date(startAt).toISOString() },
+    nowMs: endAt + 15 * 60 * 1000,
+    gracePeriodMs: 2 * 60 * 1000
+  });
+  assert.equal(nonAccCheck.allowed, false);
+  assert.equal(nonAccCheck.code, 'EXAM_SCHEDULE_CLOSED');
+
+  // [C2] withSubjectiveLock uses fenced auto-renewing distributed locks
+  const subjIdx = serverSrc.indexOf('async function withSubjectiveLock(');
+  const subjSlice = serverSrc.slice(subjIdx, subjIdx + 400);
+  assert.ok(subjSlice.includes('fenced: true') && subjSlice.includes('renewLease: true'));
+
+  // [H4] MSQ 2-of-3 awards +2 (not +3), negative rawTotalScore preserved while percentage clamped [0,100], partialCount separate
+  assert.equal(computeMcqMultiplePartialScore(2, 3, 4), 2);
+  assert.equal(clientPartialScore(2, 3, 4), 2);
+  const negSummary = computeClampedScoreSummary(-7, 100);
+  assert.equal(negSummary.rawTotalScore, -7);
+  assert.equal(negSummary.totalScore, -7);
+  assert.equal(negSummary.percentage, 0);
+
+  const evalPartialNeg = evaluateExamQuestions({
+    exam: { correct_marks: 4, negative_marks: 1 },
+    questions: [
+      { id: 'q1', type: 'mcq_multiple', correct_answer: ['A', 'B', 'C'], positive_marks: 4 },
+      { id: 'q2', type: 'mcq_single', correct_answer: 'A', positive_marks: 4, negative_marks: 5 }
+    ],
+    answers: { q1: ['A', 'B'], q2: 'B' } // +2 partial, -5 wrong => raw -3
+  });
+  assert.equal(evalPartialNeg.rawTotalScore, -3);
+  assert.equal(evalPartialNeg.percentage, 0);
+  assert.equal(evalPartialNeg.correctCount, 0);
+  assert.equal(evalPartialNeg.partialCount, 1);
+  assert.equal(evalPartialNeg.wrongCount, 1);
+
+  // [M3] + [M4] Replay cache cap 25k and Redis revocation error logging
+  assert.ok(serverSrc.includes('setBoundedMapEntry(_consumedTurnstileTokens, tokenHash, Date.now() + 5 * 60 * 1000, 25_000)'));
+  assert.ok(serverSrc.includes('setBoundedMapEntry(consumedTotpCache, replayKey, now + (window + 1) * 30000, 25_000)'));
+  assert.ok(serverSrc.includes('[SECURITY] Redis revocation write failed:'));
+
+  // [L1] Production blocks missing atomic voucher RPC fallback
+  const prevEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    const flow = createPaymentFlowService({
+      supabaseAdmin: {
+        rpc: async () => ({ data: null, error: { code: '42883', message: 'function redeem_batch_voucher_for_student_atomic does not exist' } })
+      },
+      decryptStudent: (x) => x,
+      stripSqlLikeWildcards: (x) => x,
+      invalidateAccessPolicyCache: () => {},
+      invalidateExamAccessCaches: () => {},
+      paymentSecurityTelemetry: {},
+      pushSecurityEvent: () => {},
+      auditLogQueue: { enqueue: () => {} },
+      outboundWebhookManager: { emit: async () => {} },
+      uuidRegex: /^[0-9a-f-]{36}$/i
+    });
+    const voucherRes = await flow.reserveVoucherForStudent({
+      voucher: { id: 'v1', per_student_limit: 1 },
+      studentId: 'stu-1'
+    });
+    assert.equal(voucherRes.ok, false);
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+  }
+});

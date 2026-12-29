@@ -177,7 +177,12 @@ export function createPaymentFlowService(deps) {
       return { ok: false, error: UNIFORM_VOUCHER_ERROR };
     }
 
-    // Graceful fallback when Migration 43 RPC is not yet installed
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[Payment Flow] Atomic voucher RPC redeem_batch_voucher_for_student_atomic is missing in production; rejecting non-atomic fallback.');
+      return { ok: false, error: UNIFORM_VOUCHER_ERROR };
+    }
+
+    // Graceful fallback only in non-production environments when Migration 43 RPC is not yet installed
     const usedByStudent = await getStudentVoucherUsageCount(voucher.id, studentId);
     const perStudentLimit = Math.max(1, Math.round(Number(voucher.per_student_limit || 1)));
     if (usedByStudent >= perStudentLimit) {

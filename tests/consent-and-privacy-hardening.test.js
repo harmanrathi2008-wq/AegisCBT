@@ -1058,8 +1058,10 @@ test('DEEP-AUDIT-FIXES Regressions: pipeline unwrap, decryptStudent plaintext DO
 
   // 3. cryptoService & backupExportService fail-closed invariants (behavioral)
   const cryptoSvc = await import('../services/cryptoService.js');
-  const badEnvelope = 'v1:0011:abcdef:0022'; // invalid IV & authTag hex lengths (AEGIS-027 returns null cleanly)
-  assert.equal(cryptoSvc.decryptData(badEnvelope, 'student'), null);
+  const badEnvelope = 'v1:0011:abcdef:0022'; // invalid IV & authTag hex lengths throws explicit envelope error
+  assert.throws(() => cryptoSvc.decryptData(badEnvelope, 'student'), /Malformed AES-GCM envelope: invalid IV or auth tag length/);
+  // Bare v1: prefix without full 4-part envelope shape is treated as plaintext in dev
+  assert.equal(cryptoSvc.decryptData('v1:plain_label_only', 'student', { allowLegacyPlaintext: true }), 'v1:plain_label_only');
 
   const backupSvc = await import('../services/backupExportService.js');
   const prevEnv = process.env.NODE_ENV;
