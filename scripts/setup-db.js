@@ -94,12 +94,46 @@ function main() {
     process.exit(1);
   }
 
+  execFileSync('psql', [
+    dbUrl,
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-c',
+    'CREATE TABLE IF NOT EXISTS public._aegis_schema_migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'
+  ], { stdio: 'inherit' });
+
+  const appliedRaw = execFileSync('psql', [
+    dbUrl,
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-t',
+    '-A',
+    '-c',
+    'SELECT filename FROM public._aegis_schema_migrations;'
+  ], { encoding: 'utf8' });
+  const appliedFiles = new Set(
+    String(appliedRaw || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  );
+
   for (const file of files) {
+    const fileName = path.basename(file);
     const rel = path.relative(ROOT_DIR, file);
+    if (appliedFiles.has(fileName)) {
+      console.log(`[setup:db] Skipping already-applied ${rel}`);
+      continue;
+    }
     console.log(`[setup:db] Applying ${rel}...`);
     execFileSync('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-f', file], {
       stdio: 'inherit'
     });
+    const safeLiteral = fileName.replace(/'/g, "''");
+    execFileSync('psql', [
+      dbUrl,
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      `INSERT INTO public._aegis_schema_migrations (filename) VALUES ('${safeLiteral}') ON CONFLICT (filename) DO NOTHING;`
+    ], { stdio: 'ignore' });
   }
   console.log('[setup:db] All migrations applied successfully.');
 }

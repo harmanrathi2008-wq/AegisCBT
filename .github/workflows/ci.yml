@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
+        # TODO: pin postgres:16@sha256:<verified-digest> from Docker Hub registry metadata
         image: postgres:16
         env:
           POSTGRES_USER: postgres

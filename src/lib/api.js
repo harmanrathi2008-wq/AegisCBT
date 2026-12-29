@@ -145,13 +145,21 @@ export async function apiClient(endpoint, options = {}) {
   if (!options.credentials) {
     options.credentials = 'include';
   }
+  if (!options.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    options.signal = AbortSignal.timeout(30_000);
+  }
   options.headers = headers;
 
   // 5. Execute fetch
   let response = await fetch(url, options);
 
-  // 6. Silent self-healing re-auth for 401 errors
-  if (response.status === 401 && !isPublic) {
+  // 6. Silent self-healing re-auth for 401 errors (idempotent methods or explicit Idempotency-Key only)
+  const method = String(options.method || 'GET').toUpperCase();
+  const canReplayAfterRefresh =
+    ['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE'].includes(method) ||
+    headers.has('Idempotency-Key');
+
+  if (response.status === 401 && !isPublic && canReplayAfterRefresh) {
     console.warn(`apiClient detected 401 Unauthorized for ${path}. Retrying after token refresh...`);
     const newToken = await refreshSession();
     if (newToken && newToken !== token) {

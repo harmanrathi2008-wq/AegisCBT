@@ -152,7 +152,12 @@ async function decryptDraft(envelope, token) {
     additionalData: textEncoder.encode(`${envelope.examId}:${envelope.draftId}:v2`),
     tagLength: 128
   }, key, base64ToBytes(envelope.encryptedPayload));
-  return JSON.parse(textDecoder.decode(plaintext));
+  try {
+    return JSON.parse(textDecoder.decode(plaintext));
+  } catch (err) {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  }
 }
 
 async function putRecord(storeName, record) {

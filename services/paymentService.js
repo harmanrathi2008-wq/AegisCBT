@@ -15,6 +15,7 @@ import crypto from 'crypto';
 export const SUPPORTED_GATEWAYS = ['razorpay', 'cashfree', 'stripe'];
 export const ALLOWED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
 export const DEFAULT_WEBHOOK_REPLAY_WINDOW_SEC = 300;
+export const RAZORPAY_WEBHOOK_REPLAY_WINDOW_SEC = 86400;
 export const MIN_GATEWAY_CHARGE_MINOR = 100; // e.g., ₹1.00 / $1.00 minimum chargeable gateway order
 export const UNIFORM_VOUCHER_ERROR = 'Voucher code is invalid or not eligible for this checkout.';
 

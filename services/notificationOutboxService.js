@@ -364,7 +364,7 @@ async function processOutboxItem({ item, now, supabaseAdmin, activeSendEmailFn, 
         next_retry_at: processingLeaseUntil
       })
       .eq('id', item.id)
-      .in('status', ['PENDING', 'FAILED', 'PROCESSING'])
+      .in('status', ['PENDING', 'PROCESSING'])
       .lte('next_retry_at', now)
       .select('id');
 

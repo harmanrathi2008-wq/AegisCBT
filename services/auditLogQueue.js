@@ -150,6 +150,12 @@ class AuditLogQueue {
 
   async _queueWormCheckpoint() {
     if (this.wormPending.length === 0) return;
+    this.wormPending.sort((a, b) => {
+      const aSeq = Number(a?.seq_num);
+      const bSeq = Number(b?.seq_num);
+      if (Number.isFinite(aSeq) && Number.isFinite(bSeq)) return aSeq - bSeq;
+      return 0;
+    });
     const records = this.wormPending.splice(0, Math.min(this.wormPending.length, 500));
     const payload = {
       source: 'aegiscbt-audit-chain',
@@ -167,7 +173,7 @@ class AuditLogQueue {
     if (!secret) {
       this.wormFailedCount++;
       const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
-      this.wormPending.push(...records.slice(0, room));
+      this.wormPending.unshift(...records.slice(0, room));
       return;
     }
     const body = JSON.stringify(payload);
@@ -184,7 +190,7 @@ class AuditLogQueue {
             this.wormFailedCount++;
             console.error('[Audit WORM] Checkpoint delivery failed after retries:', sanitizeForLog(err?.message, 300));
             const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
-            this.wormPending.push(...records.slice(0, room));
+            this.wormPending.unshift(...records.slice(0, room));
             return;
           }
           await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
@@ -195,7 +201,7 @@ class AuditLogQueue {
       this.wormFailedCount++;
       console.error('[Audit WORM] Bounded delivery queue is full; checkpoint could not be queued.');
       const room = Math.max(0, MAX_WORM_PENDING_RECORDS - this.wormPending.length);
-      this.wormPending.push(...records.slice(0, room));
+      this.wormPending.unshift(...records.slice(0, room));
       return;
     }
     this.wormQueueDepth++;

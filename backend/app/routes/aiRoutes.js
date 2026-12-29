@@ -2014,6 +2014,8 @@ router.get('/admin/quotas', async (req, res) => {
 
     const supabaseAdmin = req.app?.locals?.supabaseAdmin;
     const now = Date.now();
+    const limit = Math.min(200, Math.max(1, parseInt(req.query?.limit, 10) || 100));
+    const offset = Math.max(0, parseInt(req.query?.offset, 10) || 0);
     const currentDefault = await getGlobalDefaultQuota(supabaseAdmin);
     const lockedStudentsMap = new Map();
     const studentOverridesMap = new Map();
@@ -2026,17 +2028,23 @@ router.get('/admin/quotas', async (req, res) => {
           .select('student_id, daily_quota, queries_used, is_locked, locked_until, lock_reason, updated_at')
           .eq('is_locked', true)
           .gt('locked_until', new Date().toISOString())
+          .order('student_id', { ascending: true })
+          .range(offset, offset + limit - 1)
           .then((r) => r.data || [])
           .catch(() => []),
         supabaseAdmin
           .from('student_ai_quotas')
           .select('student_id, daily_quota')
           .not('daily_quota', 'is', null)
+          .order('student_id', { ascending: true })
+          .range(offset, offset + limit - 1)
           .then((r) => r.data || [])
           .catch(() => []),
         supabaseAdmin
           .from('student_policy_overrides')
           .select('student_id, ai_daily_limit, ai_chat_enabled')
+          .order('student_id', { ascending: true })
+          .range(offset, offset + limit - 1)
           .then((r) => r.data || [])
           .catch(() => []),
         supabaseAdmin
@@ -2082,15 +2090,15 @@ router.get('/admin/quotas', async (req, res) => {
 
     const validOverrideUuids = Array.from(studentOverridesMap.keys()).filter((id) => UUID_REGEX.test(id));
     const validLockedUuids = Array.from(lockedStudentsMap.keys()).filter((id) => UUID_REGEX.test(id));
-    const combinedStudentUuids = Array.from(new Set([...validOverrideUuids, ...validLockedUuids]));
+    const pagedStudentIds = Array.from(new Set([...validOverrideUuids, ...validLockedUuids])).slice(0, limit);
 
     const studentMetaMap = new Map();
-    if (combinedStudentUuids.length > 0 && supabaseAdmin) {
+    if (pagedStudentIds.length > 0 && supabaseAdmin) {
       try {
         const { data: studentsInfo } = await supabaseAdmin
           .from('students')
           .select('id, application_id, roll_no, full_name')
-          .in('id', combinedStudentUuids);
+          .in('id', pagedStudentIds);
         if (Array.isArray(studentsInfo)) {
           studentsInfo.forEach((s) => studentMetaMap.set(s.id, s));
         }
@@ -2147,7 +2155,13 @@ router.get('/admin/quotas', async (req, res) => {
       defaultDailyQuota: currentDefault,
       lockedStudents: lockedStudentsList,
       studentOverrides: studentOverridesList,
-      batchOverrides: batchOverridesList
+      batchOverrides: batchOverridesList,
+      pagination: {
+        limit,
+        offset,
+        returnedLocks: lockedStudentsList.length,
+        returnedOverrides: studentOverridesList.length
+      }
     });
   } catch (err) {
     console.error('[AI Routes] Admin get quotas error:', err.message);

@@ -15,6 +15,7 @@ import {
   hashVoucherCode,
   buildVoucherPreview,
   sha256Hex,
+  RAZORPAY_WEBHOOK_REPLAY_WINDOW_SEC,
   verifyRazorpayWebhookSignature,
   verifyCashfreeWebhookSignature,
   verifyStripeWebhookSignature,
@@ -186,6 +187,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
         rawBodyBuffer: rawBuf,
         signatureHeader: sig,
         webhookSecret: secret,
+        maxDriftSeconds: RAZORPAY_WEBHOOK_REPLAY_WINDOW_SEC,
         requireTimestamp: process.env.NODE_ENV === 'production'
       });
     } else if (gw === 'cashfree') {

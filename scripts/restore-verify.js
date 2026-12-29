@@ -10,8 +10,11 @@
 
 import fs from 'fs';
 import path from 'path';
+import dotenv from 'dotenv';
 import { verifyBackupBundle, createRestorePlan } from '../services/backupExportService.js';
 import { verifyLogChainDetailed } from '../services/cryptoService.js';
+
+dotenv.config();
 
 const args = process.argv.slice(2);
 const fileArg = args.find((a) => a.startsWith('--file='));

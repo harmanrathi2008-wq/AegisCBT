@@ -1,5 +1,7 @@
 # AegisCBT / HRTA AEGIS — Master Security & Architecture Audit Report
 
+> **Historical Snapshot Notice:** This report captures the baseline state audited at commit `0e875a6` prior to remediation Pass 1–4 updates (`d772f43+`); consult current code, migrations (`58+`), and test suites for current posture.
+
 - **Target Repository:** `harmanrathi2008-wq/AegisCBT` (`HRTA-PORTAL-UPDATED-CODES-main`)
 - **Audit Branch:** `audit/full-repo-line-by-line` (branched from `main` at `0e875a6`)
 - **Methodology:** Exhaustive line-by-line (line 1 to EOF) white-box review + cross-file exploit-chain verification + negative regression testing.

@@ -94,5 +94,10 @@ export async function decryptPayload(blob, sharedKey) {
     sharedKey,
     ciphertext
   );
-  return JSON.parse(new TextDecoder().decode(decrypted));
+  try {
+    return JSON.parse(new TextDecoder().decode(decrypted));
+  } catch (err) {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  }
 }

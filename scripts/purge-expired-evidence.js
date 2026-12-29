@@ -26,7 +26,7 @@ if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && proce
 }
 
 const args = process.argv.slice(2);
-const dryRun = args.includes('--dry-run');
+const dryRun = !args.includes('--apply');
 const daysArg = args.find((a) => a.startsWith('--days='));
 const retentionDays = Math.max(
   1,
@@ -60,7 +60,7 @@ async function run() {
     `mediaPlanned=${result.mediaAssetsPlanned}, mediaDeleted=${result.mediaDeletedCount}`
   );
   if (dryRun) {
-    console.log('[evidence:purge] Dry-run complete. Re-run without --dry-run to delete expired rows and media.');
+    console.log('[evidence:purge] Dry-run complete. Pass --apply to delete expired rows and media.');
   }
 }
 

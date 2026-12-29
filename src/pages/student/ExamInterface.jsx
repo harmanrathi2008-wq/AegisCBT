@@ -118,6 +118,9 @@ export default function ExamInterface() {
   const pollIntervalRef = React.useRef(null);
   const [cameraAccessLost, setCameraAccessLost] = useState(false);
   const [cameraRetryLoading, setCameraRetryLoading] = useState(false);
+  const activeStreamCheckIntervalRef = React.useRef(null);
+  const activeStreamTimeoutRef = React.useRef(null);
+  const handleAutoSubmitRef = React.useRef(null);
   const cameraAccessLostRef = React.useRef(false);
   const [screenAccessLost, setScreenAccessLost] = useState(false);
   const screenAccessLostRef = React.useRef(false);
@@ -732,6 +735,7 @@ export default function ExamInterface() {
   function handleAutoSubmit() {
     executeSubmission(true);
   }
+  handleAutoSubmitRef.current = handleAutoSubmit;
 
   // Preload upcoming question images in the background to ensure instantaneous display
   useEffect(() => {
@@ -1121,14 +1125,25 @@ export default function ExamInterface() {
           resolve(localStreamRef.current);
           return;
         }
-        const checkInterval = setInterval(() => {
+        if (activeStreamCheckIntervalRef.current) clearInterval(activeStreamCheckIntervalRef.current);
+        if (activeStreamTimeoutRef.current) clearTimeout(activeStreamTimeoutRef.current);
+        activeStreamCheckIntervalRef.current = setInterval(() => {
           if (localStreamRef.current) {
-            clearInterval(checkInterval);
+            clearInterval(activeStreamCheckIntervalRef.current);
+            activeStreamCheckIntervalRef.current = null;
+            if (activeStreamTimeoutRef.current) {
+              clearTimeout(activeStreamTimeoutRef.current);
+              activeStreamTimeoutRef.current = null;
+            }
             resolve(localStreamRef.current);
           }
         }, 200);
-        setTimeout(() => {
-          clearInterval(checkInterval);
+        activeStreamTimeoutRef.current = setTimeout(() => {
+          if (activeStreamCheckIntervalRef.current) {
+            clearInterval(activeStreamCheckIntervalRef.current);
+            activeStreamCheckIntervalRef.current = null;
+          }
+          activeStreamTimeoutRef.current = null;
           resolve(null);
         }, 10000);
       });
@@ -1978,6 +1993,14 @@ export default function ExamInterface() {
 
     // Clean up on component unmount
     return () => {
+      if (activeStreamCheckIntervalRef.current) {
+        clearInterval(activeStreamCheckIntervalRef.current);
+        activeStreamCheckIntervalRef.current = null;
+      }
+      if (activeStreamTimeoutRef.current) {
+        clearTimeout(activeStreamTimeoutRef.current);
+        activeStreamTimeoutRef.current = null;
+      }
       if (pollingInterval) clearInterval(pollingInterval);
       if (aiLoopIntervalRef.current) {
         clearInterval(aiLoopIntervalRef.current);
@@ -2265,20 +2288,15 @@ export default function ExamInterface() {
       }
     }
 
-    let isMountedForAtLeastFiveSeconds = false;
-    const mountTimer = setTimeout(() => {
-      isMountedForAtLeastFiveSeconds = true;
-    }, 6000);
-
     const updateTimer = () => {
       const deadline = deadlineMsRef.current;
       const remaining = Math.max(0, Math.floor((deadline - (Date.now() + clockOffsetMsRef.current)) / 1000));
       setTimeLeft(remaining);
 
-      // Only auto-submit if the candidate has actively been taking the exam, remaining time is 0, and draftId exists
-      if (remaining <= 0 && isMountedForAtLeastFiveSeconds && (draftId || draftIdRef.current)) {
+      // Only auto-submit once exam loading has settled and draftId exists
+      if (remaining <= 0 && !loading && Boolean(draftIdRef.current || draftId)) {
         clearInterval(timerInterval);
-        handleAutoSubmit();
+        handleAutoSubmitRef.current?.();
       }
     };
 
@@ -2286,10 +2304,9 @@ export default function ExamInterface() {
     const timerInterval = setInterval(updateTimer, 1000);
 
     return () => {
-      clearTimeout(mountTimer);
       clearInterval(timerInterval);
     };
-  }, [exam, examId, draftId]);
+  }, [exam, examId, draftId, loading]);
 
   // Listen to network status change
   useEffect(() => {
@@ -2931,7 +2948,7 @@ export default function ExamInterface() {
   };
 
   const cancelSubjectiveQrModal = async () => {
-    if (qrJti) {
+    if (qrToken) {
       try {
         const tokenHeader = sessionTokenRef.current || await getAuthToken() || '';
         const examSessTok = getInMemoryExamSessionToken();
@@ -2945,7 +2962,7 @@ export default function ExamInterface() {
             ...(csrfTokenRef.current ? { 'X-CSRF-Token': csrfTokenRef.current } : {}),
             ...(examSessTok ? { 'x-exam-session-token': examSessTok } : {})
           },
-          body: JSON.stringify({ jti: qrJti, draftId: draftId || draftIdRef.current, examId })
+          body: JSON.stringify({ token: qrToken, jti: qrJti, draftId: draftId || draftIdRef.current, examId })
         });
       } catch (_) {}
     }

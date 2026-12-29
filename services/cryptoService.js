@@ -451,7 +451,7 @@ export function verifyLogChainDetailed(logs, options = {}) {
     const signatureGenesisMismatch = options.expectedAnchorSignature !== undefined
       ? !timingSafeHexEqual(firstLog.previous_signature || '', String(options.expectedAnchorSignature || ''))
       : (firstLog.previous_signature || '') !== '';
-    const hashGenesisMismatch = Boolean(firstLog.entry_hash) && (
+    const hashGenesisMismatch = (Boolean(firstLog.entry_hash) || !verifyHmac) && (
       options.expectedAnchorHash !== undefined
         ? !timingSafeHexEqual(firstLog.prev_hash || '', String(options.expectedAnchorHash || ''))
         : (firstLog.prev_hash || '') !== ''
@@ -484,22 +484,43 @@ export function verifyLogChainDetailed(logs, options = {}) {
     let logSigOk = true;
     let logHashOk = true;
 
-    // 1. Verify previous_signature matches expected previous signature
+    // 1. Verify previous_signature and contiguous seq_num
     if (i > 0 && !timingSafeHexEqual(String(log.previous_signature || ''), String(expectedPrevSignature || ''))) {
       refMismatches++;
       logRefOk = false;
       if (firstFailedIndex === -1) firstFailedIndex = i;
     }
+    if (
+      i > 0 &&
+      log.seq_num !== undefined &&
+      log.seq_num !== null &&
+      sortedLogs[i - 1].seq_num !== undefined &&
+      sortedLogs[i - 1].seq_num !== null
+    ) {
+      const currSeq = Number(log.seq_num);
+      const prevSeq = Number(sortedLogs[i - 1].seq_num);
+      if (!Number.isSafeInteger(currSeq) || !Number.isSafeInteger(prevSeq) || currSeq !== prevSeq + 1) {
+        refMismatches++;
+        logRefOk = false;
+        if (firstFailedIndex === -1) firstFailedIndex = i;
+      }
+    }
 
-    // 2. Verify secret-independent SHA-256 hash chain when entry_hash is present
-    if (log.entry_hash) {
+    // 2. Verify secret-independent SHA-256 hash chain (mandatory in --hash-only mode)
+    const entryHashStr = typeof log.entry_hash === 'string' ? log.entry_hash.trim() : '';
+    const hasValidHashFormat = /^[a-f0-9]{64}$/i.test(entryHashStr);
+    if (!verifyHmac && !hasValidHashFormat) {
+      hashMismatches++;
+      logHashOk = false;
+      if (firstFailedIndex === -1) firstFailedIndex = i;
+    } else if (log.entry_hash) {
       if (i > 0 && !timingSafeHexEqual(String(log.prev_hash || ''), String(expectedPrevHash || ''))) {
         hashMismatches++;
         logHashOk = false;
         if (firstFailedIndex === -1) firstFailedIndex = i;
       }
       const computedHash = computeAuditEntryHash(logContent, log.prev_hash || '');
-      if (!timingSafeHexEqual(String(log.entry_hash || ''), computedHash)) {
+      if (!timingSafeHexEqual(entryHashStr, computedHash)) {
         hashMismatches++;
         logHashOk = false;
         if (firstFailedIndex === -1) firstFailedIndex = i;

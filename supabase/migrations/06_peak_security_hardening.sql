@@ -267,13 +267,21 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA security TO service_role;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
 
 -- 4. Service Role RLS Policies for security tables
+DROP POLICY IF EXISTS "Service role full access on security.firewall_rules" ON security.firewall_rules;
 CREATE POLICY "Service role full access on security.firewall_rules" ON security.firewall_rules FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.signed_audit_logs" ON security.signed_audit_logs;
 CREATE POLICY "Service role full access on security.signed_audit_logs" ON security.signed_audit_logs FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.intrusion_alerts" ON security.intrusion_alerts;
 CREATE POLICY "Service role full access on security.intrusion_alerts" ON security.intrusion_alerts FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.session_activity" ON security.session_activity;
 CREATE POLICY "Service role full access on security.session_activity" ON security.session_activity FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.revoked_tokens" ON security.revoked_tokens;
 CREATE POLICY "Service role full access on security.revoked_tokens" ON security.revoked_tokens FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.persistent_otps" ON security.persistent_otps;
 CREATE POLICY "Service role full access on security.persistent_otps" ON security.persistent_otps FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.waf_rules" ON security.waf_rules;
 CREATE POLICY "Service role full access on security.waf_rules" ON security.waf_rules FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service role full access on security.waf_rule_versions" ON security.waf_rule_versions;
 CREATE POLICY "Service role full access on security.waf_rule_versions" ON security.waf_rule_versions FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- 5. Public Schema Targeted Grants & RLS Hardening for Student Frontend

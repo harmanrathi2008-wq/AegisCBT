@@ -46,7 +46,7 @@ function normalizeRoleName(role: unknown): string {
 }
 
 function isAdminRoleName(role: string): boolean {
-  return role === 'admin' || role === 'super_admin' || role === 'master';
+  return role === 'admin' || role === 'super_admin';
 }
 
 function isRoleAllowed(role: string, allowedRoles: string[]): boolean {
@@ -119,10 +119,14 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
   const [isVerifying, setIsVerifying] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [redirectPath, setRedirectPath] = useState('/login');
+  const [networkError, setNetworkError] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
   const allowedKey = allowedRoles.join(',');
 
   useEffect(() => {
     let isMounted = true;
+    setIsVerifying(true);
+    setNetworkError(false);
 
     async function verifyAuthAndRoles() {
       try {
@@ -154,19 +158,31 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
           effectiveRole = normalizeRoleName(rawRole) || 'student';
         }
 
-        // Authoritative backend session verification (strict fail-closed: defeats forged local tokens & offline bypass)
-        let backendVerified = false;
+        // Authoritative backend session verification (strict fail-closed: only purge auth on HTTP 401/403 or invalid session claims)
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 6000);
-          const sessionRes = await apiClient('/api/auth/session', { method: 'GET', signal: controller.signal });
-          clearTimeout(timer);
+          let sessionRes;
+          try {
+            sessionRes = await apiClient('/api/auth/session', { method: 'GET', signal: controller.signal });
+          } finally {
+            clearTimeout(timer);
+          }
 
-          if (sessionRes.status === 401 || sessionRes.status === 403 || !sessionRes.ok) {
+          if (sessionRes.status === 401 || sessionRes.status === 403) {
             purgeClientAuthStorage();
             if (isMounted) {
               setIsAuthorized(false);
               setRedirectPath('/login');
+              setIsVerifying(false);
+            }
+            return;
+          }
+
+          if (!sessionRes.ok) {
+            if (isMounted) {
+              setIsAuthorized(false);
+              setNetworkError(true);
               setIsVerifying(false);
             }
             return;
@@ -189,13 +205,11 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
             const { setInMemoryAuthTokens } = await import('../lib/authToken');
             if (sessionData.csrfSeed) setInMemoryAuthTokens({ csrfSeed: sessionData.csrfSeed });
           } catch (_) {}
-          backendVerified = true;
         } catch (_) {
-          // Strict fail-closed: never grant route access when authoritative session check cannot complete
-          purgeClientAuthStorage();
+          // Transient network/timeout error: fail closed without purging valid client session tokens
           if (isMounted) {
             setIsAuthorized(false);
-            setRedirectPath('/login');
+            setNetworkError(true);
             setIsVerifying(false);
           }
           return;
@@ -233,7 +247,7 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
     return () => {
       isMounted = false;
     };
-  }, [allowedKey]);
+  }, [allowedKey, retrySeq]);
 
   if (isVerifying) {
     return (
@@ -249,6 +263,26 @@ export default function ProtectedRoute({ allowedRoles = [] }: { allowedRoles?: s
         <p className="text-xs font-mono tracking-[0.2em] uppercase text-slate-400">
           Verifying Session Integrity...
         </p>
+      </div>
+    );
+  }
+
+  if (networkError) {
+    return (
+      <div
+        role="alert"
+        className="min-h-screen bg-[#07090F] text-slate-200 flex flex-col items-center justify-center gap-4 px-4 text-center"
+      >
+        <p className="text-sm font-medium text-slate-200">
+          Connection interrupted — unable to verify session right now.
+        </p>
+        <button
+          type="button"
+          onClick={() => setRetrySeq((n) => n + 1)}
+          className="px-4 py-2 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-semibold tracking-wide hover:bg-cyan-500/30 transition"
+        >
+          Retry
+        </button>
       </div>
     );
   }

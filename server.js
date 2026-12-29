@@ -274,21 +274,23 @@ function handleFatalProcessError(err, type = 'UNCAUGHT_EXCEPTION') {
     return;
   }
 
-  try {
-    if (typeof server !== 'undefined' && server && typeof server.close === 'function') {
+  if (typeof server !== 'undefined' && server && server.listening && typeof server.close === 'function') {
+    try {
       server.close(() => {
         console.error('[Process Shutdown] HTTP server closed cleanly. Terminating process.');
         process.exit(1);
       });
-    }
-  } catch (_) {}
+    } catch (_) {}
+    // Bounded emergency fallback: force termination within 3 seconds
+    const timer = setTimeout(() => {
+      console.error('[Process Shutdown] Controlled termination timeout reached. Exiting with status 1.');
+      process.exit(1);
+    }, 3000);
+    if (typeof timer.unref === 'function') timer.unref();
+    return;
+  }
 
-  // Bounded emergency fallback: force termination within 3 seconds
-  const timer = setTimeout(() => {
-    console.error('[Process Shutdown] Controlled termination timeout reached. Exiting with status 1.');
-    process.exit(1);
-  }, 3000);
-  if (typeof timer.unref === 'function') timer.unref();
+  process.exit(1);
 }
 
 process.on('unhandledRejection', (reason, promise) => {
@@ -1386,6 +1388,10 @@ const resolvedSupabaseAnonKey = (process.env.SUPABASE_ANON_KEY || process.env.VI
 const resolvedSupabaseServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const isSupabaseConfigured = Boolean(resolvedSupabaseUrl && resolvedSupabaseServiceKey);
 
+if (isProduction && !isSupabaseConfigured) {
+  throw new Error('[CRITICAL SECURITY CONFIGURATION] Production server failed to start: SUPABASE_URL (or VITE_SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY are required.');
+}
+
 const supabase = (resolvedSupabaseUrl && resolvedSupabaseAnonKey)
   ? createClient(resolvedSupabaseUrl, resolvedSupabaseAnonKey)
   : createSafeSupabaseStub('supabase');
@@ -1783,6 +1789,11 @@ async function verifyAdminJWT(req, res, next) {
         if (await isUserRevokedInStore(sessionAct.user_id)) {
           return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
         }
+        const originEval3 = evaluateSessionOrigin(sessionAct.ip_address, sessionAct.user_agent, clientIpForAdmin, clientUaForAdmin, { strict: true });
+        if (!originEval3.ok) {
+          await logSecurityEvent('ADMIN_SESSION_ORIGIN_MISMATCH', `Rejected cross-network admin replay for ${sessionAct.user_id}`, sessionAct.user_id, req).catch(() => {});
+          return res.status(401).json({ error: 'Admin session origin mismatch detected. Please re-authenticate.', code: 'ADMIN_ORIGIN_MISMATCH' });
+        }
         const { data: adminRecord } = await supabaseAdmin
           .from('admins')
           .select('id, email, role, name, status')
@@ -1796,6 +1807,8 @@ async function verifyAdminJWT(req, res, next) {
           activeAdminSessions.set(tokenHash, {
             user: req.user,
             role: normalizedRole,
+            origIp: sessionAct.ip_address || clientIpForAdmin,
+            origUa: sessionAct.user_agent || clientUaForAdmin,
             expiresAt: Date.now() + 30 * 1000
           });
           return next();
@@ -1839,6 +1852,8 @@ async function verifyAdminJWT(req, res, next) {
         activeAdminSessions.set(tokenHash, {
           user: req.user,
           role: normalizedRole,
+          origIp: clientIpForAdmin,
+          origUa: clientUaForAdmin,
           expiresAt: Date.now() + 30 * 1000
         });
         return next();
@@ -5568,6 +5583,7 @@ app.post('/api/verify-mfa', adminAuthLimiter, [
   }
 });
 
+// Deprecated: intentionally disabled (administrator TOTP secrets are provisioned server-side)
 app.post('/api/setup-mfa', adminAuthLimiter, (req, res) => {
   return res.status(403).json({
     error: 'Browser-based MFA enrollment is disabled. Administrator TOTP secrets are managed strictly server-side.',
@@ -13824,6 +13840,30 @@ app.post('/api/student/exams/:examId/subjective-token', verifyUserJWT, async (re
   }
 
   try {
+    if (!isAdminRole(req.role)) {
+      const examSessionToken = String(req.headers['x-exam-session-token'] || req.cookies?.hrta_exam_session_token || '').trim();
+      if (!verifyExamSessionToken(examSessionToken, examId, studentId)) {
+        return res.status(403).json({
+          error: 'Terminal access barrier: valid exam session token required.',
+          code: 'TERMINAL_SESSION_REQUIRED'
+        });
+      }
+      if (await isExamSessionTokenRevoked(examSessionToken, examId, studentId)) {
+        return res.status(403).json({
+          error: 'Examination session token has been revoked.',
+          code: 'TERMINAL_SESSION_REVOKED'
+        });
+      }
+      if (!await isExamSessionJtiActive({ examId, studentId, draftId, token: examSessionToken, claimLegacy: true })) {
+        return res.status(409).json({
+          error: 'This exam session was superseded by another device.',
+          code: 'SESSION_SUPERSEDED'
+        });
+      }
+      const consentOk = await enforceCandidateConsentGate(req, res, { studentId, examId: String(examId).trim() });
+      if (!consentOk) return;
+    }
+
     // Authoritative check on draft attempt
     const { data: draft, error: draftErr } = await supabaseAdmin
       .from('exam_results')
@@ -13888,26 +13928,32 @@ app.post('/api/student/exams/:examId/subjective-token', verifyUserJWT, async (re
 
 // 2. Explicitly Revoke Subjective QR Session Token (Student Authenticated)
 app.post('/api/student/exams/subjective-revoke-token', verifyUserJWT, async (req, res) => {
-  const { jti, draftId, examId } = req.body || {};
-  const cleanJti = String(jti || '').trim();
-  if (!cleanJti || !UUID_RE.test(cleanJti)) {
-    return res.status(400).json({ error: 'Valid jti UUID is required for revocation.' });
+  const { token, jti } = req.body || {};
+  const rawToken = String(token || req.headers['x-subjective-token'] || '').trim();
+  if (!rawToken) {
+    return res.status(400).json({ error: 'Signed subjective upload token is required for revocation.' });
+  }
+  const claims = verifySubjectiveToken(rawToken);
+  if (!claims || !claims.jti || !UUID_RE.test(String(claims.jti)) || String(claims.sid || '').trim() !== String(req.user.id || '').trim()) {
+    return res.status(403).json({ error: 'Forbidden: invalid subjective upload token or candidate identity mismatch.' });
+  }
+  if (jti && String(jti).trim() !== String(claims.jti).trim()) {
+    return res.status(400).json({ error: 'Token jti mismatch.' });
   }
 
   try {
-    const cleanAttemptId = (draftId && UUID_RE.test(String(draftId).trim())) ? String(draftId).trim() : null;
     const { error: revErr } = await supabaseAdmin
       .from('subjective_session_revocations')
       .upsert([
         {
-          jti: cleanJti,
-          attempt_id: cleanAttemptId,
-          exam_id: (examId && UUID_RE.test(String(examId).trim())) ? String(examId).trim() : null,
-          student_id: req.user.id,
+          jti: claims.jti,
+          attempt_id: (claims.aid && UUID_RE.test(String(claims.aid).trim())) ? String(claims.aid).trim() : null,
+          exam_id: (claims.eid && UUID_RE.test(String(claims.eid).trim())) ? String(claims.eid).trim() : null,
+          student_id: claims.sid,
           revoked_at: new Date().toISOString(),
           expires_at: new Date(Date.now() + 3600000).toISOString()
         }
-      ], { onConflict: 'jti' });
+      ], { onConflict: 'jti', ignoreDuplicates: true });
     if (revErr) throw revErr;
 
     res.json({ ok: true, message: 'Session authorization revoked successfully.' });
@@ -14021,7 +14067,7 @@ app.all(['/api/subjective-paper/session', '/api/student/exams/subjective-session
 });
 
 // 4. Secure Subjective Handwritten Image Upload (with Atomic Mutex, Magic Bytes & Compensating Rollback)
-app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'], async (req, res) => {
+app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'], heavyUploadPreParseLimiter, async (req, res) => {
   const { token, image, idempotencyKey, originalSizeBytes, optimizedSizeBytes, width, height } = req.body || {};
   const claims = verifySubjectiveToken(token);
 
@@ -14240,20 +14286,27 @@ app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'
       updatedAnswersMap.set(qKey, updatedSubj);
       const updatedAnswers = Object.fromEntries(updatedAnswersMap);
 
-      // 7. Write to Supabase database
-      const { error: updateErr } = await supabaseAdmin
+      // 7. Write to Supabase database (CAS on status = 'in_progress')
+      const { data: updatedRows, error: updateErr } = await supabaseAdmin
         .from('exam_results')
         .update({
           answers: updatedAnswers
         })
         .eq('id', claims.aid)
-        .eq('status', 'in_progress');
+        .eq('status', 'in_progress')
+        .select('id');
 
-      if (updateErr) {
+      if (updateErr || !updatedRows?.length) {
         // Compensating Rollback: Destroy orphaned authenticated Cloudinary asset
         try {
           await cloudinary.uploader.destroy(cloudRes.public_id, { type: 'authenticated' });
         } catch (_) {}
+        if (!updateErr && !updatedRows?.length) {
+          const err = new Error('Exam attempt is no longer in progress.');
+          err.statusCode = 409;
+          err.code = 'EXAM_NO_LONGER_IN_PROGRESS';
+          throw err;
+        }
         const err = new Error(`Database commit failed: ${updateErr.message}`);
         err.statusCode = 500;
         throw err;
@@ -14300,7 +14353,10 @@ app.post(['/api/subjective-paper/upload', '/api/student/exams/subjective-upload'
   } catch (err) {
     console.error('[Subjective Upload Exception]:', err);
     const status = err.statusCode || 500;
-    res.status(status).json({ error: status < 500 ? (err.message || 'Invalid handwritten image upload.') : 'Failed to upload handwritten image.' });
+    res.status(status).json({
+      error: status < 500 ? (err.message || 'Invalid handwritten image upload.') : 'Failed to upload handwritten image.',
+      ...(err.code ? { code: err.code } : {})
+    });
   }
 });
 
@@ -23108,9 +23164,9 @@ async function gracefulShutdown(signal) {
   stopBlocklistSync();
 
   const forceExitTimer = setTimeout(() => {
-    console.error('[Shutdown] Forced exit after 10s drain timeout.');
+    console.error('[Shutdown] Forced exit after 15s drain timeout.');
     process.exit(1);
-  }, 10_000);
+  }, 15_000);
   if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
 
   try {
@@ -23123,13 +23179,13 @@ async function gracefulShutdown(signal) {
       const closedInTime = await Promise.race([
         closeServer.then(() => true),
         new Promise((resolve) => {
-          closeTimer = setTimeout(() => resolve(false), 6000);
+          closeTimer = setTimeout(() => resolve(false), 4000);
           if (typeof closeTimer.unref === 'function') closeTimer.unref();
         })
       ]);
       clearTimeout(closeTimer);
       if (!closedInTime) {
-        console.warn('[Shutdown] HTTP drain reached its 6s ceiling; closing remaining keep-alive connections.');
+        console.warn('[Shutdown] HTTP drain reached its 4s ceiling; closing remaining keep-alive connections.');
         if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
         if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
         await Promise.race([closeServer, new Promise((resolve) => setTimeout(resolve, 500))]);

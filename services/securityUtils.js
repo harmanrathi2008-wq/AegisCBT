@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { isUnsafeUriAttributeValue, runLinearTagSanitizer } from '../src/lib/htmlTagSanitizer.js';
 
-const ADMIN_ROLES = new Set(['admin', 'super_admin', 'superadmin', 'master']);
+const ADMIN_ROLES = new Set(['admin', 'super_admin', 'superadmin']);
 
 /**
  * Escapes HTML special characters to prevent Reflected XSS and HTML injection in emails/pages.

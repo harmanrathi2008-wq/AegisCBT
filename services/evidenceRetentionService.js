@@ -657,6 +657,87 @@ async function deleteRowsByIds({ db, table, ids }) {
   return deletedTotal;
 }
 
+async function fetchActiveHoldScope({ db }) {
+  const protectedAttemptPairs = new Set();
+  const protectedSessionIds = new Set();
+  const protectedSnapshotUrls = new Set();
+
+  const [heldResultsRes, activeLocksRes, activeSessionsRes] = await Promise.all([
+    Promise.resolve()
+      .then(() =>
+        db
+          .from('exam_results')
+          .select('id, exam_id, student_id, status, face_snapshot_url')
+          .in('status', ['in_progress', 'flagged', 'under_review'])
+      )
+      .catch(() => ({ data: [], error: null })),
+    Promise.resolve()
+      .then(() =>
+        db
+          .from('proctor_locks')
+          .select('id, exam_id, student_id, status')
+          .eq('status', 'locked')
+      )
+      .catch(() => ({ data: [], error: null })),
+    Promise.resolve()
+      .then(() =>
+        db
+          .from('proctoring_sessions')
+          .select('id, exam_id, student_id, status')
+          .eq('status', 'active')
+      )
+      .catch(() => ({ data: [], error: null }))
+  ]);
+
+  const heldRows = Array.isArray(heldResultsRes?.data) ? heldResultsRes.data : [];
+  for (const row of heldRows) {
+    const st = String(row?.status || '').toLowerCase();
+    if (!['in_progress', 'flagged', 'under_review'].includes(st)) continue;
+    if (row.exam_id && row.student_id) {
+      protectedAttemptPairs.add(`${row.exam_id}:${row.student_id}`);
+    }
+    if (row.face_snapshot_url) {
+      protectedSnapshotUrls.add(String(row.face_snapshot_url));
+    }
+  }
+
+  const lockRows = Array.isArray(activeLocksRes?.data) ? activeLocksRes.data : [];
+  for (const row of lockRows) {
+    const st = row?.status ? String(row.status).toLowerCase() : '';
+    if (st && st !== 'locked') continue;
+    if (row?.exam_id && row?.student_id) {
+      protectedAttemptPairs.add(`${row.exam_id}:${row.student_id}`);
+    }
+  }
+
+  const sessRows = Array.isArray(activeSessionsRes?.data) ? activeSessionsRes.data : [];
+  for (const row of sessRows) {
+    const st = String(row?.status || '').toLowerCase();
+    const pairKey = row?.exam_id && row?.student_id ? `${row.exam_id}:${row.student_id}` : '';
+    if (st === 'active' || (pairKey && protectedAttemptPairs.has(pairKey))) {
+      if (row.id) protectedSessionIds.add(String(row.id));
+      if (pairKey) protectedAttemptPairs.add(pairKey);
+    }
+  }
+
+  return {
+    protectedAttemptPairs,
+    protectedSessionIds,
+    protectedSnapshotUrls,
+    isProtectedRow(row) {
+      if (!row || typeof row !== 'object') return false;
+      const sessId = row.session_id || row.proctoring_session_id || row.metadata?.sessionId;
+      if (sessId && protectedSessionIds.has(String(sessId))) return true;
+      if (row.exam_id && row.student_id && protectedAttemptPairs.has(`${row.exam_id}:${row.student_id}`)) {
+        return true;
+      }
+      const rowUrl = row.file_url || row.snapshot_url;
+      if (rowUrl && protectedSnapshotUrls.has(String(rowUrl))) return true;
+      return false;
+    }
+  };
+}
+
 /**
  * Purges expired proctoring events, evidence rows, face snapshots, backing media
  * (Cloudinary authenticated assets & Supabase Storage objects), and stale URL references.
@@ -683,31 +764,34 @@ export async function purgeExpiredProctoringEvidence({
   const cutoffIso = new Date(nowMs - cleanDays * 86400 * 1000).toISOString();
   const mediaUrlsToDelete = new Set();
   const tablesSkipped = [];
+  const activeHoldScope = await fetchActiveHoldScope({ db });
 
   // 1. Gather & delete expired proctoring_evidence (expires_at < now OR created_at < cutoff)
   const evidenceRes = await fetchExpiredRows({
     db,
     table: 'proctoring_evidence',
-    selectCols: 'id, file_url, expires_at, created_at',
+    selectCols: 'id, proctoring_session_id, student_id, file_url, expires_at, created_at',
     filterFn: (q) => q.or(`expires_at.lt.${nowIso},and(expires_at.is.null,created_at.lt.${cutoffIso})`),
     dryRun
   });
   if (evidenceRes.skipped) tablesSkipped.push('proctoring_evidence');
-  for (const row of evidenceRes.rows) {
+  const eligibleEvidenceRows = evidenceRes.rows.filter((row) => !activeHoldScope.isProtectedRow(row));
+  for (const row of eligibleEvidenceRows) {
     if (row?.file_url) mediaUrlsToDelete.add(String(row.file_url));
   }
 
-  // 2. Gather expired proctoring_events (respecting per-row metadata.retention_expires_at overrides)
+  // 2. Gather expired proctoring_events (respecting per-row metadata.retention_expires_at overrides & active holds)
   const eventsRes = await fetchExpiredRows({
     db,
     table: 'proctoring_events',
-    selectCols: 'id, metadata, occurred_at',
+    selectCols: 'id, session_id, exam_id, student_id, metadata, occurred_at',
     filterFn: (q) => q.lt('occurred_at', cutoffIso),
     dryRun
   });
   if (eventsRes.skipped) tablesSkipped.push('proctoring_events');
   const eligibleEventRows = [];
   for (const row of eventsRes.rows) {
+    if (activeHoldScope.isProtectedRow(row)) continue;
     const meta = row?.metadata;
     const explicitExp = meta && typeof meta === 'object' ? meta.retention_expires_at : null;
     if (explicitExp && Number.isFinite(Date.parse(explicitExp)) && Date.parse(explicitExp) > nowMs) {
@@ -724,13 +808,14 @@ export async function purgeExpiredProctoringEvidence({
   const snapshotsRes = await fetchExpiredRows({
     db,
     table: 'proctor_snapshots',
-    selectCols: 'id, snapshot_url',
+    selectCols: 'id, student_id, exam_id, snapshot_url',
     filterFn: (q) => q.lt('created_at', cutoffIso),
     dryRun
   });
   if (snapshotsRes.skipped) tablesSkipped.push('proctor_snapshots');
+  const eligibleSnapshotRows = snapshotsRes.rows.filter((row) => !activeHoldScope.isProtectedRow(row));
   const purgedSnapshotUrls = [];
-  for (const row of snapshotsRes.rows) {
+  for (const row of eligibleSnapshotRows) {
     if (row?.snapshot_url) {
       const url = String(row.snapshot_url);
       mediaUrlsToDelete.add(url);
@@ -742,12 +827,13 @@ export async function purgeExpiredProctoringEvidence({
   const faceSnapshotsRes = await fetchExpiredRows({
     db,
     table: 'proctor_face_snapshots',
-    selectCols: 'id, snapshot_url',
+    selectCols: 'id, student_id, exam_id, snapshot_url',
     filterFn: (q) => q.lt('created_at', cutoffIso),
     dryRun
   });
   if (faceSnapshotsRes.skipped) tablesSkipped.push('proctor_face_snapshots');
-  for (const row of faceSnapshotsRes.rows) {
+  const eligibleFaceSnapshotRows = faceSnapshotsRes.rows.filter((row) => !activeHoldScope.isProtectedRow(row));
+  for (const row of eligibleFaceSnapshotRows) {
     if (row?.snapshot_url) {
       const url = String(row.snapshot_url);
       mediaUrlsToDelete.add(url);
@@ -755,17 +841,17 @@ export async function purgeExpiredProctoringEvidence({
     }
   }
 
-  const evidenceIds = evidenceRes.rows.map((r) => r.id).filter(Boolean);
+  const evidenceIds = eligibleEvidenceRows.map((r) => r.id).filter(Boolean);
   const eventIds = eligibleEventRows.map((r) => r.id).filter(Boolean);
-  const snapshotIds = snapshotsRes.rows.map((r) => r.id).filter(Boolean);
-  const faceSnapshotIds = faceSnapshotsRes.rows.map((r) => r.id).filter(Boolean);
+  const snapshotIds = eligibleSnapshotRows.map((r) => r.id).filter(Boolean);
+  const faceSnapshotIds = eligibleFaceSnapshotRows.map((r) => r.id).filter(Boolean);
   const sortedMediaUrls = Array.from(mediaUrlsToDelete).sort();
 
   const counts = {
     events: dryRun ? eligibleEventRows.length : 0,
-    evidence: dryRun ? evidenceRes.count : 0,
-    snapshots: dryRun ? snapshotsRes.count : 0,
-    faceSnapshots: dryRun ? faceSnapshotsRes.count : 0
+    evidence: dryRun ? eligibleEvidenceRows.length : 0,
+    snapshots: dryRun ? eligibleSnapshotRows.length : 0,
+    faceSnapshots: dryRun ? eligibleFaceSnapshotRows.length : 0
   };
 
   let mediaResult = {
@@ -795,7 +881,7 @@ export async function purgeExpiredProctoringEvidence({
     counts.evidence = await deleteRowsByIds({
       db,
       table: 'proctoring_evidence',
-      ids: evidenceRes.rows.filter((r) => canDeleteMediaUrl(r?.file_url)).map((r) => r.id).filter(Boolean)
+      ids: eligibleEvidenceRows.filter((r) => canDeleteMediaUrl(r?.file_url)).map((r) => r.id).filter(Boolean)
     });
     counts.events = await deleteRowsByIds({
       db,
@@ -808,17 +894,23 @@ export async function purgeExpiredProctoringEvidence({
     counts.snapshots = await deleteRowsByIds({
       db,
       table: 'proctor_snapshots',
-      ids: snapshotsRes.rows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
+      ids: eligibleSnapshotRows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
     });
     counts.faceSnapshots = await deleteRowsByIds({
       db,
       table: 'proctor_face_snapshots',
-      ids: faceSnapshotsRes.rows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
+      ids: eligibleFaceSnapshotRows.filter((r) => canDeleteMediaUrl(r?.snapshot_url)).map((r) => r.id).filter(Boolean)
     });
 
     if (leaseContext) await assertRetentionLeaseValid(leaseContext);
 
-    const uniquePurgedUrls = Array.from(new Set(purgedSnapshotUrls.filter((u) => u && canDeleteMediaUrl(u))));
+    const uniquePurgedUrls = Array.from(
+      new Set(
+        purgedSnapshotUrls.filter(
+          (u) => u && canDeleteMediaUrl(u) && !activeHoldScope.protectedSnapshotUrls.has(String(u))
+        )
+      )
+    );
     for (let i = 0; i < uniquePurgedUrls.length; i += 100) {
       const chunk = uniquePurgedUrls.slice(i, i + 100);
       await Promise.allSettled([

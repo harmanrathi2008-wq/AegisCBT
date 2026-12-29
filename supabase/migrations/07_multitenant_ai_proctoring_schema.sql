@@ -172,5 +172,6 @@ ALTER TABLE public.proctoring_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_analysis ENABLE ROW LEVEL SECURITY;
 
 -- Allow public read access to active feature flags
+DROP POLICY IF EXISTS "Public Feature Flags Read" ON public.feature_flags;
 CREATE POLICY "Public Feature Flags Read" ON public.feature_flags
 FOR SELECT USING (true);

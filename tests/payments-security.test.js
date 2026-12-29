@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   UNIFORM_VOUCHER_ERROR,
   normalizeVoucherCode,
@@ -473,7 +474,7 @@ test('12. Stripe session verification detects swapped student ownership metadata
 });
 
 test('13. Modularization & Migration 43 security invariants hold cleanly on disk', () => {
-  const root = path.resolve(import.meta.dirname, '..');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   const m43 = fs.readFileSync(path.join(root, 'supabase/migrations/43_voucher_per_student_and_payment_hardening.sql'), 'utf8');
 
@@ -490,7 +491,7 @@ test('13. Modularization & Migration 43 security invariants hold cleanly on disk
 });
 
 test('14. AUDIT-L9-001..005 Regressions: Stripe payment_status=paid gate, webhook 401 DB sampling, Cashfree fail-closed sub-resource, receipt masking/entropy, Razorpay replay window & cancel lock', async () => {
-  const root = path.resolve(import.meta.dirname, '..');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const webhookSrc = fs.readFileSync(path.join(root, 'backend/app/routes/paymentWebhookAdminRoutes.js'), 'utf8');
   const payRoutesSrc = fs.readFileSync(path.join(root, 'backend/app/routes/paymentRoutes.js'), 'utf8');
 

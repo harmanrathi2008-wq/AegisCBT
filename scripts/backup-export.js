@@ -13,7 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import { createClient } from '@supabase/supabase-js';
-import { buildInstitutionalBackupBundle } from '../services/backupExportService.js';
+import { buildInstitutionalBackupBundle, RESTORE_TABLE_ORDER } from '../services/backupExportService.js';
 
 dotenv.config();
 
@@ -34,20 +34,7 @@ if (!supabaseUrl || !serviceRoleKey) {
 
 const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-const TABLES = [
-  'admins',
-  'students',
-  'batches',
-  'student_batch_enrollments',
-  'exams',
-  'questions',
-  'exam_batch_access',
-  'personal_assignments',
-  'exam_results',
-  'proctoring_events',
-  'proctor_locks',
-  'signed_audit_logs'
-];
+const TABLES = [...RESTORE_TABLE_ORDER];
 const PAGE_SIZE = 5000;
 
 async function run() {
@@ -58,6 +45,7 @@ async function run() {
       const { data, error } = await supabase
         .from(table)
         .select('*')
+        .order('id', { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
       if (error) {
         throw new Error(`Failed to export ${table} at row ${from}: ${error.message}`);
@@ -78,7 +66,7 @@ async function run() {
   });
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, JSON.stringify(bundle, null, 2), 'utf8');
+  fs.writeFileSync(outPath, JSON.stringify(bundle, null, 2), { encoding: 'utf8', mode: 0o600 });
 
   console.log(`Backup written to: ${outPath}`);
   console.log(`Manifest SHA-256:  ${bundle.manifest.manifestSha256}`);

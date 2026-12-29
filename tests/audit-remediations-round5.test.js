@@ -238,12 +238,12 @@ test('3. High-Priority: check_schema.sql uses PostgreSQL catalogs instead of MyS
   assert.equal(sql.includes('pg_catalog.pg_trigger'), true);
 });
 
-test('4. Medium-Priority: Dockerfile/compose target /readyz, securityHeaders sync X-HRTA-Edge-Node post-verifyCloudflareSecret, and blockManager prioritizes verified CF-Connecting-IP', async () => {
+test('4. Medium-Priority: Dockerfile/compose target /healthz, securityHeaders sync X-HRTA-Edge-Node post-verifyCloudflareSecret, and blockManager prioritizes verified CF-Connecting-IP', async () => {
   const dockerfile = readRel('Dockerfile');
   const compose = readRel('docker-compose.yml');
-  assert.ok(dockerfile.includes('http://127.0.0.1:3000/readyz'));
+  assert.ok(dockerfile.includes('http://127.0.0.1:3000/healthz'));
   assert.equal(dockerfile.includes('/api/health'), false);
-  assert.ok(compose.includes('http://127.0.0.1:3000/readyz'));
+  assert.ok(compose.includes('http://127.0.0.1:3000/healthz'));
   assert.equal(compose.includes('/api/health'), false);
 
   // Header sync: configureSecurityHeaders runs before req.cfEdgeVerified = true, then markCloudflareEdgeHeaders + writeHead
