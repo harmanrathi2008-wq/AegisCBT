@@ -30,12 +30,14 @@ BEGIN
     REVOKE ALL ON TABLE public.signed_audit_checkpoints FROM PUBLIC, anon, authenticated;
     REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.signed_audit_checkpoints FROM service_role;
 
+    DROP POLICY IF EXISTS "Allow service role append-only insert on signed_audit_checkpoints" ON public.signed_audit_checkpoints;
     CREATE POLICY "Allow service role append-only insert on signed_audit_checkpoints"
       ON public.signed_audit_checkpoints
       FOR INSERT
       TO service_role
       WITH CHECK (true);
 
+    DROP POLICY IF EXISTS "Allow service role read on signed_audit_checkpoints" ON public.signed_audit_checkpoints;
     CREATE POLICY "Allow service role read on signed_audit_checkpoints"
       ON public.signed_audit_checkpoints
       FOR SELECT

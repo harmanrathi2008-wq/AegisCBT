@@ -72,6 +72,7 @@ FOR INSERT
 TO service_role
 WITH CHECK (true);
 
+DROP POLICY IF EXISTS "Allow service role read on signed_audit_logs" ON public.signed_audit_logs;
 CREATE POLICY "Allow service role read on signed_audit_logs"
 ON public.signed_audit_logs
 FOR SELECT

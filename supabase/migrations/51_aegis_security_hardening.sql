@@ -155,6 +155,7 @@ BEGIN
     REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.signed_audit_logs FROM service_role;
     EXECUTE 'CREATE POLICY "Aegis service role append signed audit logs"
       ON public.signed_audit_logs FOR INSERT TO service_role WITH CHECK (true)';
+    EXECUTE 'DROP POLICY IF EXISTS "Aegis service role read signed audit logs" ON public.signed_audit_logs';
     EXECUTE 'CREATE POLICY "Aegis service role read signed audit logs"
       ON public.signed_audit_logs FOR SELECT TO service_role USING (true)';
   END IF;

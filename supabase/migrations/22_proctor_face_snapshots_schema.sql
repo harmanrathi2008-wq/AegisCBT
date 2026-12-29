@@ -49,6 +49,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies WHERE tablename = 'proctor_snapshots' AND policyname = 'Allow select for authenticated users'
   ) THEN
+    DROP POLICY IF EXISTS "Allow select for authenticated users" ON public.proctor_snapshots;
     CREATE POLICY "Allow select for authenticated users" 
     ON public.proctor_snapshots 
     FOR SELECT 
@@ -59,6 +60,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies WHERE tablename = 'proctor_snapshots' AND policyname = 'Allow insert for authenticated users'
   ) THEN
+    DROP POLICY IF EXISTS "Allow insert for authenticated users" ON public.proctor_snapshots;
     CREATE POLICY "Allow insert for authenticated users" 
     ON public.proctor_snapshots 
     FOR INSERT 

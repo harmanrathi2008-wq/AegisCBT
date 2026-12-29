@@ -2014,14 +2014,44 @@ async function verifyAdminJWT(req, res, next) {
         if (adminRecord.id && await isUserRevokedInStore(adminRecord.id)) {
           return res.status(401).json({ error: 'Access Denied: Admin session token has been revoked.' });
         }
+        let pinnedOrigIp = clientIpForAdmin;
+        let pinnedOrigUa = clientUaForAdmin;
+        if (isSupabaseConfigured && !supabaseAdmin?.isStub) {
+          const { data: saRows4, error: saErr4 } = await supabaseAdmin
+            .from('session_activity')
+            .select('ip_address, user_agent, is_revoked, expires_at')
+            .eq('refresh_token_hash', tokenHash)
+            .order('created_at', { ascending: false })
+            .limit(1);
+          if (saErr4) {
+            return res.status(503).json({
+              error: 'Unable to verify admin session security state. Please retry.',
+              code: 'ADMIN_SESSION_VERIFICATION_UNAVAILABLE'
+            });
+          }
+          const sessionAct4 = saRows4?.[0] || null;
+          if (!sessionAct4 || sessionAct4.is_revoked || (sessionAct4.expires_at && new Date(sessionAct4.expires_at) < new Date())) {
+            return res.status(401).json({
+              error: 'Access Denied: Admin session origin record is missing or revoked.',
+              code: 'ADMIN_SESSION_ORIGIN_REQUIRED'
+            });
+          }
+          const originEval4 = evaluateSessionOrigin(sessionAct4.ip_address, sessionAct4.user_agent, clientIpForAdmin, clientUaForAdmin, { strict: true });
+          if (!originEval4.ok) {
+            await logSecurityEvent('ADMIN_SESSION_ORIGIN_MISMATCH', `Rejected cross-network admin replay for ${adminRecord.id}`, adminRecord.id, req).catch(() => {});
+            return res.status(401).json({ error: 'Admin session origin mismatch detected. Please re-authenticate.', code: 'ADMIN_ORIGIN_MISMATCH' });
+          }
+          pinnedOrigIp = sessionAct4.ip_address || clientIpForAdmin;
+          pinnedOrigUa = sessionAct4.user_agent || clientUaForAdmin;
+        }
         const normalizedRole = adminRecord.role === 'superadmin' ? 'super_admin' : adminRecord.role;
         req.user = { ...adminRecord, role: normalizedRole };
         req.role = normalizedRole;
         activeAdminSessions.set(tokenHash, {
           user: req.user,
           role: normalizedRole,
-          origIp: clientIpForAdmin,
-          origUa: clientUaForAdmin,
+          origIp: pinnedOrigIp,
+          origUa: pinnedOrigUa,
           expiresAt: Date.now() + 30 * 1000
         });
         return next();
@@ -4033,17 +4063,19 @@ function requireAuditReason(req, res, next) {
 }
 
 // Admin MFA Secret At-Rest Encryption/Decryption Helpers (v2 AES-256-GCM AAD bound per adminId)
+const ADMIN_MFA_ENVELOPE_RE = /^(?:v2:[a-z0-9_-]+|v\d+):[^:]+:[^:]*:[^:]+$/i;
+
 function encryptAdminMfaSecret(secret, adminId) {
   const clean = typeof secret === 'string' ? secret.trim() : '';
   if (!clean) return '';
-  if (/^v\d+:/.test(clean)) return clean;
+  if (ADMIN_MFA_ENVELOPE_RE.test(clean)) return clean;
   return encryptData(clean, 'session', adminId ? { aad: `admins:mfa_secret:${String(adminId).trim()}` } : {});
 }
 
 function decryptAdminMfaSecret(storedSecret, adminId) {
   const raw = typeof storedSecret === 'string' ? storedSecret.trim() : '';
   if (!raw) return '';
-  if (/^v\d+:/.test(raw)) {
+  if (ADMIN_MFA_ENVELOPE_RE.test(raw)) {
     return decryptData(raw, 'session', adminId ? { aad: `admins:mfa_secret:${String(adminId).trim()}` } : {});
   }
   if (process.env.ALLOW_LEGACY_PLAINTEXT_DECRYPT === 'true') {

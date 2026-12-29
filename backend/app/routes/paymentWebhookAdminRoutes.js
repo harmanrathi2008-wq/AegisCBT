@@ -963,7 +963,7 @@ export function createPaymentWebhookAdminRoutes(deps) {
     }
   });
 
-  router.patch('/admin/vouchers/:id/toggle', verifyAdminJWT, requireSuperAdmin, async (req, res) => {
+  router.patch('/admin/vouchers/:id/toggle', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
       if (!UUID_RE.test(String(id || ''))) {

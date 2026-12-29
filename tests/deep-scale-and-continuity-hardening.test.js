@@ -25,6 +25,12 @@ import {
   clearQueuedOfflineDraft,
   flushOfflineDraft
 } from '../src/lib/offlineDraftQueue.js';
+import {
+  clearInMemoryAuthTokens,
+  setInMemoryAuthTokens,
+  getInMemoryDraftKeyMaterial,
+  getInMemoryExamSessionToken
+} from '../src/lib/authToken.js';
 
 const ROOT = process.cwd();
 const readRel = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -68,8 +74,13 @@ test('hashVoucherCode fails closed in production when pepper is absent or placeh
 test('offlineDraftQueue supports polymorphic call signatures (object & positional)', async () => {
   const prevStorage = globalThis.localStorage;
   const prevSessionStorage = globalThis.sessionStorage;
+  const prevWindow = globalThis.window;
+  const prevExamTok = getInMemoryExamSessionToken();
+  const prevDraftKey = getInMemoryDraftKeyMaterial();
   const mem = new Map();
   const sessionMem = new Map([['examSessionToken', 'offline-queue-unit-test-session-token-32chars']]);
+  clearInMemoryAuthTokens();
+  if (globalThis.window !== undefined) delete globalThis.window;
   globalThis.localStorage = {
     get length() { return mem.size; },
     key: (i) => Array.from(mem.keys())[i] || null,
@@ -133,6 +144,9 @@ test('offlineDraftQueue supports polymorphic call signatures (object & positiona
     assert.match(expired.receiptCode, /^AEGIS-[A-F0-9]{8}-[A-Z0-9]{5}$/);
     assert.equal(await getQueuedOfflineDraft(examId, expiredDraftId), null);
   } finally {
+    setInMemoryAuthTokens({ examSessionToken: prevExamTok, draftKeyMaterial: prevDraftKey });
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
     if (prevSessionStorage === undefined) delete globalThis.sessionStorage;

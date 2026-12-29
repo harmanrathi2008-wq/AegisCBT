@@ -38,6 +38,7 @@ USING (
 );
 
 -- Service Role Full Access
+DROP POLICY IF EXISTS "Service Role Full Access - study_materials_v2" ON public.study_materials;
 CREATE POLICY "Service Role Full Access - study_materials_v2" ON public.study_materials
 FOR ALL TO service_role
 USING (true)
@@ -46,6 +47,7 @@ WITH CHECK (true);
 -- Batch Study Materials Scoped Policy
 ALTER TABLE IF EXISTS public.batch_study_materials ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Student Scoped Read - batch_study_materials" ON public.batch_study_materials;
 CREATE POLICY "Student Scoped Read - batch_study_materials" ON public.batch_study_materials
 FOR SELECT TO authenticated
 USING (
@@ -60,6 +62,7 @@ USING (
   )
 );
 
+DROP POLICY IF EXISTS "Service Role Full Access - batch_study_materials_v2" ON public.batch_study_materials;
 CREATE POLICY "Service Role Full Access - batch_study_materials_v2" ON public.batch_study_materials
 FOR ALL TO service_role
 USING (true)
@@ -85,6 +88,7 @@ BEGIN
       OR EXISTS (SELECT 1 FROM public.admins WHERE id = auth.uid())
     );
 
+    DROP POLICY IF EXISTS "Service Role Full Access - task_shares" ON public.task_shares;
     CREATE POLICY "Service Role Full Access - task_shares" ON public.task_shares
     FOR ALL TO service_role
     USING (true)

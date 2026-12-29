@@ -44,6 +44,7 @@ BEGIN
         WHERE tablename = 'subjective_session_revocations' 
         AND policyname = 'Allow read access to subjective revocations'
     ) THEN
+        DROP POLICY IF EXISTS "Allow read access to subjective revocations" ON subjective_session_revocations;
         CREATE POLICY "Allow read access to subjective revocations"
         ON subjective_session_revocations FOR SELECT
         USING (true);

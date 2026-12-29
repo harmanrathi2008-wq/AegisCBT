@@ -41,7 +41,7 @@ cp .env.example .env
 ```
 
 ### 2. Apply Migrations & Create Super Admin
-Run `npm run setup:db -- --apply` (which applies `05_hrta_shield_schema.sql` first, followed deterministically through `50_scale_100k_indexes.sql`, `53_revoke_post_06_rpc_exec.sql`, `54_consent_ledger.sql`, `55_drop_unused_face_encoding.sql`, and `58_pin_search_path_and_role_check.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)). Note: use `npm run setup:db` rather than raw `supabase db push` because historical shared numeric prefixes (`07_`, `08_`, `23_`, `26_`, `27_`) are intentionally ordered deterministically by `scripts/setup-db.js`.
+Run `npm run setup:db -- --apply` (which applies `05_hrta_shield_schema.sql` first, followed deterministically through `50_scale_100k_indexes.sql`, `53_revoke_post_06_rpc_exec.sql`, `54_consent_ledger.sql`, `55_drop_unused_face_encoding.sql`, `58_pin_search_path_and_role_check.sql`, and `59_exam_result_seal_hmac.sql`), then insert your initial active `super_admin` record in `public.admins` (see [SELF_HOSTING.md](./SELF_HOSTING.md)). Note: use `npm run setup:db` rather than raw `supabase db push` because historical shared numeric prefixes (`07_`, `08_`, `23_`, `26_`, `27_`) are intentionally ordered deterministically by `scripts/setup-db.js`.
 
 ### 3. Start Full-Stack Dev Server (Port 3000)
 ```bash

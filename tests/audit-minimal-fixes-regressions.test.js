@@ -39,6 +39,7 @@ test('1. HIGH-01: verifyAdminJWT Fast-Paths 3 & 4 reject cross-subnet replay on 
 
   const activeAdminSessions = new Map();
   let mode = 'fastpath3';
+  let fp4SaCalls = 0;
   const mockAdmin = { id: '11111111-1111-4111-8111-111111111111', email: 'exec@aegis.test', role: 'super_admin', name: 'Exec', status: 'active' };
 
   const supabaseAdmin = {
@@ -55,10 +56,20 @@ test('1. HIGH-01: verifyAdminJWT Fast-Paths 3 & 4 reject cross-subnet replay on 
         ilike() { return chain; },
         order() { return chain; },
         limit() {
+          if (mode === 'fastpath3') {
+            return Promise.resolve({
+              data: [{ user_id: mockAdmin.id, ip_address: '198.51.100.10', user_agent: 'AegisAdmin/1.0', is_revoked: false, expires_at: new Date(Date.now() + 60_000).toISOString() }],
+              error: null
+            });
+          }
+          if (mode === 'fastpath4_missing') {
+            return Promise.resolve({ data: [], error: null });
+          }
+          fp4SaCalls += 1;
           return Promise.resolve({
-            data: mode === 'fastpath3'
-              ? [{ user_id: mockAdmin.id, ip_address: '198.51.100.10', user_agent: 'AegisAdmin/1.0', is_revoked: false, expires_at: new Date(Date.now() + 60_000).toISOString() }]
-              : [],
+            data: fp4SaCalls % 2 === 1
+              ? []
+              : [{ user_id: mockAdmin.id, ip_address: '192.0.2.10', user_agent: 'AegisAdmin/2.0', is_revoked: false, expires_at: new Date(Date.now() + 60_000).toISOString() }],
             error: null
           });
         },
@@ -129,8 +140,22 @@ test('1. HIGH-01: verifyAdminJWT Fast-Paths 3 & 4 reject cross-subnet replay on 
   assert.equal(fp3ReplayRes.statusCode, 401);
   assert.equal(fp3ReplayRes.body.code, 'ADMIN_ORIGIN_MISMATCH');
 
-  // Fast-path 4: authenticates once from IP A and rejects cross-subnet replay on 2nd request via Fast-path 1
+  // Fast-path 4: fails closed when session_activity record is missing
+  mode = 'fastpath4_missing';
+  const fp4MissingRes = makeRes();
+  nextCalled = false;
+  await verifyAdminJWT(
+    { realIp: '192.0.2.10', headers: { authorization: 'Bearer opaque-fp4-missing-1', 'user-agent': 'AegisAdmin/2.0' } },
+    fp4MissingRes,
+    () => { nextCalled = true; }
+  );
+  assert.equal(nextCalled, false);
+  assert.equal(fp4MissingRes.statusCode, 401);
+  assert.equal(fp4MissingRes.body.code, 'ADMIN_SESSION_ORIGIN_REQUIRED');
+
+  // Fast-path 4: authenticates once from IP A with session_activity origin check and rejects cross-subnet replay on 2nd request via Fast-path 1
   mode = 'fastpath4';
+  fp4SaCalls = 0;
   const fp4OkRes = makeRes();
   nextCalled = false;
   await verifyAdminJWT(
@@ -638,5 +663,36 @@ test('9. Pass-6 Regressions: state transitions, UTF-8 keepalive compare, accommo
     assert.equal(voucherRes.ok, false);
   } finally {
     process.env.NODE_ENV = prevEnv;
+  }
+});
+
+test('10. Final Cleanup Regressions: MFA backfill CLI, voucher toggle & CSV export 2FA gates, bare CREATE POLICY eliminated, and docs sync', () => {
+  const backfillMfa = fs.readFileSync(path.join(ROOT, 'scripts/backfill-admin-mfa-encryption.mjs'), 'utf8');
+  assert.ok(backfillMfa.includes('dotenv.config()'));
+  assert.ok(backfillMfa.includes("encryptData(raw, 'session', { aad: `admins:mfa_secret:"));
+  assert.ok(backfillMfa.includes('ALLOW_LEGACY_PLAINTEXT_DECRYPT=false'));
+
+  const pmtAdmin = fs.readFileSync(path.join(ROOT, 'backend/app/routes/paymentWebhookAdminRoutes.js'), 'utf8');
+  assert.match(pmtAdmin, /router\.patch\('\/admin\/vouchers\/:id\/toggle',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*stepUp2FaMiddleware,\s*auditReasonMiddleware/);
+
+  const expRoutes = fs.readFileSync(path.join(ROOT, 'backend/app/routes/adminExportWebhookImportRoutes.js'), 'utf8');
+  assert.match(expRoutes, /router\.get\('\/admin\/export\/results-csv\/:examId',\s*verifyAdminJWT,\s*requireSuperAdmin,\s*stepUp2FaMiddleware,\s*auditReasonMiddleware,\s*heavyRequestLimiter/);
+
+  const envEx = fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8');
+  for (const key of ['PREVIOUS_JWT_SECRET=', 'RESULT_SEAL_SECRET=', 'EMAIL_BLIND_INDEX_SECRET=']) {
+    assert.ok(envEx.includes(key), `.env.example must document ${key}`);
+  }
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  assert.ok(readme.includes('59_exam_result_seal_hmac.sql'));
+
+  const migFiles = fs.readdirSync(path.join(ROOT, 'supabase/migrations')).sort();
+  for (const f of migFiles) {
+    const lines = fs.readFileSync(path.join(ROOT, 'supabase/migrations', f), 'utf8').split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      if (/CREATE\s+POLICY/i.test(line)) {
+        const prev = lines.slice(Math.max(0, idx - 4), idx).join('\n');
+        assert.match(prev, /DROP\s+POLICY\s+IF\s+EXISTS/i, `${f}:${idx + 1} has bare CREATE POLICY without preceding DROP POLICY IF EXISTS`);
+      }
+    });
   }
 });

@@ -95,7 +95,7 @@ export function createAdminExportWebhookImportRoutes(deps) {
     }
   });
 
-  router.get('/admin/export/results-csv/:examId', verifyAdminJWT, heavyRequestLimiter, async (req, res) => {
+  router.get('/admin/export/results-csv/:examId', verifyAdminJWT, requireSuperAdmin, stepUp2FaMiddleware, auditReasonMiddleware, heavyRequestLimiter, async (req, res) => {
     if (!isSupabaseConfigured) {
       return res.status(503).json({ error: 'Database is not configured.' });
     }

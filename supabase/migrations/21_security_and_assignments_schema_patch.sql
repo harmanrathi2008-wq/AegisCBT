@@ -28,6 +28,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies WHERE tablename = 'shield_security_events' AND policyname = 'Allow select for authenticated users'
   ) THEN
+    DROP POLICY IF EXISTS "Allow select for authenticated users" ON public.shield_security_events;
     CREATE POLICY "Allow select for authenticated users" 
     ON public.shield_security_events 
     FOR SELECT 
